@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import Image from "next/image";
 import { GitBranch, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -23,9 +24,13 @@ export default function LoginPage() {
       <Card className="w-full max-w-sm border-border bg-card">
         <CardContent className="flex flex-col items-center gap-6 pt-6 text-center">
           <div className="flex flex-col items-center gap-3">
-            <span className="flex h-12 w-12 items-center justify-center rounded-xl bg-primary text-lg font-bold text-primary-foreground">
-              A
-            </span>
+            <Image
+              src="/logo.png"
+              alt="GitVide"
+              width={56}
+              height={56}
+              className="rounded-xl"
+            />
             <h1 className="text-xl font-semibold text-foreground">
               GitVide
             </h1>

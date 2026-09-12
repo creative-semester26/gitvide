@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import Image from "next/image";
 import { usePathname } from "next/navigation";
 import { LayoutDashboard, ListTree, GitBranch, LogOut } from "lucide-react";
 import { AvatarFallbackCircle } from "@/components/avatar-fallback-circle";
@@ -64,9 +65,13 @@ export function ProjectSidebar({
     <aside className="flex h-full w-60 shrink-0 flex-col border-r border-border bg-sidebar">
       <div className="px-4 py-5">
         <Link href="/projects" className="flex items-center gap-2">
-          <span className="flex h-7 w-7 items-center justify-center rounded-md bg-primary text-sm font-bold text-primary-foreground">
-            A
-          </span>
+          <Image
+            src="/logo.png"
+            alt="GitVide"
+            width={28}
+            height={28}
+            className="rounded-md"
+          />
           <span className="text-sm font-semibold text-foreground">
             GitVide
           </span>
