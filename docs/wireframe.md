@@ -1,4 +1,4 @@
-# v0 Wireframe Prompt — AI Task Dashboard (C + D)
+# v0 Wireframe Prompt — GitVide (C + D)
 
 Initialize a Next.js 14 App Router project with TypeScript and Tailwind CSS,
 then build the following wireframe pages:
@@ -8,7 +8,7 @@ then build the following wireframe pages:
 ## 📋 Master Prompt
 
 ```
-Build a complete multi-page wireframe for a developer collaboration web app called "AI Task Dashboard" — a GitHub-integrated project management tool that automatically decomposes project features using AI and visualizes progress.
+Build a complete multi-page wireframe for a developer collaboration web app called "GitVide" — a GitHub-integrated project management tool that automatically decomposes project features using AI and visualizes progress.
 
 ---
 
@@ -64,7 +64,7 @@ Global sidebar navigation with:
 
 ### 1. /login — GitHub OAuth Login (D)
 - Centered card on black background
-- Service logo + name "AI Task Dashboard"
+- Service logo + name "GitVide"
 - One-line service description
 - "GitHub로 로그인" button with GitHub icon, green styling
 - Loading state (spinner inside button)

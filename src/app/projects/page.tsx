@@ -14,6 +14,7 @@ export default function ProjectsPage() {
         <h1 className="text-2xl font-semibold text-foreground">내 프로젝트</h1>
         <Button
           render={<Link href="/projects/new" />}
+          nativeButton={false}
           className="gap-2 bg-primary text-primary-foreground hover:bg-primary/90"
         >
           <Plus className="h-4 w-4" />새 프로젝트 만들기
@@ -50,6 +51,7 @@ export default function ProjectsPage() {
 
                 <Button
                   render={<Link href={`/projects/${project.id}/dashboard`} />}
+                  nativeButton={false}
                   variant="outline"
                   className="mt-auto w-full border-primary/40 text-primary hover:bg-accent hover:text-accent-foreground"
                 >
@@ -72,6 +74,7 @@ export default function ProjectsPage() {
           </div>
           <Button
             render={<Link href="/projects/new" />}
+            nativeButton={false}
             className="gap-2 bg-primary text-primary-foreground hover:bg-primary/90"
           >
             <Plus className="h-4 w-4" />새 프로젝트 만들기

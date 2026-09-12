@@ -96,7 +96,7 @@ export default function NewProjectPage() {
             <Label htmlFor="project-name">프로젝트 이름</Label>
             <Input
               id="project-name"
-              placeholder="예: AI Task Dashboard"
+              placeholder="예: GitVide"
               value={name}
               onChange={(e) => setName(e.target.value)}
             />

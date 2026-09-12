@@ -13,7 +13,7 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "AI Task Dashboard",
+  title: "GitVide",
   description: "GitHub 연동 AI Task 분해 + 진행도 자동화 Dashboard",
 };
 

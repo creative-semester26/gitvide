@@ -12,7 +12,7 @@ export default function LoginPage() {
               A
             </span>
             <h1 className="text-xl font-semibold text-foreground">
-              AI Task Dashboard
+              GitVide
             </h1>
             <p className="text-sm text-muted-foreground">
               GitHub 활동을 기반으로 Task를 자동 분해하고 진행률을 추적하세요

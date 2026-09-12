@@ -68,7 +68,7 @@ export function ProjectSidebar({
             A
           </span>
           <span className="text-sm font-semibold text-foreground">
-            AI Task Dashboard
+            GitVide
           </span>
         </Link>
       </div>

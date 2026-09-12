@@ -64,7 +64,7 @@ export type IssueOrPr = {
 export const mockProjects: Project[] = [
   {
     id: "1",
-    name: "AI Task Dashboard",
+    name: "GitVide",
     description: "GitHub 연동 AI Task 분해 + 진행도 자동화 대시보드",
     memberCount: 4,
     progress: 62,
@@ -152,8 +152,8 @@ export const mockTaskTree: Task[] = [
 ];
 
 export const mockRepositories: Repository[] = [
-  { id: "r1", name: "creative-semester26/front", description: "AI Task Dashboard 프론트엔드", language: "TypeScript", stars: 4, updatedAt: "1시간 전" },
-  { id: "r2", name: "creative-semester26/backend", description: "AI Task Dashboard 백엔드 API", language: "Kotlin", stars: 3, updatedAt: "3시간 전" },
+  { id: "r1", name: "creative-semester26/front", description: "GitVide 프론트엔드", language: "TypeScript", stars: 4, updatedAt: "1시간 전" },
+  { id: "r2", name: "creative-semester26/backend", description: "GitVide 백엔드 API", language: "Kotlin", stars: 3, updatedAt: "3시간 전" },
   { id: "r3", name: "creative-semester26/infra", description: "배포 및 인프라 설정", language: "HCL", stars: 1, updatedAt: "2일 전" },
 ];
 
