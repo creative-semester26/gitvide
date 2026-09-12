@@ -1,9 +1,8 @@
-import { RefreshCw } from "lucide-react";
-import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
 import { AvatarFallbackCircle } from "@/components/avatar-fallback-circle";
 import { GithubStatusBadge } from "@/components/status-badge";
+import { GithubSyncButton } from "@/components/github-sync-button";
 import {
   mockFeatureProgress,
   mockGithubActivity,
@@ -31,13 +30,7 @@ export default async function DashboardPage({
             </span>
           </div>
         </div>
-        <Button
-          variant="outline"
-          className="gap-2 border-primary/40 text-primary hover:bg-accent hover:text-accent-foreground"
-        >
-          <RefreshCw className="h-4 w-4" />
-          GitHub 동기화
-        </Button>
+        <GithubSyncButton />
       </div>
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">

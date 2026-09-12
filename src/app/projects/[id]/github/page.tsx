@@ -1,11 +1,13 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { toast } from "sonner";
 import { Search, Star, Check } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
+import { Skeleton } from "@/components/ui/skeleton";
 import { AvatarFallbackCircle } from "@/components/avatar-fallback-circle";
 import { mockRepositories } from "@/lib/mock-data";
 import { cn } from "@/lib/utils";
@@ -13,6 +15,12 @@ import { cn } from "@/lib/utils";
 export default function GithubConnectPage() {
   const [query, setQuery] = useState("");
   const [connectedId, setConnectedId] = useState<string | null>("r1");
+  const [isLoading, setIsLoading] = useState(true);
+
+  useEffect(() => {
+    const timer = setTimeout(() => setIsLoading(false), 800);
+    return () => clearTimeout(timer);
+  }, []);
 
   const filtered = mockRepositories.filter((repo) =>
     repo.name.toLowerCase().includes(query.toLowerCase())
@@ -43,7 +51,21 @@ export default function GithubConnectPage() {
       </div>
 
       <div className="space-y-3">
-        {filtered.map((repo) => {
+        {isLoading &&
+          Array.from({ length: 3 }).map((_, i) => (
+            <Card key={i} className="border-border bg-card">
+              <CardContent className="flex items-center justify-between gap-4 pt-6">
+                <div className="min-w-0 flex-1 space-y-2">
+                  <Skeleton className="h-4 w-40" />
+                  <Skeleton className="h-3 w-full max-w-xs" />
+                  <Skeleton className="h-3 w-24" />
+                </div>
+                <Skeleton className="h-8 w-16 shrink-0" />
+              </CardContent>
+            </Card>
+          ))}
+        {!isLoading &&
+          filtered.map((repo) => {
           const connected = connectedId === repo.id;
           return (
             <Card key={repo.id} className="border-border bg-card">
@@ -87,6 +109,10 @@ export default function GithubConnectPage() {
 
       <Button
         disabled={!connectedId}
+        onClick={() => {
+          const repo = mockRepositories.find((r) => r.id === connectedId);
+          toast.success(`${repo?.name ?? "Repository"} 연결을 확인했어요`);
+        }}
         className="mt-6 w-full bg-primary text-primary-foreground hover:bg-primary/90"
       >
         연결 확인

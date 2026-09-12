@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { toast } from "sonner";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -103,9 +104,12 @@ export default function GithubIssuesPage() {
 
                 <Select
                   value={mappedTask ?? ""}
-                  onValueChange={(value: string | null) =>
-                    setMapping((prev) => ({ ...prev, [item.id]: value ?? "" }))
-                  }
+                  onValueChange={(value: string | null) => {
+                    setMapping((prev) => ({ ...prev, [item.id]: value ?? "" }));
+                    if (value) {
+                      toast.success(`#${item.number}을(를) "${value}"에 매핑했어요`);
+                    }
+                  }}
                 >
                   <SelectTrigger className="w-full sm:w-48">
                     <SelectValue placeholder="Task 매핑" />

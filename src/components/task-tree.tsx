@@ -1,9 +1,19 @@
 "use client";
 
 import { useState } from "react";
+import { toast } from "sonner";
 import { ChevronDown, ChevronRight, Pencil, Trash2, Link2 } from "lucide-react";
 import { TaskStatusBadge } from "@/components/status-badge";
 import { AvatarFallbackCircle } from "@/components/avatar-fallback-circle";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import type { Task } from "@/lib/mock-data";
 import { cn } from "@/lib/utils";
 
@@ -16,11 +26,13 @@ function TaskNode({
   depth,
   selectedId,
   onSelect,
+  onRequestDelete,
 }: {
   task: Task;
   depth: number;
   selectedId: string | null;
   onSelect: (task: Task) => void;
+  onRequestDelete: (task: Task) => void;
 }) {
   const [expanded, setExpanded] = useState(true);
   const hasChildren = !!task.children?.length;
@@ -71,7 +83,12 @@ function TaskNode({
           <button type="button" className="text-muted-foreground hover:text-foreground" aria-label="수정">
             <Pencil className="h-3.5 w-3.5" />
           </button>
-          <button type="button" className="text-muted-foreground hover:text-red-400" aria-label="삭제">
+          <button
+            type="button"
+            onClick={() => onRequestDelete(task)}
+            className="text-muted-foreground hover:text-red-400"
+            aria-label="삭제"
+          >
             <Trash2 className="h-3.5 w-3.5" />
           </button>
         </div>
@@ -86,6 +103,7 @@ function TaskNode({
               depth={depth + 1}
               selectedId={selectedId}
               onSelect={onSelect}
+              onRequestDelete={onRequestDelete}
             />
           ))}
         </div>
@@ -94,8 +112,28 @@ function TaskNode({
   );
 }
 
-export function TaskTree({ tasks }: { tasks: Task[] }) {
+export function TaskTree({ tasks: initialTasks }: { tasks: Task[] }) {
+  const [tasks, setTasks] = useState(initialTasks);
   const [selected, setSelected] = useState<Task | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<Task | null>(null);
+
+  function removeTaskById(list: Task[], id: string): Task[] {
+    return list
+      .filter((task) => task.id !== id)
+      .map((task) =>
+        task.children
+          ? { ...task, children: removeTaskById(task.children, id) }
+          : task
+      );
+  }
+
+  function confirmDelete() {
+    if (!deleteTarget) return;
+    setTasks((prev) => removeTaskById(prev, deleteTarget.id));
+    if (selected?.id === deleteTarget.id) setSelected(null);
+    toast.success(`"${deleteTarget.title}" Task를 삭제했어요`);
+    setDeleteTarget(null);
+  }
 
   return (
     <div className="flex flex-1 gap-6">
@@ -107,9 +145,37 @@ export function TaskTree({ tasks }: { tasks: Task[] }) {
             depth={0}
             selectedId={selected?.id ?? null}
             onSelect={setSelected}
+            onRequestDelete={setDeleteTarget}
           />
         ))}
       </div>
+
+      <Dialog
+        open={!!deleteTarget}
+        onOpenChange={(open) => !open && setDeleteTarget(null)}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Task를 삭제할까요?</DialogTitle>
+            <DialogDescription>
+              {deleteTarget && `"${deleteTarget.title}"`} 및 하위 Task가 모두
+              삭제되며 되돌릴 수 없어요.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button
+              variant="outline"
+              onClick={() => setDeleteTarget(null)}
+              className="border-border"
+            >
+              취소
+            </Button>
+            <Button variant="destructive" onClick={confirmDelete}>
+              삭제
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <aside className="hidden w-72 shrink-0 rounded-lg border border-border bg-card p-4 lg:block">
         {selected ? (

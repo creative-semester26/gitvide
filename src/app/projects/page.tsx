@@ -3,6 +3,7 @@ import { Plus, Users, FolderKanban } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
+import { EmptyState } from "@/components/empty-state";
 import { mockProjects } from "@/lib/mock-data";
 
 export default function ProjectsPage() {
@@ -62,24 +63,20 @@ export default function ProjectsPage() {
           ))}
         </div>
       ) : (
-        <div className="flex flex-col items-center justify-center gap-4 rounded-lg border border-dashed border-border py-24 text-center">
-          <FolderKanban className="h-10 w-10 text-muted-foreground" />
-          <div className="space-y-1">
-            <p className="text-sm font-medium text-foreground">
-              아직 프로젝트가 없어요
-            </p>
-            <p className="text-sm text-muted-foreground">
-              새 프로젝트를 만들고 AI로 기능을 분해해보세요
-            </p>
-          </div>
-          <Button
-            render={<Link href="/projects/new" />}
-            nativeButton={false}
-            className="gap-2 bg-primary text-primary-foreground hover:bg-primary/90"
-          >
-            <Plus className="h-4 w-4" />새 프로젝트 만들기
-          </Button>
-        </div>
+        <EmptyState
+          icon={FolderKanban}
+          title="아직 프로젝트가 없어요"
+          description="새 프로젝트를 만들고 AI로 기능을 분해해보세요"
+          action={
+            <Button
+              render={<Link href="/projects/new" />}
+              nativeButton={false}
+              className="gap-2 bg-primary text-primary-foreground hover:bg-primary/90"
+            >
+              <Plus className="h-4 w-4" />새 프로젝트 만들기
+            </Button>
+          }
+        />
       )}
     </div>
   );

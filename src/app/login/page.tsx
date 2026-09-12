@@ -1,8 +1,23 @@
-import { GitBranch } from "lucide-react";
+"use client";
+
+import { useState } from "react";
+import { GitBranch, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 
 export default function LoginPage() {
+  const [isLoading, setIsLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  function handleLogin() {
+    setError(null);
+    setIsLoading(true);
+    setTimeout(() => {
+      setIsLoading(false);
+      setError("로그인에 실패했습니다. 다시 시도해주세요.");
+    }, 1200);
+  }
+
   return (
     <div className="flex min-h-screen flex-1 items-center justify-center bg-background px-4">
       <Card className="w-full max-w-sm border-border bg-card">
@@ -19,15 +34,24 @@ export default function LoginPage() {
             </p>
           </div>
 
-          <Button className="w-full gap-2 bg-primary text-primary-foreground hover:bg-primary/90">
-            <GitBranch className="h-4 w-4" />
-            GitHub로 로그인
+          <Button
+            onClick={handleLogin}
+            disabled={isLoading}
+            className="w-full gap-2 bg-primary text-primary-foreground hover:bg-primary/90"
+          >
+            {isLoading ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <GitBranch className="h-4 w-4" />
+            )}
+            {isLoading ? "로그인 중..." : "GitHub로 로그인"}
           </Button>
 
-          {/* 에러 상태 예시 (조건부 렌더링 시 노출) */}
-          <p className="hidden w-full rounded-md border border-red-900/50 bg-red-950/30 px-3 py-2 text-xs text-red-400">
-            로그인에 실패했습니다. 다시 시도해주세요.
-          </p>
+          {error && (
+            <p className="w-full rounded-md border border-red-900/50 bg-red-950/30 px-3 py-2 text-xs text-red-400">
+              {error}
+            </p>
+          )}
         </CardContent>
       </Card>
     </div>

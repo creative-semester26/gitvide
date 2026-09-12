@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { toast } from "sonner";
 import { Sparkles, Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
@@ -192,7 +193,10 @@ export default function NewProjectPage() {
       {step === 2 && (
         <div className="mt-6 flex justify-end">
           <Button
-            onClick={() => router.push("/projects/1/dashboard")}
+            onClick={() => {
+              toast.success(`"${name}" 프로젝트를 생성했어요`);
+              router.push("/projects/1/dashboard");
+            }}
             className="bg-primary text-primary-foreground hover:bg-primary/90"
           >
             프로젝트 생성 완료
