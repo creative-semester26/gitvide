@@ -41,11 +41,12 @@ enum GithubLinkState {
 }
 
 model User {
-  id         String   @id @default(cuid())
-  githubId   String   @unique
-  name       String
-  profileUrl String?
-  createdAt  DateTime @default(now())
+  id          String   @id @default(cuid())
+  githubId    String   @unique
+  name        String
+  profileUrl  String?
+  accessToken String? // GitHub API 인증용 토큰 (팀원 B 요청, TODO: 저장 시 암호화 필요)
+  createdAt   DateTime @default(now())
 
   ownedProjects Project[] @relation("ProjectOwner")
   memberships   Member[]
@@ -86,14 +87,15 @@ model Member {
 }
 
 model Task {
-  id         String     @id @default(cuid())
-  projectId  String
-  parentId   String?
-  assigneeId String?
-  title      String
-  status     TaskStatus @default(NOT_STARTED)
-  createdAt  DateTime   @default(now())
-  updatedAt  DateTime   @updatedAt
+  id           String     @id @default(cuid())
+  projectId    String
+  parentId     String?
+  assigneeId   String?
+  title        String
+  status       TaskStatus @default(NOT_STARTED)
+  progressRate Float      @default(0) // Issue/PR 기반 계산된 진행률 캐시 (팀원 B 요청, Dashboard 조회 시 재계산 방지)
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
 
   project  Project @relation(fields: [projectId], references: [id])
   parent   Task?   @relation("TaskToTask", fields: [parentId], references: [id])
@@ -114,6 +116,7 @@ model GithubLink {
   issuePrNumber Int
   type          GithubLinkType
   state         GithubLinkState
+  lastSyncedAt  DateTime? // 마지막 GitHub 동기화 시점 (팀원 B 요청)
   createdAt     DateTime        @default(now())
   updatedAt     DateTime        @updatedAt
 

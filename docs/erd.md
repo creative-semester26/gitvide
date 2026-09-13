@@ -6,17 +6,23 @@
 
 | 엔터티 | 주요 속성 | 관계 |
 |---|---|---|
-| User | githubId(unique), name, profileUrl | Project(owner) 1:N, Member 1:N, Task(assignee) 1:N |
+| User | githubId(unique), name, profileUrl, accessToken | Project(owner) 1:N, Member 1:N, Task(assignee) 1:N |
 | Project | ownerId, name, visibility, repositoryFullName | User N:1, Member 1:N, Task 1:N, GithubLink 1:N |
 | Member | userId, projectId, role | User·Project 다대다를 표현하는 연결 엔터티 |
-| Task | projectId, parentId(self-ref), assigneeId, status | 상하위 Task 자기참조, GithubLink 1:N |
-| GithubLink | projectId, taskId, issuePrNumber, type, state | Project/Task ↔ GitHub Issue·PR 매핑 전용 |
+| Task | projectId, parentId(self-ref), assigneeId, status, progressRate | 상하위 Task 자기참조, GithubLink 1:N |
+| GithubLink | projectId, taskId, issuePrNumber, type, state, lastSyncedAt | Project/Task ↔ GitHub Issue·PR 매핑 전용 |
 
 ## 1주차 대비 변경한 부분 (정규화)
 
 - `role`(Member), `visibility`(Project), `status`(Task), `type`/`state`(GithubLink)를 자유 문자열 대신 **enum**으로 전환 → 잘못된 상태값이 DB 레벨/타입 레벨에서 원천 차단됨
 - `Project`에 `repositoryFullName` 필드를 신설해 "프로젝트에 연동된 저장소 자체" 정보를 분리. `GithubLink`는 Issue/PR 매핑 기록만 담당하도록 책임을 좁혀 두 개념이 한 테이블에 섞이지 않게 정리함
 - `Member(userId, projectId)` 유니크 제약 추가 — 동일 사용자가 같은 프로젝트에 중복으로 속하는 상태를 애초에 만들 수 없게 함
+
+## 팀원 B 피드백 반영 (2주차 추가)
+
+- `User.accessToken` — GitHub API 인증용 토큰 저장 (TODO: 저장 시 암호화 필요)
+- `Task.progressRate` — Issue/PR 상태 기반으로 계산된 진행률 캐시. Dashboard 조회마다 재계산하지 않도록 저장
+- `GithubLink.lastSyncedAt` — 마지막 GitHub 동기화 시점 표시
 
 ## 인덱스
 
