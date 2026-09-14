@@ -3,18 +3,25 @@ import { Progress } from "@/components/ui/progress";
 import { AvatarFallbackCircle } from "@/components/avatar-fallback-circle";
 import { GithubStatusBadge } from "@/components/status-badge";
 import { GithubSyncButton } from "@/components/github-sync-button";
+import { FeatureProgressChart } from "@/components/charts/feature-progress-chart";
+import { TaskStatusChart } from "@/components/charts/task-status-chart";
 import {
-  mockFeatureProgress,
   mockGithubActivity,
   mockMembers,
   mockProjects,
+  mockTaskTree,
 } from "@/lib/mock-data";
+import { calcFeatureProgress, countLeafStatuses } from "@/lib/task-tree";
 
 export default async function DashboardPage({
   params,
 }: PageProps<"/projects/[id]/dashboard">) {
   const { id } = await params;
   const project = mockProjects.find((p) => p.id === id) ?? mockProjects[0];
+
+  // 집계는 서버에서 끝내고, 차트 컴포넌트에는 계산된 값만 넘긴다.
+  const featureProgress = calcFeatureProgress(mockTaskTree);
+  const statusCounts = countLeafStatuses(mockTaskTree);
 
   return (
     <div className="mx-auto w-full max-w-5xl space-y-8 px-6 py-10">
@@ -62,26 +69,29 @@ export default async function DashboardPage({
         ))}
       </div>
 
-      <Card className="border-border bg-card">
-        <CardHeader>
-          <h2 className="text-sm font-medium text-muted-foreground">
-            기능별 진행도
-          </h2>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          {mockFeatureProgress.map((feature) => (
-            <div key={feature.id} className="space-y-1.5">
-              <div className="flex items-center justify-between text-sm">
-                <span className="text-foreground">{feature.label}</span>
-                <span className="text-muted-foreground">
-                  {feature.percentage}%
-                </span>
-              </div>
-              <Progress value={feature.percentage} />
-            </div>
-          ))}
-        </CardContent>
-      </Card>
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+        <Card className="border-border bg-card lg:col-span-2">
+          <CardHeader>
+            <h2 className="text-sm font-medium text-muted-foreground">
+              기능별 진행도
+            </h2>
+          </CardHeader>
+          <CardContent>
+            <FeatureProgressChart features={featureProgress} />
+          </CardContent>
+        </Card>
+
+        <Card className="border-border bg-card">
+          <CardHeader>
+            <h2 className="text-sm font-medium text-muted-foreground">
+              Task 상태 분포
+            </h2>
+          </CardHeader>
+          <CardContent>
+            <TaskStatusChart counts={statusCounts} />
+          </CardContent>
+        </Card>
+      </div>
 
       <Card className="border-border bg-card">
         <CardHeader>

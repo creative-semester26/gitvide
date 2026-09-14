@@ -1,3 +1,5 @@
+import { buildTaskTree, calcProgress } from "@/lib/task-tree";
+
 export type TaskStatus = "미시작" | "진행 중" | "완료";
 
 export type Task = {
@@ -7,6 +9,16 @@ export type Task = {
   assignee: string;
   linkedIssue?: string;
   children?: Task[];
+};
+
+/** 백엔드가 계층 구조를 parentId로만 표현해 평탄한 배열로 응답하는 경우의 형태. */
+export type FlatTask = {
+  id: string;
+  parentId: string | null;
+  title: string;
+  status: TaskStatus;
+  assignee: string;
+  linkedIssue?: string;
 };
 
 export type Member = {
@@ -61,13 +73,36 @@ export type IssueOrPr = {
   mappedTask?: string;
 };
 
+/**
+ * 팀원 A·B와 협의 중인 Task 조회 API가 평탄 배열로 확정될 경우를 가정한 목업 응답.
+ * 화면에서는 buildTaskTree로 중첩 구조로 변환해 사용한다.
+ */
+export const mockFlatTasks: FlatTask[] = [
+  { id: "t1", parentId: null, title: "회원 인증 및 프로젝트 관리", status: "완료", assignee: "김도현" },
+  { id: "t1-1", parentId: "t1", title: "GitHub OAuth 로그인 구현", status: "완료", assignee: "김도현", linkedIssue: "#12" },
+  { id: "t1-2", parentId: "t1", title: "JWT 토큰 발급/갱신 처리", status: "완료", assignee: "김도현", linkedIssue: "#15" },
+  { id: "t2", parentId: null, title: "GitHub 연동 및 AI 기능 분해", status: "진행 중", assignee: "이서연" },
+  { id: "t2-1", parentId: "t2", title: "Repository 목록 조회 API", status: "완료", assignee: "이서연", linkedIssue: "#21" },
+  { id: "t2-2", parentId: "t2", title: "LLM API 연동 모듈 구현", status: "진행 중", assignee: "이서연", linkedIssue: "#24" },
+  { id: "t2-3", parentId: "t2", title: "Issue/PR 상태 기반 진행률 계산", status: "미시작", assignee: "이서연" },
+  { id: "t3", parentId: null, title: "Dashboard 및 핵심 화면", status: "진행 중", assignee: "박지민" },
+  { id: "t3-1", parentId: "t3", title: "Task Tree UI 렌더링", status: "완료", assignee: "박지민", linkedIssue: "#30" },
+  { id: "t3-2", parentId: "t3", title: "진행률 차트 컴포넌트", status: "진행 중", assignee: "박지민" },
+  { id: "t4", parentId: null, title: "UI/UX 및 GitHub 연동 화면", status: "미시작", assignee: "최유진" },
+  { id: "t4-1", parentId: "t4", title: "반응형 레이아웃 구현", status: "미시작", assignee: "최유진" },
+  { id: "t4-2", parentId: "t4", title: "Issue/PR 매핑 UI", status: "미시작", assignee: "최유진" },
+];
+
+export const mockTaskTree: Task[] = buildTaskTree(mockFlatTasks);
+
 export const mockProjects: Project[] = [
   {
     id: "1",
     name: "GitVide",
     description: "GitHub 연동 AI Task 분해 + 진행도 자동화 대시보드",
     memberCount: 4,
-    progress: 62,
+    // 프로젝트 목록과 Dashboard가 같은 값을 보여주도록 Task 데이터에서 산출한다.
+    progress: calcProgress(mockTaskTree),
   },
   {
     id: "2",
@@ -92,63 +127,11 @@ export const mockMembers: Member[] = [
   { id: "m4", name: "최유진", role: "Frontend", avatarFallback: "최", assignedCount: 5, completionRate: 40 },
 ];
 
-export const mockFeatureProgress: FeatureProgress[] = [
-  { id: "f1", label: "회원 인증 및 로그인", percentage: 100 },
-  { id: "f2", label: "AI 기능 분해 모듈", percentage: 80 },
-  { id: "f3", label: "Task Tree 관리", percentage: 65 },
-  { id: "f4", label: "GitHub 연동", percentage: 55 },
-  { id: "f5", label: "Dashboard 시각화", percentage: 30 },
-];
-
 export const mockGithubActivity: GithubActivity[] = [
   { id: "a1", title: "feat: GitHub OAuth 로그인 구현", type: "pr", status: "merged", timestamp: "2시간 전" },
   { id: "a2", title: "Task Tree 드래그 앤 드롭 버그", type: "issue", status: "open", timestamp: "5시간 전" },
   { id: "a3", title: "fix: 진행률 계산 로직 수정", type: "pr", status: "open", timestamp: "1일 전" },
   { id: "a4", title: "Dashboard 반응형 레이아웃 개선", type: "issue", status: "closed", timestamp: "2일 전" },
-];
-
-export const mockTaskTree: Task[] = [
-  {
-    id: "t1",
-    title: "회원 인증 및 프로젝트 관리",
-    status: "완료",
-    assignee: "김도현",
-    children: [
-      { id: "t1-1", title: "GitHub OAuth 로그인 구현", status: "완료", assignee: "김도현", linkedIssue: "#12" },
-      { id: "t1-2", title: "JWT 토큰 발급/갱신 처리", status: "완료", assignee: "김도현", linkedIssue: "#15" },
-    ],
-  },
-  {
-    id: "t2",
-    title: "GitHub 연동 및 AI 기능 분해",
-    status: "진행 중",
-    assignee: "이서연",
-    children: [
-      { id: "t2-1", title: "Repository 목록 조회 API", status: "완료", assignee: "이서연", linkedIssue: "#21" },
-      { id: "t2-2", title: "LLM API 연동 모듈 구현", status: "진행 중", assignee: "이서연", linkedIssue: "#24" },
-      { id: "t2-3", title: "Issue/PR 상태 기반 진행률 계산", status: "미시작", assignee: "이서연" },
-    ],
-  },
-  {
-    id: "t3",
-    title: "Dashboard 및 핵심 화면",
-    status: "진행 중",
-    assignee: "박지민",
-    children: [
-      { id: "t3-1", title: "Task Tree UI 렌더링", status: "완료", assignee: "박지민", linkedIssue: "#30" },
-      { id: "t3-2", title: "진행률 차트 컴포넌트", status: "진행 중", assignee: "박지민" },
-    ],
-  },
-  {
-    id: "t4",
-    title: "UI/UX 및 GitHub 연동 화면",
-    status: "미시작",
-    assignee: "최유진",
-    children: [
-      { id: "t4-1", title: "반응형 레이아웃 구현", status: "미시작", assignee: "최유진" },
-      { id: "t4-2", title: "Issue/PR 매핑 UI", status: "미시작", assignee: "최유진" },
-    ],
-  },
 ];
 
 export const mockRepositories: Repository[] = [

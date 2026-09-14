@@ -15,6 +15,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import type { Task } from "@/lib/mock-data";
+import { collectParentIds } from "@/lib/task-tree";
 import { cn } from "@/lib/utils";
 
 function initial(name: string) {
@@ -24,18 +25,22 @@ function initial(name: string) {
 function TaskNode({
   task,
   depth,
+  expandedIds,
+  onToggle,
   selectedId,
   onSelect,
   onRequestDelete,
 }: {
   task: Task;
   depth: number;
+  expandedIds: Set<string>;
+  onToggle: (id: string) => void;
   selectedId: string | null;
   onSelect: (task: Task) => void;
   onRequestDelete: (task: Task) => void;
 }) {
-  const [expanded, setExpanded] = useState(true);
   const hasChildren = !!task.children?.length;
+  const expanded = expandedIds.has(task.id);
 
   return (
     <div>
@@ -48,7 +53,8 @@ function TaskNode({
       >
         <button
           type="button"
-          onClick={() => setExpanded((v) => !v)}
+          onClick={() => onToggle(task.id)}
+          aria-expanded={hasChildren ? expanded : undefined}
           className={cn(
             "flex h-5 w-5 items-center justify-center text-muted-foreground",
             !hasChildren && "invisible"
@@ -101,6 +107,8 @@ function TaskNode({
               key={child.id}
               task={child}
               depth={depth + 1}
+              expandedIds={expandedIds}
+              onToggle={onToggle}
               selectedId={selectedId}
               onSelect={onSelect}
               onRequestDelete={onRequestDelete}
@@ -116,6 +124,19 @@ export function TaskTree({ tasks: initialTasks }: { tasks: Task[] }) {
   const [tasks, setTasks] = useState(initialTasks);
   const [selected, setSelected] = useState<Task | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Task | null>(null);
+  // 접기/펼치기는 서버가 보유한 Task 데이터가 아니라 화면 전용 상태이므로
+  // 열린 노드의 id만 Set으로 분리해 관리한다. 초기 상태는 전체 펼침.
+  const [expandedIds, setExpandedIds] = useState(
+    () => new Set(collectParentIds(initialTasks))
+  );
+
+  function toggleExpanded(id: string) {
+    setExpandedIds((prev) => {
+      const next = new Set(prev);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
+  }
 
   function removeTaskById(list: Task[], id: string): Task[] {
     return list
@@ -143,6 +164,8 @@ export function TaskTree({ tasks: initialTasks }: { tasks: Task[] }) {
             key={task.id}
             task={task}
             depth={0}
+            expandedIds={expandedIds}
+            onToggle={toggleExpanded}
             selectedId={selected?.id ?? null}
             onSelect={setSelected}
             onRequestDelete={setDeleteTarget}
