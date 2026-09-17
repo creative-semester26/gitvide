@@ -38,4 +38,20 @@ export class UsersService {
   async findById(id: string): Promise<User | null> {
     return this.prisma.user.findUnique({ where: { id } });
   }
+
+  async findByRefreshTokenHash(refreshTokenHash: string): Promise<User | null> {
+    return this.prisma.user.findUnique({ where: { refreshTokenHash } });
+  }
+
+  /** Refresh 토큰 발급·회전 시 해시와 만료 시각을 갱신한다. null을 넣으면 세션이 무효화된다. */
+  async setRefreshToken(
+    userId: string,
+    refreshTokenHash: string | null,
+    refreshTokenExpiresAt: Date | null,
+  ): Promise<void> {
+    await this.prisma.user.update({
+      where: { id: userId },
+      data: { refreshTokenHash, refreshTokenExpiresAt },
+    });
+  }
 }

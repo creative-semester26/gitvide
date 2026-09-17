@@ -48,6 +48,11 @@ model User {
   accessToken String? // GitHub API 인증용 토큰 (팀원 B 요청, TODO: 저장 시 암호화 필요)
   createdAt   DateTime @default(now())
 
+  // Refresh 토큰은 원문 대신 SHA-256 해시만 저장한다 (DB가 유출돼도 토큰을 재사용할 수 없도록).
+  // NULL로 비우면 즉시 로그아웃/세션 무효화가 되므로 6주차 작업의 토대이기도 하다.
+  refreshTokenHash      String?   @unique
+  refreshTokenExpiresAt DateTime?
+
   ownedProjects Project[] @relation("ProjectOwner")
   memberships   Member[]
   assignedTasks Task[]    @relation("TaskAssignee")

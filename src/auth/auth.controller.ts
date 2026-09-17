@@ -1,11 +1,16 @@
-import { Controller, Get, Query, Req, Res } from '@nestjs/common';
+import { Controller, Get, HttpCode, HttpStatus, Post, Query, Req, Res } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Request, Response } from 'express';
 import { ErrorCode } from '../common/constants/error-code';
 import { AuthService } from './auth.service';
+import { TokenPair } from './jwt-payload';
 
 const STATE_COOKIE = 'oauth_state';
+const REFRESH_COOKIE = 'refresh_token';
 const STATE_COOKIE_MAX_AGE_MS = 10 * 60 * 1000;
+
+// 두 쿠키 모두 /auth 이하 요청에만 실리면 충분하다 (다른 API는 Authorization 헤더를 쓴다)
+const COOKIE_PATH = '/auth';
 
 @Controller('auth')
 export class AuthController {
@@ -25,7 +30,7 @@ export class AuthController {
       sameSite: 'lax',
       secure: this.isProduction(),
       maxAge: STATE_COOKIE_MAX_AGE_MS,
-      path: '/auth',
+      path: COOKIE_PATH,
     });
 
     res.redirect(this.authService.buildAuthorizeUrl(state));
@@ -33,6 +38,7 @@ export class AuthController {
 
   /**
    * 2단계: GitHub이 인가 코드를 들고 돌아오는 지점.
+   * Access 토큰은 URL에 남기지 않고, Refresh 쿠키만 심은 뒤 프론트가 /auth/refresh로 받아가게 한다.
    * 브라우저 리다이렉트 흐름이라 실패해도 JSON 대신 로그인 화면으로 돌려보낸다.
    */
   @Get('github/callback')
@@ -43,7 +49,7 @@ export class AuthController {
     @Res() res: Response,
   ): Promise<void> {
     const frontendUrl = this.frontendUrl();
-    res.clearCookie(STATE_COOKIE, { path: '/auth' });
+    res.clearCookie(STATE_COOKIE, { path: COOKIE_PATH });
 
     try {
       this.authService.verifyState(req.cookies?.[STATE_COOKIE], state);
@@ -54,14 +60,39 @@ export class AuthController {
         return;
       }
 
-      const { accessToken } = await this.authService.loginWithGithubCode(code);
-
-      // TODO(3주차 JWT): Refresh 토큰 도입 시 Access 토큰도 쿼리스트링 대신 쿠키 전달로 옮길 것
-      // (쿼리스트링은 브라우저 히스토리·리퍼러에 남는다)
-      res.redirect(`${frontendUrl}/auth/callback?token=${accessToken}`);
+      const tokens = await this.authService.loginWithGithubCode(code);
+      this.setRefreshCookie(res, tokens);
+      res.redirect(`${frontendUrl}/auth/callback`);
     } catch (error) {
       res.redirect(`${frontendUrl}/login?error=${this.errorCodeOf(error)}`);
     }
+  }
+
+  /**
+   * Refresh 쿠키로 Access 토큰을 재발급한다.
+   * 로그인 직후 최초 1회, 그리고 이후 TOKEN_EXPIRED를 받을 때마다 프론트에서 호출한다.
+   * 호출할 때마다 Refresh 토큰도 새것으로 회전한다.
+   */
+  @Post('refresh')
+  @HttpCode(HttpStatus.OK)
+  async refresh(
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<{ accessToken: string }> {
+    const tokens = await this.authService.rotateTokens(req.cookies?.[REFRESH_COOKIE]);
+    this.setRefreshCookie(res, tokens);
+
+    return { accessToken: tokens.accessToken };
+  }
+
+  private setRefreshCookie(res: Response, tokens: TokenPair): void {
+    res.cookie(REFRESH_COOKIE, tokens.refreshToken, {
+      httpOnly: true,
+      sameSite: 'lax',
+      secure: this.isProduction(),
+      expires: tokens.refreshTokenExpiresAt,
+      path: COOKIE_PATH,
+    });
   }
 
   private frontendUrl(): string {

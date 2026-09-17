@@ -43,15 +43,34 @@ Client → Controller → Service → PrismaService
                           ↓ 쿠키 state와 대조 (CSRF 방어)
                           ↓ code → GitHub access_token 교환
                           ↓ GET api.github.com/user → User upsert (githubId 기준)
-                       302 → {FRONTEND_URL}/auth/callback?token={JWT}
+                          ↓ Refresh 토큰을 httpOnly 쿠키로 심음
+                       302 → {FRONTEND_URL}/auth/callback
                        (실패 시) → {FRONTEND_URL}/login?error={ErrorCode}
 ```
 
 - 브라우저 리다이렉트 흐름이므로 콜백은 실패해도 JSON이 아니라 로그인 화면으로 돌려보낸다
+- Access 토큰은 URL에 싣지 않는다(히스토리·리퍼러에 남으므로). 프론트가 `/auth/refresh`로 받아간다
 - `User.accessToken`에 GitHub 토큰을 저장해 팀원 B의 GitHub API 연동에서 재사용
+
+## 토큰 정책 (3주차)
+
+| | 수명 | 보관 위치 | 용도 |
+|---|---|---|---|
+| Access 토큰 (JWT) | 30분 (`JWT_EXPIRES_IN`) | 프론트 메모리 | `Authorization: Bearer`로 API 호출 |
+| Refresh 토큰 (불투명 난수) | 14일 (`REFRESH_TOKEN_EXPIRES_DAYS`) | httpOnly 쿠키 (`Path=/auth`) | Access 토큰 재발급 |
+
+```
+API 호출 → 401 TOKEN_EXPIRED → POST /auth/refresh (쿠키 자동 전송)
+                                 ↓ 새 Access 토큰 + 새 Refresh 쿠키(회전)
+                               원래 요청 재시도
+```
+
+- Refresh 토큰은 DB에 **SHA-256 해시만** 저장(`User.refreshTokenHash`). DB가 유출돼도 토큰 재사용 불가
+- 재발급 때마다 Refresh 토큰을 교체(회전)하므로 탈취된 토큰의 유효 기간이 짧다
+- `refreshTokenHash`를 NULL로 비우면 즉시 세션 무효화 → 6주차 로그아웃의 토대
+- 인증이 필요한 컨트롤러는 `@UseGuards(JwtAuthGuard)` + `@CurrentUser()` 사용 (해당 모듈에서 `AuthModule` import)
 
 ## 3주차 잔여
 
-- Refresh 토큰 발급/갱신, 만료 처리, `JwtAuthGuard` + `@CurrentUser()`
 - `UsersModule`에 `GET /users/me` 등 조회 API
 - `User.accessToken` 암호화 저장 (ERD TODO)

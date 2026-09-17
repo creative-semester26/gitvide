@@ -4,6 +4,7 @@ import { JwtModule } from '@nestjs/jwt';
 import { UsersModule } from '../users/users.module';
 import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
+import { JwtAuthGuard } from './guards/jwt-auth.guard';
 
 /**
  * GitHub OAuth 로그인, JWT 발급/갱신/만료, 로그아웃/세션 무효화 담당.
@@ -22,7 +23,8 @@ import { AuthService } from './auth.service';
     }),
   ],
   controllers: [AuthController],
-  providers: [AuthService],
-  exports: [AuthService],
+  providers: [AuthService, JwtAuthGuard],
+  // 인증이 필요한 모듈(Projects, Tasks 등)은 AuthModule을 import해서 JwtAuthGuard를 사용한다
+  exports: [AuthService, JwtAuthGuard],
 })
 export class AuthModule {}
