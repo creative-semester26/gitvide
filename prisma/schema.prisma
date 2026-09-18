@@ -45,7 +45,9 @@ model User {
   githubId    String   @unique
   name        String
   profileUrl  String?
-  accessToken String? // GitHub API 인증용 토큰 (팀원 B 요청, TODO: 저장 시 암호화 필요)
+  // GitHub API 인증용 토큰 (팀원 B 요청). AES-256-GCM으로 암호화해 저장하므로 컬럼 값은 암호문이다.
+  // 평문이 필요하면 UsersService.getGithubAccessToken()을 사용할 것.
+  accessToken String?
   createdAt   DateTime @default(now())
 
   // Refresh 토큰은 원문 대신 SHA-256 해시만 저장한다 (DB가 유출돼도 토큰을 재사용할 수 없도록).

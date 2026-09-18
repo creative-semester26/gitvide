@@ -1,5 +1,6 @@
 import { User } from '@prisma/client';
 import { ErrorCode } from '../common/constants/error-code';
+import { EncryptionService } from '../common/crypto/encryption.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { UsersService } from './users.service';
 
@@ -18,11 +19,19 @@ const userFixture = (overrides: Partial<User> = {}): User =>
 
 describe('UsersService', () => {
   let prisma: { user: { findUnique: jest.Mock; upsert: jest.Mock; update: jest.Mock } };
+  let encryption: jest.Mocked<Pick<EncryptionService, 'encrypt' | 'decrypt'>>;
   let service: UsersService;
 
   beforeEach(() => {
     prisma = { user: { findUnique: jest.fn(), upsert: jest.fn(), update: jest.fn() } };
-    service = new UsersService(prisma as unknown as PrismaService);
+    encryption = {
+      encrypt: jest.fn((value: string) => `enc(${value})`),
+      decrypt: jest.fn((value: string) => value.replace(/^enc\(|\)$/g, '')),
+    };
+    service = new UsersService(
+      prisma as unknown as PrismaService,
+      encryption as unknown as EncryptionService,
+    );
   });
 
   describe('getProfile', () => {
@@ -88,7 +97,39 @@ describe('UsersService', () => {
       });
 
       expect(prisma.user.upsert.mock.calls[0][0].update).toMatchObject({
-        accessToken: 'gho_new',
+        accessToken: 'enc(gho_new)',
+      });
+    });
+
+    it('GitHub 토큰을 평문으로 저장하지 않는다', async () => {
+      prisma.user.upsert.mockResolvedValue(userFixture());
+
+      await service.upsertFromGithub({
+        githubId: '12345',
+        name: '구가영',
+        profileUrl: null,
+        accessToken: 'gho_plain',
+      });
+
+      const { create, update } = prisma.user.upsert.mock.calls[0][0];
+      expect(encryption.encrypt).toHaveBeenCalledWith('gho_plain');
+      expect(create.accessToken).not.toBe('gho_plain');
+      expect(update.accessToken).not.toBe('gho_plain');
+    });
+  });
+
+  describe('getGithubAccessToken', () => {
+    it('저장된 암호문을 복호화해서 돌려준다', async () => {
+      prisma.user.findUnique.mockResolvedValue(userFixture({ accessToken: 'enc(gho_real)' }));
+
+      await expect(service.getGithubAccessToken('user-1')).resolves.toBe('gho_real');
+    });
+
+    it('연동 토큰이 없으면 USER_NOT_FOUND로 알린다', async () => {
+      prisma.user.findUnique.mockResolvedValue(userFixture({ accessToken: null }));
+
+      await expect(service.getGithubAccessToken('user-1')).rejects.toMatchObject({
+        response: { errorCode: ErrorCode.USER_NOT_FOUND, message: expect.any(String) },
       });
     });
   });

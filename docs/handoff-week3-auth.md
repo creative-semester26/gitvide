@@ -177,12 +177,23 @@ api.interceptors.response.use(null, async (error) => {
 로그인할 때 받은 **GitHub access token을 `User.accessToken` 컬럼에 저장**해 뒀습니다.
 Repository/Issue/PR 조회할 때 이 값을 쓰시면 됩니다.
 
+> ⚠️ **컬럼을 직접 읽으면 안 됩니다.** ERD의 TODO였던 암호화를 적용해서 `User.accessToken`에는
+> 암호문이 들어 있습니다(AES-256-GCM). 평문은 아래 메서드로 꺼내주세요.
+>
+> ```ts
+> const githubToken = await this.usersService.getGithubAccessToken(userId);
+> ```
+>
+> `UsersModule`을 import하면 `UsersService`를 주입받을 수 있습니다. 이전에 "인터페이스는 안
+> 바꾸겠다"고 말씀드렸는데, 복호화 지점을 한 곳으로 모으는 편이 안전해서 메서드를 하나
+> 두는 쪽으로 바꿨습니다. 호출부는 이 한 줄이면 됩니다.
+
 - **scope**: `read:user repo` — 비공개 저장소의 Issue/PR까지 조회 가능합니다. 더 필요한 권한이
   있으면 알려주세요 (`auth.service.ts`의 `GITHUB_SCOPE` 한 줄입니다). scope를 바꾸면 기존
   사용자는 다시 로그인해야 반영됩니다.
 - **갱신 시점**: 재로그인할 때마다 최신 토큰으로 덮어씁니다.
-- ⚠️ 현재 **평문 저장**입니다 (ERD의 TODO). 암호화는 제가 이어서 처리하겠습니다. 읽는 코드는
-  `user.accessToken` 그대로 두시면 되고, 암호화 적용해도 인터페이스는 바꾸지 않겠습니다.
+- **암호화 키**(`TOKEN_ENCRYPTION_KEY`)는 각자 `.env`에 넣습니다. 키가 바뀌면 기존에 저장된
+  토큰은 복호화되지 않으므로 다시 로그인하면 됩니다.
 
 ### 백엔드에서 로그인한 사용자 꺼내기
 
@@ -210,9 +221,16 @@ export class RepositoriesController {
 ```bash
 cd backend
 npm install
+docker compose up -d     # PostgreSQL 기동 (따로 설치할 필요 없습니다)
 cp .env.example .env     # 값 채우기 (GitHub OAuth 정보는 따로 공유드립니다)
 npx prisma migrate dev   # 마이그레이션 적용
 npm run start:dev        # http://localhost:3000
+```
+
+`.env`의 `JWT_SECRET`, `TOKEN_ENCRYPTION_KEY`는 각자 아래 명령으로 만들어 넣으시면 됩니다.
+
+```bash
+node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
 ```
 
 - 프론트엔드 주소는 `.env`의 `FRONTEND_URL` 기준 **`http://localhost:5173`** 으로 잡아뒀습니다.
@@ -234,6 +252,7 @@ npm run start:dev        # http://localhost:3000
 
 ## 8. 아직 안 된 것
 
-- 로그아웃 / 세션 무효화 — 로드맵상 6주차
-- `User.accessToken` 암호화 (팀원 B 읽는 코드는 그대로 두셔도 됩니다)
+- 로그아웃 / 세션 무효화 — 로드맵상 6주차 (`refreshTokenHash`를 비우면 끝나도록 준비해뒀습니다)
 - 프로필 수정 API — 필요하면 말씀해주세요. GitHub 정보를 그대로 쓰는 구조라 당장은 안 넣었습니다
+- 배포 환경 쿠키 설정 — 지금은 로컬(localhost) 기준입니다. 프론트/백엔드 도메인이 달라지면
+  쿠키를 `SameSite=None; Secure`로 바꿔야 합니다

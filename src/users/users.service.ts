@@ -1,6 +1,7 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { User } from '@prisma/client';
 import { ErrorCode } from '../common/constants/error-code';
+import { EncryptionService } from '../common/crypto/encryption.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { UserProfileDto, toUserProfileDto } from './dto/user-profile.dto';
 
@@ -13,32 +14,55 @@ export interface GithubProfile {
 
 @Injectable()
 export class UsersService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly encryption: EncryptionService,
+  ) {}
 
   /**
    * GitHub 프로필 기준으로 사용자를 생성하거나 갱신한다.
    * githubId가 계정의 불변 식별자이므로(로그인 아이디는 변경 가능) 이 값을 기준으로 upsert 한다.
    */
   async upsertFromGithub(profile: GithubProfile): Promise<User> {
+    // GitHub 토큰은 사용자의 저장소에 접근할 수 있는 값이므로 암호화해서 저장한다
+    const accessToken = this.encryption.encrypt(profile.accessToken);
+
     return this.prisma.user.upsert({
       where: { githubId: profile.githubId },
       create: {
         githubId: profile.githubId,
         name: profile.name,
         profileUrl: profile.profileUrl,
-        accessToken: profile.accessToken,
+        accessToken,
       },
       // 재로그인 때마다 최신 프로필과 새 GitHub 토큰으로 갱신 (팀원 B가 이 토큰으로 GitHub API 호출)
       update: {
         name: profile.name,
         profileUrl: profile.profileUrl,
-        accessToken: profile.accessToken,
+        accessToken,
       },
     });
   }
 
+  /** 반환되는 User의 accessToken은 암호문이다. 평문이 필요하면 getGithubAccessToken()을 쓸 것. */
   async findById(id: string): Promise<User | null> {
     return this.prisma.user.findUnique({ where: { id } });
+  }
+
+  /**
+   * GitHub API 호출에 쓸 access token을 복호화해서 돌려준다. (팀원 B의 GitHub 연동용)
+   * DB 컬럼을 직접 읽으면 암호문이 나오므로 반드시 이 메서드를 통해 꺼내야 한다.
+   */
+  async getGithubAccessToken(userId: string): Promise<string> {
+    const user = await this.findById(userId);
+    if (!user?.accessToken) {
+      throw new NotFoundException({
+        errorCode: ErrorCode.USER_NOT_FOUND,
+        message: 'GitHub 연동 정보가 없습니다. 다시 로그인해 주세요.',
+      });
+    }
+
+    return this.encryption.decrypt(user.accessToken);
   }
 
   /**

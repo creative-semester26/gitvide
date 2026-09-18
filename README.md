@@ -24,13 +24,39 @@ GitHub를 쓰는 소규모 개발팀을 위한 AI Task 분해 + 진행도 자동
 
 ```bash
 npm install
-cp .env.example .env   # DATABASE_URL 등 채우기
+docker compose up -d       # PostgreSQL 기동 (로컬에 직접 설치할 필요 없음)
+cp .env.example .env       # 아래 "환경변수" 참고해서 채우기
 npx prisma generate
 npx prisma migrate dev
 npm run start:dev
 ```
 
 `GET /health` 로 서버 및 공통 응답 형식 동작을 확인할 수 있습니다.
+테스트는 `npm test` (DB 없이 동작합니다).
+
+DB를 내릴 때는 `docker compose down`, 데이터까지 비우려면 `docker compose down -v`.
+
+### 환경변수
+
+`.env.example`을 복사한 뒤 아래 값을 채웁니다. `docker compose`로 띄운 DB를 쓴다면
+`DATABASE_URL`은 예시 값 그대로 두면 됩니다.
+
+| 키 | 설명 |
+|---|---|
+| `JWT_SECRET` | Access 토큰 서명 키 |
+| `TOKEN_ENCRYPTION_KEY` | GitHub 토큰 암호화 키 (32바이트 hex) |
+| `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` | GitHub OAuth App 정보 (팀 내 공유) |
+
+비밀 키 두 개는 아래 명령으로 생성합니다.
+
+```bash
+node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
+```
+
+## 인증
+
+GitHub OAuth 로그인과 토큰 정책은 [docs/architecture.md](docs/architecture.md),
+프론트엔드/팀원 연동 방법은 [docs/handoff-week3-auth.md](docs/handoff-week3-auth.md) 참고.
 
 ## 공통 API 응답 형식
 

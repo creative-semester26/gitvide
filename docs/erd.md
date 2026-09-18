@@ -20,7 +20,9 @@
 
 ## 팀원 B 피드백 반영 (2주차 추가)
 
-- `User.accessToken` — GitHub API 인증용 토큰 저장 (TODO: 저장 시 암호화 필요)
+- `User.accessToken` — GitHub API 인증용 토큰. AES-256-GCM 암호화 후 저장(3주차 적용).
+  평문이 필요하면 `UsersService.getGithubAccessToken(userId)`로 꺼낸다
+- `User.refreshTokenHash` — Refresh 토큰의 SHA-256 해시. 원문은 저장하지 않으며, NULL로 비우면 세션이 무효화된다
 - `Task.progressRate` — Issue/PR 상태 기반으로 계산된 진행률 캐시. Dashboard 조회마다 재계산하지 않도록 저장
 - `GithubLink.lastSyncedAt` — 마지막 GitHub 동기화 시점 표시
 
