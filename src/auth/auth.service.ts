@@ -1,11 +1,11 @@
 import { Injectable, InternalServerErrorException, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { JwtService, TokenExpiredError } from '@nestjs/jwt';
 import { User } from '@prisma/client';
-import { createHash, randomBytes, timingSafeEqual } from 'crypto';
+import { randomBytes, timingSafeEqual } from 'crypto';
 import { ErrorCode } from '../common/constants/error-code';
 import { GithubProfile, UsersService } from '../users/users.service';
-import { AuthenticatedUser, JwtPayload, TokenPair } from './jwt-payload';
+import { JwtPayload, TokenPair } from './jwt-payload';
+import { TokenService } from './token.service';
 
 const GITHUB_AUTHORIZE_URL = 'https://github.com/login/oauth/authorize';
 const GITHUB_TOKEN_URL = 'https://github.com/login/oauth/access_token';
@@ -27,18 +27,16 @@ export class AuthService {
   private readonly clientId: string;
   private readonly clientSecret: string;
   private readonly callbackUrl: string;
-  private readonly refreshTokenTtlDays: number;
 
   constructor(
     private readonly config: ConfigService,
-    private readonly jwt: JwtService,
+    private readonly tokens: TokenService,
     private readonly users: UsersService,
   ) {
     // 설정 누락은 기동 시점에 바로 드러나도록 생성자에서 검증한다 (로그인 시도할 때 알게 되면 늦음)
     this.clientId = this.requireConfig('GITHUB_CLIENT_ID');
     this.clientSecret = this.requireConfig('GITHUB_CLIENT_SECRET');
     this.callbackUrl = this.requireConfig('GITHUB_CALLBACK_URL');
-    this.refreshTokenTtlDays = Number(this.config.get('REFRESH_TOKEN_EXPIRES_DAYS') ?? 14);
   }
 
   /** CSRF 방어용 state 값. 콜백에서 쿠키에 저장된 값과 대조한다. */
@@ -84,14 +82,20 @@ export class AuthService {
    */
   async issueTokens(user: User): Promise<TokenPair> {
     const payload: JwtPayload = { sub: user.id, githubId: user.githubId };
-    const refreshToken = randomBytes(48).toString('hex');
-    const refreshTokenExpiresAt = new Date(
-      Date.now() + this.refreshTokenTtlDays * 24 * 60 * 60 * 1000,
+    const refreshToken = this.tokens.createRefreshToken();
+    const refreshTokenExpiresAt = this.tokens.nextRefreshTokenExpiry();
+
+    await this.users.setRefreshToken(
+      user.id,
+      this.tokens.hashToken(refreshToken),
+      refreshTokenExpiresAt,
     );
 
-    await this.users.setRefreshToken(user.id, this.hashToken(refreshToken), refreshTokenExpiresAt);
-
-    return { accessToken: this.jwt.sign(payload), refreshToken, refreshTokenExpiresAt };
+    return {
+      accessToken: this.tokens.signAccessToken(payload),
+      refreshToken,
+      refreshTokenExpiresAt,
+    };
   }
 
   /**
@@ -103,7 +107,7 @@ export class AuthService {
       throw this.refreshTokenError();
     }
 
-    const user = await this.users.findByRefreshTokenHash(this.hashToken(refreshToken));
+    const user = await this.users.findByRefreshTokenHash(this.tokens.hashToken(refreshToken));
     if (!user || !user.refreshTokenExpiresAt) {
       throw this.refreshTokenError();
     }
@@ -118,30 +122,6 @@ export class AuthService {
     }
 
     return this.issueTokens(user);
-  }
-
-  /** Access 토큰 검증. JwtAuthGuard가 사용하며, 만료와 위조를 구분해 알려준다. */
-  verifyAccessToken(token: string): AuthenticatedUser {
-    try {
-      const payload = this.jwt.verify<JwtPayload>(token);
-      return { userId: payload.sub, githubId: payload.githubId };
-    } catch (error) {
-      if (error instanceof TokenExpiredError) {
-        // 프론트엔드는 이 코드를 보고 /auth/refresh로 재발급을 시도한다
-        throw new UnauthorizedException({
-          errorCode: ErrorCode.TOKEN_EXPIRED,
-          message: '토큰이 만료되었습니다.',
-        });
-      }
-      throw new UnauthorizedException({
-        errorCode: ErrorCode.TOKEN_INVALID,
-        message: '유효하지 않은 토큰입니다.',
-      });
-    }
-  }
-
-  private hashToken(raw: string): string {
-    return createHash('sha256').update(raw).digest('hex');
   }
 
   /** 없는 토큰과 위조된 토큰을 같은 응답으로 처리해 토큰 존재 여부를 흘리지 않는다. */

@@ -1,8 +1,8 @@
 import { CanActivate, ExecutionContext, Injectable, UnauthorizedException } from '@nestjs/common';
 import { Request } from 'express';
 import { ErrorCode } from '../../common/constants/error-code';
-import { AuthService } from '../auth.service';
 import { AuthenticatedUser } from '../jwt-payload';
+import { TokenService } from '../token.service';
 
 /**
  * Authorization: Bearer <accessToken>을 검증하고 request.user에 사용자 정보를 채운다.
@@ -10,7 +10,7 @@ import { AuthenticatedUser } from '../jwt-payload';
  */
 @Injectable()
 export class JwtAuthGuard implements CanActivate {
-  constructor(private readonly authService: AuthService) {}
+  constructor(private readonly tokenService: TokenService) {}
 
   canActivate(context: ExecutionContext): boolean {
     const request = context.switchToHttp().getRequest<Request & { user?: AuthenticatedUser }>();
@@ -23,7 +23,7 @@ export class JwtAuthGuard implements CanActivate {
       });
     }
 
-    request.user = this.authService.verifyAccessToken(token);
+    request.user = this.tokenService.verifyAccessToken(token);
     return true;
   }
 

@@ -8,6 +8,7 @@
 AppModule
  ├─ PrismaModule (Global)      DB 커넥션 단일 소스
  ├─ AuthModule                 GitHub OAuth, JWT 발급/갱신/만료, 로그아웃
+ │   └─ TokenModule            토큰 생성·검증 + JwtAuthGuard (DB 비의존)
  ├─ UsersModule                사용자 저장/조회
  ├─ ProjectsModule             프로젝트 CRUD, 멤버·권한
  ├─ TasksModule                Task Tree CRUD/상태
@@ -68,9 +69,28 @@ API 호출 → 401 TOKEN_EXPIRED → POST /auth/refresh (쿠키 자동 전송)
 - Refresh 토큰은 DB에 **SHA-256 해시만** 저장(`User.refreshTokenHash`). DB가 유출돼도 토큰 재사용 불가
 - 재발급 때마다 Refresh 토큰을 교체(회전)하므로 탈취된 토큰의 유효 기간이 짧다
 - `refreshTokenHash`를 NULL로 비우면 즉시 세션 무효화 → 6주차 로그아웃의 토대
-- 인증이 필요한 컨트롤러는 `@UseGuards(JwtAuthGuard)` + `@CurrentUser()` 사용 (해당 모듈에서 `AuthModule` import)
+- 인증이 필요한 컨트롤러는 `@UseGuards(JwtAuthGuard)` + `@CurrentUser()` 사용 (해당 모듈에서 `TokenModule` import)
+
+### TokenModule을 따로 둔 이유
+
+`AuthModule`은 사용자 저장을 위해 `UsersModule`을 import한다. 그런데 `UsersModule`도 `/users/me`에
+`JwtAuthGuard`가 필요해서 `AuthModule`을 import하면 **순환 참조**가 된다.
+
+토큰의 생성·검증은 DB를 전혀 모르는 작업이므로 `TokenService` + `JwtAuthGuard`만 `TokenModule`로
+분리했다. 인증이 필요한 모듈은 `AuthModule`이 아니라 `TokenModule`만 import하면 되므로,
+앞으로 추가될 Projects/Tasks 모듈도 같은 문제를 겪지 않는다.
+
+```
+AuthModule ──→ UsersModule ──┐
+     └────────→ TokenModule ←┘   (TokenModule은 아무것도 import하지 않음)
+```
+
+## 응답에서 민감 정보 제외
+
+`User` 엔티티에는 `accessToken`(GitHub 토큰)과 `refreshTokenHash`가 들어 있어 그대로 반환하면 안 된다.
+`toUserProfileDto()`를 거쳐 필요한 필드만 내려보내며, GitHub 연동 상태는 토큰 값 대신
+`githubConnected: boolean`으로 표현한다.
 
 ## 3주차 잔여
 
-- `UsersModule`에 `GET /users/me` 등 조회 API
 - `User.accessToken` 암호화 저장 (ERD TODO)

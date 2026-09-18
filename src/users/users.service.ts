@@ -1,6 +1,8 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, NotFoundException } from '@nestjs/common';
 import { User } from '@prisma/client';
+import { ErrorCode } from '../common/constants/error-code';
 import { PrismaService } from '../prisma/prisma.service';
+import { UserProfileDto, toUserProfileDto } from './dto/user-profile.dto';
 
 export interface GithubProfile {
   githubId: string;
@@ -37,6 +39,22 @@ export class UsersService {
 
   async findById(id: string): Promise<User | null> {
     return this.prisma.user.findUnique({ where: { id } });
+  }
+
+  /**
+   * 토큰은 유효하지만 사용자가 DB에 없을 수 있다(탈퇴 등). 이 경우 404로 구분해 알린다.
+   * 401로 내리면 프론트가 토큰 재발급을 시도하며 같은 실패를 반복한다.
+   */
+  async getProfile(id: string): Promise<UserProfileDto> {
+    const user = await this.findById(id);
+    if (!user) {
+      throw new NotFoundException({
+        errorCode: ErrorCode.USER_NOT_FOUND,
+        message: '사용자를 찾을 수 없습니다.',
+      });
+    }
+
+    return toUserProfileDto(user);
   }
 
   async findByRefreshTokenHash(refreshTokenHash: string): Promise<User | null> {

@@ -5,6 +5,7 @@ import { createHash } from 'crypto';
 import { ErrorCode } from '../common/constants/error-code';
 import { UsersService } from '../users/users.service';
 import { AuthService } from './auth.service';
+import { TokenService } from './token.service';
 
 const ENV: Record<string, string> = {
   GITHUB_CLIENT_ID: 'client-id',
@@ -44,14 +45,18 @@ describe('AuthService', () => {
   let users: jest.Mocked<Pick<UsersService, 'setRefreshToken' | 'findByRefreshTokenHash'>>;
 
   beforeEach(() => {
+    const config = { get: (key: string) => ENV[key] } as ConfigService;
     jwt = new JwtService({ secret: 'test-secret', signOptions: { expiresIn: '30m' } });
     users = {
       setRefreshToken: jest.fn().mockResolvedValue(undefined),
       findByRefreshTokenHash: jest.fn().mockResolvedValue(null),
     };
 
-    const config = { get: (key: string) => ENV[key] } as ConfigService;
-    service = new AuthService(config, jwt, users as unknown as UsersService);
+    service = new AuthService(
+      config,
+      new TokenService(config, jwt),
+      users as unknown as UsersService,
+    );
   });
 
   describe('issueTokens', () => {
@@ -78,37 +83,6 @@ describe('AuthService', () => {
 
       const days = (refreshTokenExpiresAt.getTime() - Date.now()) / (24 * 60 * 60 * 1000);
       expect(days).toBeCloseTo(14, 1);
-    });
-  });
-
-  describe('verifyAccessToken', () => {
-    it('유효한 토큰에서 사용자 정보를 복원한다', async () => {
-      const { accessToken } = await service.issueTokens(userFixture());
-
-      expect(service.verifyAccessToken(accessToken)).toEqual({
-        userId: 'user-1',
-        githubId: '12345',
-      });
-    });
-
-    it('만료된 토큰은 TOKEN_EXPIRED로 구분한다', () => {
-      const expired = jwt.sign({ sub: 'user-1', githubId: '12345' }, { expiresIn: '-1s' });
-
-      expect(() => service.verifyAccessToken(expired)).toThrow(
-        expect.objectContaining({
-          response: expect.objectContaining({ errorCode: ErrorCode.TOKEN_EXPIRED }),
-        }),
-      );
-    });
-
-    it('위조된 토큰은 TOKEN_INVALID로 구분한다', () => {
-      const forged = new JwtService({ secret: 'other-secret' }).sign({ sub: 'user-1' });
-
-      expect(() => service.verifyAccessToken(forged)).toThrow(
-        expect.objectContaining({
-          response: expect.objectContaining({ errorCode: ErrorCode.TOKEN_INVALID }),
-        }),
-      );
     });
   });
 
@@ -181,6 +155,18 @@ describe('AuthService', () => {
       const state = service.createState();
 
       expect(() => service.verifyState(state, state)).not.toThrow();
+    });
+  });
+
+  describe('buildAuthorizeUrl', () => {
+    it('GitHub 인가 URL에 client_id·redirect_uri·scope·state를 담는다', () => {
+      const url = new URL(service.buildAuthorizeUrl('state-value'));
+
+      expect(url.origin + url.pathname).toBe('https://github.com/login/oauth/authorize');
+      expect(url.searchParams.get('client_id')).toBe('client-id');
+      expect(url.searchParams.get('redirect_uri')).toBe(ENV.GITHUB_CALLBACK_URL);
+      expect(url.searchParams.get('scope')).toBe('read:user repo');
+      expect(url.searchParams.get('state')).toBe('state-value');
     });
   });
 });

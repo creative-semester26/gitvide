@@ -129,6 +129,7 @@ api.interceptors.response.use(null, async (error) => {
 | GET | `/auth/github` | - | GitHub 인가 페이지로 리다이렉트 (302) |
 | GET | `/auth/github/callback` | - | GitHub 콜백 전용. 프론트가 직접 부를 일 없음 |
 | POST | `/auth/refresh` | 쿠키 | Access 토큰 재발급 |
+| GET | `/users/me` | Bearer | 내 프로필 + GitHub 연동 상태 |
 
 ### POST /auth/refresh
 
@@ -140,6 +141,34 @@ api.interceptors.response.use(null, async (error) => {
   ```
 
 - 실패 `401` — `REFRESH_TOKEN_INVALID` 또는 `TOKEN_EXPIRED` → 로그인 화면으로
+
+### GET /users/me
+
+로그인한 사용자 정보입니다. 헤더에 이름·아바타를 띄우거나, 진입 시 세션이 살아있는지 확인하는 용도로
+쓰시면 됩니다.
+
+- 요청: `Authorization: Bearer {accessToken}`
+- 성공 `200`
+
+  ```json
+  {
+    "success": true,
+    "data": {
+      "id": "clxxxx...",
+      "githubId": "12345",
+      "name": "구가영",
+      "profileUrl": "https://avatars.githubusercontent.com/u/12345",
+      "githubConnected": true,
+      "createdAt": "2026-09-17T12:00:00.000Z"
+    },
+    "message": "요청 성공"
+  }
+  ```
+
+- 실패 `401` `TOKEN_EXPIRED` → 재발급 후 재시도 / `404` `USER_NOT_FOUND` → 로그인 화면으로
+
+> `profileUrl`은 아바타 이미지 주소, `githubConnected`는 GitHub 연동 여부입니다.
+> GitHub 토큰 값 자체는 보안상 응답에 포함하지 않습니다.
 
 ---
 
@@ -168,7 +197,8 @@ export class RepositoriesController {
 }
 ```
 
-- 해당 모듈에 `imports: [AuthModule]` 추가해주세요 (`JwtAuthGuard`가 거기서 export됩니다)
+- 해당 모듈에 `imports: [TokenModule]` 추가해주세요 (`src/auth/token.module.ts`에서 `JwtAuthGuard`를
+  export합니다. `AuthModule`이 아니라 `TokenModule`인 이유는 순환 참조를 피하기 위해서입니다)
 - `@CurrentUser()`는 `src/common/decorators/current-user.decorator.ts`
 - 토큰에서 바로 복원하므로 DB 조회가 없습니다. User 레코드 전체가 필요하면
   `UsersService.findById(user.userId)`를 쓰세요
@@ -204,6 +234,6 @@ npm run start:dev        # http://localhost:3000
 
 ## 8. 아직 안 된 것
 
-- `GET /users/me` (내 정보 조회) — 이번 주 안에 추가 예정
 - 로그아웃 / 세션 무효화 — 로드맵상 6주차
-- `User.accessToken` 암호화
+- `User.accessToken` 암호화 (팀원 B 읽는 코드는 그대로 두셔도 됩니다)
+- 프로필 수정 API — 필요하면 말씀해주세요. GitHub 정보를 그대로 쓰는 구조라 당장은 안 넣었습니다

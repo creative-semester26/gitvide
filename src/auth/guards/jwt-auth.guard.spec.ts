@@ -1,7 +1,7 @@
 import { ExecutionContext } from '@nestjs/common';
 import { ErrorCode } from '../../common/constants/error-code';
-import { AuthService } from '../auth.service';
 import { AuthenticatedUser } from '../jwt-payload';
+import { TokenService } from '../token.service';
 import { JwtAuthGuard } from './jwt-auth.guard';
 
 const contextWith = (authorization?: string) => {
@@ -24,7 +24,7 @@ describe('JwtAuthGuard', () => {
 
   beforeEach(() => {
     verifyAccessToken = jest.fn().mockReturnValue(authenticated);
-    guard = new JwtAuthGuard({ verifyAccessToken } as unknown as AuthService);
+    guard = new JwtAuthGuard({ verifyAccessToken } as unknown as TokenService);
   });
 
   it('Bearer 토큰을 검증하고 request.user를 채운다', () => {
