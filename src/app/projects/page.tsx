@@ -10,8 +10,8 @@ export default function ProjectsPage() {
   const hasProjects = mockProjects.length > 0;
 
   return (
-    <div className="mx-auto w-full max-w-5xl px-6 py-10">
-      <div className="mb-8 flex items-center justify-between">
+    <div className="mx-auto w-full max-w-5xl px-4 py-6 sm:px-6 sm:py-10">
+      <div className="mb-8 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <h1 className="text-2xl font-semibold text-foreground">내 프로젝트</h1>
         <Button
           render={<Link href="/projects/new" />}

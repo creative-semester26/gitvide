@@ -33,9 +33,7 @@ function readChartTokens(): ChartTokens {
     surface: token(styles, "--card", "#0f0f0f"),
     status: {
       미시작: token(styles, "--muted-foreground", "#6b7280"),
-      // '진행 중'에 해당하는 노란색은 아직 디자인 토큰에 없어 뱃지와 동일한 값을 직접 쓴다.
-      // 토큰 추가를 팀원 D에게 요청해 둔 상태.
-      "진행 중": "#facc15",
+      "진행 중": token(styles, "--warning", "#facc15"),
       완료: token(styles, "--chart-1", "#4ade80"),
     },
   };

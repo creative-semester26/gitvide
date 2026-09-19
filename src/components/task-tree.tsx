@@ -157,20 +157,22 @@ export function TaskTree({ tasks: initialTasks }: { tasks: Task[] }) {
   }
 
   return (
-    <div className="flex flex-1 gap-6">
-      <div className="flex-1 space-y-0.5 rounded-lg border border-border bg-card p-2">
-        {tasks.map((task) => (
-          <TaskNode
-            key={task.id}
-            task={task}
-            depth={0}
-            expandedIds={expandedIds}
-            onToggle={toggleExpanded}
-            selectedId={selected?.id ?? null}
-            onSelect={setSelected}
-            onRequestDelete={setDeleteTarget}
-          />
-        ))}
+    <div className="flex min-w-0 flex-1 flex-col gap-6 lg:flex-row">
+      <div className="min-w-0 flex-1 overflow-x-auto rounded-lg border border-border bg-card p-2">
+        <div className="min-w-max space-y-0.5">
+          {tasks.map((task) => (
+            <TaskNode
+              key={task.id}
+              task={task}
+              depth={0}
+              expandedIds={expandedIds}
+              onToggle={toggleExpanded}
+              selectedId={selected?.id ?? null}
+              onSelect={setSelected}
+              onRequestDelete={setDeleteTarget}
+            />
+          ))}
+        </div>
       </div>
 
       <Dialog
@@ -200,7 +202,12 @@ export function TaskTree({ tasks: initialTasks }: { tasks: Task[] }) {
         </DialogContent>
       </Dialog>
 
-      <aside className="hidden w-72 shrink-0 rounded-lg border border-border bg-card p-4 lg:block">
+      <aside
+        className={cn(
+          "w-full shrink-0 rounded-lg border border-border bg-card p-4 lg:block lg:w-72",
+          selected ? "block" : "hidden lg:block"
+        )}
+      >
         {selected ? (
           <div className="space-y-4">
             <div>

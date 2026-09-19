@@ -39,6 +39,8 @@
   --color-popover: var(--popover);
   --color-card-foreground: var(--card-foreground);
   --color-card: var(--card);
+  --color-warning-foreground: var(--warning-foreground);
+  --color-warning: var(--warning);
   --radius-sm: calc(var(--radius) * 0.6);
   --radius-md: calc(var(--radius) * 0.8);
   --radius-lg: var(--radius);
@@ -67,6 +69,8 @@
   --border: #1f2f23;
   --input: #1f2f23;
   --ring: #22c55e;
+  --warning: #facc15;
+  --warning-foreground: #422006;
   --chart-1: #4ade80;
   --chart-2: #22c55e;
   --chart-3: #16a34a;
@@ -102,6 +106,8 @@
   --border: #1f2f23;
   --input: #1f2f23;
   --ring: #22c55e;
+  --warning: #facc15;
+  --warning-foreground: #422006;
   --chart-1: #4ade80;
   --chart-2: #22c55e;
   --chart-3: #16a34a;

@@ -1,9 +1,17 @@
 "use client";
 
+import { useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { usePathname } from "next/navigation";
-import { LayoutDashboard, ListTree, GitBranch, LogOut } from "lucide-react";
+import {
+  LayoutDashboard,
+  ListTree,
+  GitBranch,
+  LogOut,
+  Menu,
+  X,
+} from "lucide-react";
 import { AvatarFallbackCircle } from "@/components/avatar-fallback-circle";
 import { cn } from "@/lib/utils";
 
@@ -12,15 +20,18 @@ function NavItem({
   label,
   icon: Icon,
   active,
+  onNavigate,
 }: {
   href: string;
   label: string;
   icon: React.ComponentType<{ className?: string }>;
   active: boolean;
+  onNavigate: () => void;
 }) {
   return (
     <Link
       href={href}
+      onClick={onNavigate}
       className={cn(
         "flex items-center gap-3 rounded-md px-3 py-2 text-sm transition-colors",
         active
@@ -34,15 +45,17 @@ function NavItem({
   );
 }
 
-export function ProjectSidebar({
+function SidebarContent({
   projectId,
   projectName,
+  pathname,
+  onNavigate,
 }: {
   projectId: string;
   projectName: string;
+  pathname: string | null;
+  onNavigate: () => void;
 }) {
-  const pathname = usePathname();
-
   const navItems = [
     {
       href: `/projects/${projectId}/dashboard`,
@@ -62,9 +75,13 @@ export function ProjectSidebar({
   ];
 
   return (
-    <aside className="flex h-full w-60 shrink-0 flex-col border-r border-border bg-sidebar">
+    <div className="flex h-full flex-col bg-sidebar">
       <div className="px-4 py-5">
-        <Link href="/projects" className="flex items-center gap-2">
+        <Link
+          href="/projects"
+          onClick={onNavigate}
+          className="flex items-center gap-2"
+        >
           <Image
             src="/logo.png"
             alt="GitVide"
@@ -90,7 +107,8 @@ export function ProjectSidebar({
             href={item.href}
             label={item.label}
             icon={item.icon}
-            active={pathname === item.href || pathname?.startsWith(item.href + "/")}
+            active={pathname === item.href || !!pathname?.startsWith(item.href + "/")}
+            onNavigate={onNavigate}
           />
         ))}
       </nav>
@@ -109,6 +127,77 @@ export function ProjectSidebar({
           <LogOut className="h-4 w-4" />
         </button>
       </div>
-    </aside>
+    </div>
+  );
+}
+
+export function ProjectSidebar({
+  projectId,
+  projectName,
+}: {
+  projectId: string;
+  projectName: string;
+}) {
+  const pathname = usePathname();
+  const [isOpen, setIsOpen] = useState(false);
+
+  return (
+    <>
+      {/* 모바일 상단 바: lg 이상에서는 고정 사이드바가 대신하므로 숨긴다 */}
+      <div className="flex items-center gap-3 border-b border-border bg-sidebar px-4 py-3 lg:hidden">
+        <button
+          type="button"
+          onClick={() => setIsOpen(true)}
+          aria-label="메뉴 열기"
+          className="text-foreground"
+        >
+          <Menu className="h-5 w-5" />
+        </button>
+        <span className="truncate text-sm font-medium text-foreground">
+          {projectName}
+        </span>
+      </div>
+
+      {/* 데스크탑 고정 사이드바 */}
+      <aside className="hidden h-full w-60 shrink-0 border-r border-border lg:block">
+        <SidebarContent
+          projectId={projectId}
+          projectName={projectName}
+          pathname={pathname}
+          onNavigate={() => {}}
+        />
+      </aside>
+
+      {/* 모바일 오버레이 사이드바 */}
+      {isOpen && (
+        <div className="fixed inset-0 z-50 lg:hidden">
+          <div
+            className="absolute inset-0 bg-black/60"
+            onClick={() => setIsOpen(false)}
+            aria-hidden
+          />
+          <aside className="absolute inset-y-0 left-0 w-72 max-w-[80vw] border-r border-border">
+            <div className="flex items-center justify-end px-3 py-3">
+              <button
+                type="button"
+                onClick={() => setIsOpen(false)}
+                aria-label="메뉴 닫기"
+                className="text-muted-foreground hover:text-foreground"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <div className="h-[calc(100%-3rem)]">
+              <SidebarContent
+                projectId={projectId}
+                projectName={projectName}
+                pathname={pathname}
+                onNavigate={() => setIsOpen(false)}
+              />
+            </div>
+          </aside>
+        </div>
+      )}
+    </>
   );
 }

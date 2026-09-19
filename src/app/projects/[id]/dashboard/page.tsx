@@ -24,15 +24,15 @@ export default async function DashboardPage({
   const statusCounts = countLeafStatuses(mockTaskTree);
 
   return (
-    <div className="mx-auto w-full max-w-5xl space-y-8 px-6 py-10">
-      <div className="flex items-start justify-between gap-4">
-        <div className="space-y-3">
+    <div className="mx-auto w-full max-w-5xl space-y-8 px-4 py-6 sm:px-6 sm:py-10">
+      <div className="flex flex-col items-start gap-4 sm:flex-row sm:items-start sm:justify-between">
+        <div className="w-full space-y-3 sm:w-auto">
           <h1 className="text-2xl font-semibold text-foreground">
             {project.name}
           </h1>
           <div className="flex items-center gap-3">
-            <Progress value={project.progress} className="w-64" />
-            <span className="text-sm font-medium text-primary">
+            <Progress value={project.progress} className="w-full max-w-64" />
+            <span className="shrink-0 text-sm font-medium text-primary">
               {project.progress}%
             </span>
           </div>
