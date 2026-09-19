@@ -14,7 +14,8 @@ import {
 } from "@/components/ui/select";
 import { AvatarFallbackCircle } from "@/components/avatar-fallback-circle";
 import { GithubStatusBadge } from "@/components/status-badge";
-import { mockIssuesAndPrs, mockTaskTree } from "@/lib/mock-data";
+import { mockIssuesAndPrs } from "@/lib/domains/github";
+import { mockTaskTree } from "@/lib/domains/task";
 
 const filterTabs = ["전체", "open", "closed", "merged"] as const;
 

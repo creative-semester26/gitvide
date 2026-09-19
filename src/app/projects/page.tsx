@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
 import { EmptyState } from "@/components/empty-state";
-import { mockProjects } from "@/lib/mock-data";
+import { mockProjects } from "@/lib/domains/project";
 
 export default function ProjectsPage() {
   const hasProjects = mockProjects.length > 0;

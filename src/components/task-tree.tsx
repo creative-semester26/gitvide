@@ -2,7 +2,14 @@
 
 import { useState } from "react";
 import { toast } from "sonner";
-import { ChevronDown, ChevronRight, Pencil, Trash2, Link2 } from "lucide-react";
+import {
+  ChevronDown,
+  ChevronRight,
+  Pencil,
+  Plus,
+  Trash2,
+  Link2,
+} from "lucide-react";
 import { TaskStatusBadge } from "@/components/status-badge";
 import { AvatarFallbackCircle } from "@/components/avatar-fallback-circle";
 import { Button } from "@/components/ui/button";
@@ -14,9 +21,17 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import type { Task } from "@/lib/mock-data";
+import {
+  TaskFormDialog,
+  type TaskFormValues,
+} from "@/components/task-form-dialog";
+import type { Task } from "@/lib/domains/task";
 import { collectParentIds } from "@/lib/task-tree";
 import { cn } from "@/lib/utils";
+
+function createTaskId() {
+  return `t-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+}
 
 function initial(name: string) {
   return name.slice(0, 1);
@@ -30,6 +45,8 @@ function TaskNode({
   selectedId,
   onSelect,
   onRequestDelete,
+  onRequestEdit,
+  onRequestAddChild,
 }: {
   task: Task;
   depth: number;
@@ -38,6 +55,8 @@ function TaskNode({
   selectedId: string | null;
   onSelect: (task: Task) => void;
   onRequestDelete: (task: Task) => void;
+  onRequestEdit: (task: Task) => void;
+  onRequestAddChild: (task: Task) => void;
 }) {
   const hasChildren = !!task.children?.length;
   const expanded = expandedIds.has(task.id);
@@ -86,7 +105,20 @@ function TaskNode({
         <AvatarFallbackCircle label={initial(task.assignee)} className="h-6 w-6 text-xs" />
 
         <div className="hidden items-center gap-1 group-hover:flex">
-          <button type="button" className="text-muted-foreground hover:text-foreground" aria-label="수정">
+          <button
+            type="button"
+            onClick={() => onRequestAddChild(task)}
+            className="text-muted-foreground hover:text-foreground"
+            aria-label="하위 Task 추가"
+          >
+            <Plus className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => onRequestEdit(task)}
+            className="text-muted-foreground hover:text-foreground"
+            aria-label="수정"
+          >
             <Pencil className="h-3.5 w-3.5" />
           </button>
           <button
@@ -112,6 +144,8 @@ function TaskNode({
               selectedId={selectedId}
               onSelect={onSelect}
               onRequestDelete={onRequestDelete}
+              onRequestEdit={onRequestEdit}
+              onRequestAddChild={onRequestAddChild}
             />
           ))}
         </div>
@@ -120,10 +154,16 @@ function TaskNode({
   );
 }
 
+type FormTarget =
+  | { mode: "create-root" }
+  | { mode: "create-child"; parent: Task }
+  | { mode: "edit"; task: Task };
+
 export function TaskTree({ tasks: initialTasks }: { tasks: Task[] }) {
   const [tasks, setTasks] = useState(initialTasks);
   const [selected, setSelected] = useState<Task | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Task | null>(null);
+  const [formTarget, setFormTarget] = useState<FormTarget | null>(null);
   // 접기/펼치기는 서버가 보유한 Task 데이터가 아니라 화면 전용 상태이므로
   // 열린 노드의 id만 Set으로 분리해 관리한다. 초기 상태는 전체 펼침.
   const [expandedIds, setExpandedIds] = useState(
@@ -148,6 +188,32 @@ export function TaskTree({ tasks: initialTasks }: { tasks: Task[] }) {
       );
   }
 
+  function updateTaskById(
+    list: Task[],
+    id: string,
+    patch: Partial<Task>
+  ): Task[] {
+    return list.map((task) => {
+      if (task.id === id) return { ...task, ...patch };
+      if (task.children) {
+        return { ...task, children: updateTaskById(task.children, id, patch) };
+      }
+      return task;
+    });
+  }
+
+  function addChildById(list: Task[], parentId: string, child: Task): Task[] {
+    return list.map((task) => {
+      if (task.id === parentId) {
+        return { ...task, children: [...(task.children ?? []), child] };
+      }
+      if (task.children) {
+        return { ...task, children: addChildById(task.children, parentId, child) };
+      }
+      return task;
+    });
+  }
+
   function confirmDelete() {
     if (!deleteTarget) return;
     setTasks((prev) => removeTaskById(prev, deleteTarget.id));
@@ -156,24 +222,82 @@ export function TaskTree({ tasks: initialTasks }: { tasks: Task[] }) {
     setDeleteTarget(null);
   }
 
+  function handleFormSubmit(values: TaskFormValues) {
+    if (!formTarget) return;
+
+    if (formTarget.mode === "edit") {
+      const patch = {
+        title: values.title,
+        assignee: values.assignee,
+        status: values.status,
+        linkedIssue: values.linkedIssue || undefined,
+      };
+      setTasks((prev) => updateTaskById(prev, formTarget.task.id, patch));
+      setSelected((prev) =>
+        prev?.id === formTarget.task.id ? { ...prev, ...patch } : prev
+      );
+      toast.success(`"${values.title}" Task를 수정했어요`);
+      return;
+    }
+
+    const newTask: Task = {
+      id: createTaskId(),
+      title: values.title,
+      assignee: values.assignee,
+      status: values.status,
+      linkedIssue: values.linkedIssue || undefined,
+    };
+
+    if (formTarget.mode === "create-child") {
+      setTasks((prev) => addChildById(prev, formTarget.parent.id, newTask));
+      setExpandedIds((prev) => new Set(prev).add(formTarget.parent.id));
+    } else {
+      setTasks((prev) => [...prev, newTask]);
+    }
+    toast.success(`"${values.title}" Task를 추가했어요`);
+  }
+
   return (
     <div className="flex min-w-0 flex-1 flex-col gap-6 lg:flex-row">
-      <div className="min-w-0 flex-1 overflow-x-auto rounded-lg border border-border bg-card p-2">
-        <div className="min-w-max space-y-0.5">
-          {tasks.map((task) => (
-            <TaskNode
-              key={task.id}
-              task={task}
-              depth={0}
-              expandedIds={expandedIds}
-              onToggle={toggleExpanded}
-              selectedId={selected?.id ?? null}
-              onSelect={setSelected}
-              onRequestDelete={setDeleteTarget}
-            />
-          ))}
+      <div className="flex min-w-0 flex-1 flex-col gap-4">
+        <div className="min-w-0 overflow-x-auto rounded-lg border border-border bg-card p-2">
+          <div className="min-w-max space-y-0.5">
+            {tasks.map((task) => (
+              <TaskNode
+                key={task.id}
+                task={task}
+                depth={0}
+                expandedIds={expandedIds}
+                onToggle={toggleExpanded}
+                selectedId={selected?.id ?? null}
+                onSelect={setSelected}
+                onRequestDelete={setDeleteTarget}
+                onRequestEdit={(t) => setFormTarget({ mode: "edit", task: t })}
+                onRequestAddChild={(t) =>
+                  setFormTarget({ mode: "create-child", parent: t })
+                }
+              />
+            ))}
+          </div>
         </div>
+
+        <Button
+          variant="outline"
+          onClick={() => setFormTarget({ mode: "create-root" })}
+          className="w-full gap-2 border-dashed border-border text-muted-foreground hover:text-foreground"
+        >
+          <Plus className="h-4 w-4" />
+          Task 추가
+        </Button>
       </div>
+
+      <TaskFormDialog
+        open={!!formTarget}
+        mode={formTarget?.mode === "edit" ? "edit" : "create"}
+        task={formTarget?.mode === "edit" ? formTarget.task : null}
+        onOpenChange={(open) => !open && setFormTarget(null)}
+        onSubmit={handleFormSubmit}
+      />
 
       <Dialog
         open={!!deleteTarget}

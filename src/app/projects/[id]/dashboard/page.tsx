@@ -5,12 +5,10 @@ import { GithubStatusBadge } from "@/components/status-badge";
 import { GithubSyncButton } from "@/components/github-sync-button";
 import { FeatureProgressChart } from "@/components/charts/feature-progress-chart";
 import { TaskStatusChart } from "@/components/charts/task-status-chart";
-import {
-  mockGithubActivity,
-  mockMembers,
-  mockProjects,
-  mockTaskTree,
-} from "@/lib/mock-data";
+import { mockGithubActivity } from "@/lib/domains/github";
+import { mockMembers } from "@/lib/domains/member";
+import { mockProjects } from "@/lib/domains/project";
+import { mockTaskTree } from "@/lib/domains/task";
 import { calcFeatureProgress, countLeafStatuses } from "@/lib/task-tree";
 
 export default async function DashboardPage({

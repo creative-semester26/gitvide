@@ -17,8 +17,8 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { TaskStatusBadge } from "@/components/status-badge";
-import type { TaskStatus } from "@/lib/mock-data";
-import { mockMembers } from "@/lib/mock-data";
+import type { TaskStatus } from "@/lib/domains/task";
+import { mockMembers } from "@/lib/domains/member";
 
 type DraftTask = {
   id: string;

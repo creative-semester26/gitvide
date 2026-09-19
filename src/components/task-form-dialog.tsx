@@ -1,0 +1,182 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import type { Task, TaskStatus } from "@/lib/domains/task";
+import { mockMembers } from "@/lib/domains/member";
+
+const statusOptions: TaskStatus[] = ["미시작", "진행 중", "완료"];
+
+export type TaskFormValues = {
+  title: string;
+  assignee: string;
+  status: TaskStatus;
+  linkedIssue: string;
+};
+
+function emptyValues(): TaskFormValues {
+  return {
+    title: "",
+    assignee: mockMembers[0]?.name ?? "",
+    status: "미시작",
+    linkedIssue: "",
+  };
+}
+
+function taskToValues(task: Task): TaskFormValues {
+  return {
+    title: task.title,
+    assignee: task.assignee,
+    status: task.status,
+    linkedIssue: task.linkedIssue ?? "",
+  };
+}
+
+export function TaskFormDialog({
+  open,
+  mode,
+  task,
+  onOpenChange,
+  onSubmit,
+}: {
+  open: boolean;
+  mode: "create" | "edit";
+  task: Task | null;
+  onOpenChange: (open: boolean) => void;
+  onSubmit: (values: TaskFormValues) => void;
+}) {
+  const [values, setValues] = useState<TaskFormValues>(emptyValues);
+
+  useEffect(() => {
+    if (!open) return;
+    setValues(mode === "edit" && task ? taskToValues(task) : emptyValues());
+  }, [open, mode, task]);
+
+  function handleSubmit() {
+    if (!values.title.trim()) return;
+    onSubmit({ ...values, title: values.title.trim() });
+    onOpenChange(false);
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>{mode === "edit" ? "Task 수정" : "Task 추가"}</DialogTitle>
+          <DialogDescription>
+            {mode === "edit"
+              ? "Task 정보를 수정합니다."
+              : "새로운 Task를 추가합니다."}
+          </DialogDescription>
+        </DialogHeader>
+
+        <div className="space-y-4">
+          <div className="space-y-2">
+            <Label htmlFor="task-title">제목</Label>
+            <Input
+              id="task-title"
+              value={values.title}
+              onChange={(e) =>
+                setValues((prev) => ({ ...prev, title: e.target.value }))
+              }
+              placeholder="예: Task Tree UI 렌더링"
+            />
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div className="space-y-2">
+              <Label>담당자</Label>
+              <Select
+                value={values.assignee}
+                onValueChange={(value: string | null) =>
+                  setValues((prev) => ({ ...prev, assignee: value ?? "" }))
+                }
+              >
+                <SelectTrigger className="w-full">
+                  <SelectValue placeholder="담당자" />
+                </SelectTrigger>
+                <SelectContent>
+                  {mockMembers.map((member) => (
+                    <SelectItem key={member.id} value={member.name}>
+                      {member.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="space-y-2">
+              <Label>상태</Label>
+              <Select
+                value={values.status}
+                onValueChange={(value: string | null) =>
+                  setValues((prev) => ({
+                    ...prev,
+                    status: (value ?? "미시작") as TaskStatus,
+                  }))
+                }
+              >
+                <SelectTrigger className="w-full">
+                  <SelectValue placeholder="상태" />
+                </SelectTrigger>
+                <SelectContent>
+                  {statusOptions.map((status) => (
+                    <SelectItem key={status} value={status}>
+                      {status}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            <Label htmlFor="task-issue">연결된 Issue/PR (선택)</Label>
+            <Input
+              id="task-issue"
+              value={values.linkedIssue}
+              onChange={(e) =>
+                setValues((prev) => ({ ...prev, linkedIssue: e.target.value }))
+              }
+              placeholder="예: #24"
+            />
+          </div>
+        </div>
+
+        <DialogFooter>
+          <Button
+            variant="outline"
+            onClick={() => onOpenChange(false)}
+            className="border-border"
+          >
+            취소
+          </Button>
+          <Button
+            onClick={handleSubmit}
+            disabled={!values.title.trim()}
+            className="bg-primary text-primary-foreground hover:bg-primary/90"
+          >
+            {mode === "edit" ? "저장" : "추가"}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}

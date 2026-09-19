@@ -1,5 +1,5 @@
 import { ProjectSidebar } from "@/components/project-sidebar";
-import { mockProjects } from "@/lib/mock-data";
+import { mockProjects } from "@/lib/domains/project";
 
 export default async function ProjectLayout({
   children,

@@ -1,4 +1,4 @@
-import type { FeatureProgress, FlatTask, Task, TaskStatus } from "@/lib/mock-data";
+import type { FeatureProgress, FlatTask, Task, TaskStatus } from "@/lib/domains/task";
 
 /**
  * 백엔드가 각 Task에 parentId만 담아 평탄한 배열로 응답하는 경우를 위한 변환 함수.

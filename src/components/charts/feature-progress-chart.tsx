@@ -11,7 +11,7 @@ import { Bar } from "react-chartjs-2";
 import { ChartNoAxesColumn } from "lucide-react";
 import { EmptyState } from "@/components/empty-state";
 import { useChartTokens } from "@/components/charts/chart-tokens";
-import type { FeatureProgress } from "@/lib/mock-data";
+import type { FeatureProgress } from "@/lib/domains/task";
 
 // Chart.js는 사용하는 요소만 등록해 번들에 포함시킨다.
 // 막대/도넛 컨트롤러는 react-chartjs-2가 자체적으로 등록한다.

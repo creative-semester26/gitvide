@@ -6,7 +6,7 @@ import { ListTree } from "lucide-react";
 import { EmptyState } from "@/components/empty-state";
 import { TaskStatusBadge } from "@/components/status-badge";
 import { useChartTokens } from "@/components/charts/chart-tokens";
-import type { TaskStatus } from "@/lib/mock-data";
+import type { TaskStatus } from "@/lib/domains/task";
 
 Chart.register(ArcElement, Tooltip);
 

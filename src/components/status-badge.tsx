@@ -1,7 +1,7 @@
 import { Circle, CircleCheck, CircleDot } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
-import type { TaskStatus } from "@/lib/mock-data";
+import type { TaskStatus } from "@/lib/domains/task";
 
 const taskStatusStyles: Record<TaskStatus, string> = {
   미시작: "bg-muted text-muted-foreground border-border",

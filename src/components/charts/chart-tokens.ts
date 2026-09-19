@@ -1,7 +1,7 @@
 "use client";
 
 import { useSyncExternalStore } from "react";
-import type { TaskStatus } from "@/lib/mock-data";
+import type { TaskStatus } from "@/lib/domains/task";
 
 /**
  * Chart.js는 canvas에 직접 그리기 때문에 CSS 변수를 색상 값으로 그대로 넘길 수 없다.

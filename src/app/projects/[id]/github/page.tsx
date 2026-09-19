@@ -9,7 +9,7 @@ import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { AvatarFallbackCircle } from "@/components/avatar-fallback-circle";
-import { mockRepositories } from "@/lib/mock-data";
+import { mockRepositories } from "@/lib/domains/github";
 import { cn } from "@/lib/utils";
 
 export default function GithubConnectPage() {

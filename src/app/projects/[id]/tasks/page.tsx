@@ -1,7 +1,7 @@
-import { Plus, Sparkles } from "lucide-react";
+import { Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { TaskTree } from "@/components/task-tree";
-import { mockTaskTree } from "@/lib/mock-data";
+import { mockTaskTree } from "@/lib/domains/task";
 
 export default function TasksPage() {
   return (
@@ -15,14 +15,6 @@ export default function TasksPage() {
       </div>
 
       <TaskTree tasks={mockTaskTree} />
-
-      <Button
-        variant="outline"
-        className="mt-4 w-full gap-2 border-dashed border-border text-muted-foreground hover:text-foreground"
-      >
-        <Plus className="h-4 w-4" />
-        Task 추가
-      </Button>
     </div>
   );
 }
