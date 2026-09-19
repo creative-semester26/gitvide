@@ -4,16 +4,21 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { Loader2, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { apiPost, ApiError } from "@/lib/api";
 
-export function GithubSyncButton() {
+export function GithubSyncButton({ projectId }: { projectId: string }) {
   const [isSyncing, setIsSyncing] = useState(false);
 
-  function handleSync() {
+  async function handleSync() {
     setIsSyncing(true);
-    setTimeout(() => {
-      setIsSyncing(false);
+    try {
+      await apiPost<null>(`/api/projects/${projectId}/github/sync`);
       toast.success("GitHub 활동을 최신 상태로 동기화했어요");
-    }, 1200);
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : "동기화에 실패했어요");
+    } finally {
+      setIsSyncing(false);
+    }
   }
 
   return (

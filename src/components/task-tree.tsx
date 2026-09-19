@@ -27,13 +27,10 @@ import {
   type TaskFormValues,
 } from "@/components/task-form-dialog";
 import { AiDecomposeDialog, type DraftTask } from "@/components/ai-decompose-dialog";
-import type { Task } from "@/lib/domains/task";
-import { collectParentIds } from "@/lib/task-tree";
+import { apiDelete, apiPatch, apiPost, ApiError } from "@/lib/api";
+import type { FlatTask, Task } from "@/lib/domains/task";
+import { buildTaskTree, collectParentIds } from "@/lib/task-tree";
 import { cn } from "@/lib/utils";
-
-function createTaskId() {
-  return `t-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-}
 
 function initial(name: string) {
   return name.slice(0, 1);
@@ -161,8 +158,15 @@ type FormTarget =
   | { mode: "create-child"; parent: Task }
   | { mode: "edit"; task: Task };
 
-export function TaskTree({ tasks: initialTasks }: { tasks: Task[] }) {
-  const [tasks, setTasks] = useState(initialTasks);
+export function TaskTree({
+  projectId,
+  initialFlatTasks,
+}: {
+  projectId: string;
+  initialFlatTasks: FlatTask[];
+}) {
+  const [flatTasks, setFlatTasks] = useState(initialFlatTasks);
+  const tasks = buildTaskTree(flatTasks);
   const [selected, setSelected] = useState<Task | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Task | null>(null);
   const [formTarget, setFormTarget] = useState<FormTarget | null>(null);
@@ -170,7 +174,7 @@ export function TaskTree({ tasks: initialTasks }: { tasks: Task[] }) {
   // 접기/펼치기는 서버가 보유한 Task 데이터가 아니라 화면 전용 상태이므로
   // 열린 노드의 id만 Set으로 분리해 관리한다. 초기 상태는 전체 펼침.
   const [expandedIds, setExpandedIds] = useState(
-    () => new Set(collectParentIds(initialTasks))
+    () => new Set(collectParentIds(buildTaskTree(initialFlatTasks)))
   );
 
   function toggleExpanded(id: string) {
@@ -181,51 +185,33 @@ export function TaskTree({ tasks: initialTasks }: { tasks: Task[] }) {
     });
   }
 
-  function removeTaskById(list: Task[], id: string): Task[] {
-    return list
-      .filter((task) => task.id !== id)
-      .map((task) =>
-        task.children
-          ? { ...task, children: removeTaskById(task.children, id) }
-          : task
-      );
-  }
-
-  function updateTaskById(
-    list: Task[],
-    id: string,
-    patch: Partial<Task>
-  ): Task[] {
-    return list.map((task) => {
-      if (task.id === id) return { ...task, ...patch };
-      if (task.children) {
-        return { ...task, children: updateTaskById(task.children, id, patch) };
-      }
-      return task;
-    });
-  }
-
-  function addChildById(list: Task[], parentId: string, child: Task): Task[] {
-    return list.map((task) => {
-      if (task.id === parentId) {
-        return { ...task, children: [...(task.children ?? []), child] };
-      }
-      if (task.children) {
-        return { ...task, children: addChildById(task.children, parentId, child) };
-      }
-      return task;
-    });
-  }
-
-  function confirmDelete() {
+  async function confirmDelete() {
     if (!deleteTarget) return;
-    setTasks((prev) => removeTaskById(prev, deleteTarget.id));
-    if (selected?.id === deleteTarget.id) setSelected(null);
-    toast.success(`"${deleteTarget.title}" Task를 삭제했어요`);
+    const target = deleteTarget;
     setDeleteTarget(null);
+    try {
+      await apiDelete(`/api/projects/${projectId}/tasks/${target.id}`);
+      // 삭제된 Task와 그 하위를 모두 화면에서도 제거한다.
+      const idsToRemove = new Set([target.id]);
+      let changed = true;
+      while (changed) {
+        changed = false;
+        for (const t of flatTasks) {
+          if (t.parentId && idsToRemove.has(t.parentId) && !idsToRemove.has(t.id)) {
+            idsToRemove.add(t.id);
+            changed = true;
+          }
+        }
+      }
+      setFlatTasks((prev) => prev.filter((t) => !idsToRemove.has(t.id)));
+      if (selected && idsToRemove.has(selected.id)) setSelected(null);
+      toast.success(`"${target.title}" Task를 삭제했어요`);
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : "삭제에 실패했어요");
+    }
   }
 
-  function handleFormSubmit(values: TaskFormValues) {
+  async function handleFormSubmit(values: TaskFormValues) {
     if (!formTarget) return;
 
     if (formTarget.mode === "edit") {
@@ -235,41 +221,66 @@ export function TaskTree({ tasks: initialTasks }: { tasks: Task[] }) {
         status: values.status,
         linkedIssue: values.linkedIssue || undefined,
       };
-      setTasks((prev) => updateTaskById(prev, formTarget.task.id, patch));
-      setSelected((prev) =>
-        prev?.id === formTarget.task.id ? { ...prev, ...patch } : prev
-      );
-      toast.success(`"${values.title}" Task를 수정했어요`);
+      try {
+        await apiPatch(
+          `/api/projects/${projectId}/tasks/${formTarget.task.id}`,
+          patch
+        );
+        setFlatTasks((prev) =>
+          prev.map((t) => (t.id === formTarget.task.id ? { ...t, ...patch } : t))
+        );
+        setSelected((prev) =>
+          prev?.id === formTarget.task.id ? { ...prev, ...patch } : prev
+        );
+        toast.success(`"${values.title}" Task를 수정했어요`);
+      } catch (err) {
+        toast.error(err instanceof ApiError ? err.message : "수정에 실패했어요");
+      }
       return;
     }
 
-    const newTask: Task = {
-      id: createTaskId(),
-      title: values.title,
-      assignee: values.assignee,
-      status: values.status,
-      linkedIssue: values.linkedIssue || undefined,
-    };
+    const parentId =
+      formTarget.mode === "create-child" ? formTarget.parent.id : null;
 
-    if (formTarget.mode === "create-child") {
-      setTasks((prev) => addChildById(prev, formTarget.parent.id, newTask));
-      setExpandedIds((prev) => new Set(prev).add(formTarget.parent.id));
-    } else {
-      setTasks((prev) => [...prev, newTask]);
+    try {
+      const created = await apiPost<FlatTask>(
+        `/api/projects/${projectId}/tasks`,
+        {
+          title: values.title,
+          assignee: values.assignee,
+          status: values.status,
+          parentId,
+          linkedIssue: values.linkedIssue || undefined,
+        }
+      );
+      setFlatTasks((prev) => [...prev, created]);
+      if (parentId) {
+        setExpandedIds((prev) => new Set(prev).add(parentId));
+      }
+      toast.success(`"${values.title}" Task를 추가했어요`);
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : "추가에 실패했어요");
     }
-    toast.success(`"${values.title}" Task를 추가했어요`);
   }
 
-  function handleAiConfirm(draftTasks: DraftTask[]) {
+  async function handleAiConfirm(draftTasks: DraftTask[]) {
     if (draftTasks.length === 0) return;
-    const newTasks: Task[] = draftTasks.map((draft) => ({
-      id: createTaskId(),
-      title: draft.title,
-      assignee: draft.assignee,
-      status: draft.status,
-    }));
-    setTasks((prev) => [...prev, ...newTasks]);
-    toast.success(`AI가 분해한 Task ${newTasks.length}개를 추가했어요`);
+    try {
+      const created = await Promise.all(
+        draftTasks.map((draft) =>
+          apiPost<FlatTask>(`/api/projects/${projectId}/tasks`, {
+            title: draft.title,
+            assignee: draft.assignee,
+            status: draft.status,
+            parentId: null,
+          })
+        )
+      );
+      setFlatTasks((prev) => [...prev, ...created]);
+      toast.success(`AI가 분해한 Task ${created.length}개를 추가했어요`);
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : "Task 추가에 실패했어요");
+    }
   }
 
   return (

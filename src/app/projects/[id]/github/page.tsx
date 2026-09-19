@@ -9,20 +9,26 @@ import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { AvatarFallbackCircle } from "@/components/avatar-fallback-circle";
-import { mockRepositories } from "@/lib/domains/github";
+import { apiGet } from "@/lib/api";
+import type { Repository } from "@/lib/domains/github";
 import { cn } from "@/lib/utils";
 
 export default function GithubConnectPage() {
   const [query, setQuery] = useState("");
   const [connectedId, setConnectedId] = useState<string | null>("r1");
-  const [isLoading, setIsLoading] = useState(true);
+  const [repositories, setRepositories] = useState<Repository[] | null>(null);
 
   useEffect(() => {
-    const timer = setTimeout(() => setIsLoading(false), 800);
-    return () => clearTimeout(timer);
+    let cancelled = false;
+    apiGet<Repository[]>("/api/github/repositories").then((data) => {
+      if (!cancelled) setRepositories(data);
+    });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
-  const filtered = mockRepositories.filter((repo) =>
+  const filtered = (repositories ?? []).filter((repo) =>
     repo.name.toLowerCase().includes(query.toLowerCase())
   );
 
@@ -51,7 +57,7 @@ export default function GithubConnectPage() {
       </div>
 
       <div className="space-y-3">
-        {isLoading &&
+        {repositories === null &&
           Array.from({ length: 3 }).map((_, i) => (
             <Card key={i} className="border-border bg-card">
               <CardContent className="flex items-center justify-between gap-4 pt-6">
@@ -64,7 +70,7 @@ export default function GithubConnectPage() {
               </CardContent>
             </Card>
           ))}
-        {!isLoading &&
+        {repositories !== null &&
           filtered.map((repo) => {
           const connected = connectedId === repo.id;
           return (
@@ -110,7 +116,7 @@ export default function GithubConnectPage() {
       <Button
         disabled={!connectedId}
         onClick={() => {
-          const repo = mockRepositories.find((r) => r.id === connectedId);
+          const repo = (repositories ?? []).find((r) => r.id === connectedId);
           toast.success(`${repo?.name ?? "Repository"} 연결을 확인했어요`);
         }}
         className="mt-6 w-full bg-primary text-primary-foreground hover:bg-primary/90"

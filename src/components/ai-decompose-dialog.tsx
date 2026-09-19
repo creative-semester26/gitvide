@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { toast } from "sonner";
 import { Loader2, Plus, Sparkles, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -22,8 +23,9 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { TaskStatusBadge } from "@/components/status-badge";
+import { apiGet, apiPost, ApiError } from "@/lib/api";
 import type { TaskStatus } from "@/lib/domains/task";
-import { mockMembers } from "@/lib/domains/member";
+import type { Member } from "@/lib/domains/member";
 
 export type DraftTask = {
   id: string;
@@ -32,19 +34,6 @@ export type DraftTask = {
   status: TaskStatus;
   checked: boolean;
 };
-
-/**
- * 시연용 목업 분해 결과. MSW 전환 시: 이 배열을
- * POST /api/projects/:id/tasks/decompose 핸들러의 응답으로 옮긴다.
- */
-const mockDecomposeResult: Omit<DraftTask, "id" | "checked">[] = [
-  { title: "회원가입 / GitHub OAuth 로그인", assignee: "김도현", status: "미시작" },
-  { title: "프로젝트 생성 및 관리 API", assignee: "김도현", status: "미시작" },
-  { title: "GitHub Repository 연동", assignee: "이서연", status: "미시작" },
-  { title: "AI 기능 자동 분해 모듈", assignee: "이서연", status: "미시작" },
-  { title: "Task Tree UI 구현", assignee: "박지민", status: "미시작" },
-  { title: "Dashboard 시각화", assignee: "박지민", status: "미시작" },
-];
 
 function createDraftId() {
   return `d-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -64,19 +53,33 @@ export function AiDecomposeDialog({
   const [description, setDescription] = useState("");
   const [isDecomposing, setIsDecomposing] = useState(false);
   const [tasks, setTasks] = useState<DraftTask[]>([]);
+  const [members, setMembers] = useState<Member[]>([]);
 
-  function handleDecompose() {
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    apiGet<Member[]>("/api/members").then((data) => {
+      if (!cancelled) setMembers(data);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [open]);
+
+  async function handleDecompose() {
     setIsDecomposing(true);
-    setTimeout(() => {
+    try {
+      const drafts = await apiPost<
+        Array<{ id: string; title: string; assignee: string; status: TaskStatus }>
+      >("/api/tasks/decompose", { description });
       setTasks(
-        mockDecomposeResult.map((task) => ({
-          ...task,
-          id: createDraftId(),
-          checked: true,
-        }))
+        drafts.map((task) => ({ ...task, id: createDraftId(), checked: true }))
       );
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : "기능 분해에 실패했어요");
+    } finally {
       setIsDecomposing(false);
-    }, 900);
+    }
   }
 
   function updateTask(id: string, patch: Partial<DraftTask>) {
@@ -95,7 +98,7 @@ export function AiDecomposeDialog({
       {
         id: createDraftId(),
         title: "새 Task",
-        assignee: mockMembers[0]?.name ?? "",
+        assignee: members[0]?.name ?? "",
         status: "미시작",
         checked: true,
       },
@@ -183,7 +186,7 @@ export function AiDecomposeDialog({
                       <SelectValue placeholder="담당자" />
                     </SelectTrigger>
                     <SelectContent>
-                      {mockMembers.map((member) => (
+                      {members.map((member) => (
                         <SelectItem key={member.id} value={member.name}>
                           {member.name}
                         </SelectItem>

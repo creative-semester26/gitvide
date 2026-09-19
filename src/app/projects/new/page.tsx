@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { Sparkles, Plus, Trash2 } from "lucide-react";
@@ -17,8 +17,10 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { TaskStatusBadge } from "@/components/status-badge";
+import { apiGet, apiPost, ApiError } from "@/lib/api";
 import type { TaskStatus } from "@/lib/domains/task";
-import { mockMembers } from "@/lib/domains/member";
+import type { Member } from "@/lib/domains/member";
+import type { Project } from "@/lib/domains/project";
 
 type DraftTask = {
   id: string;
@@ -28,30 +30,39 @@ type DraftTask = {
   checked: boolean;
 };
 
-const initialDraftTasks: DraftTask[] = [
-  { id: "d1", title: "회원가입 / GitHub OAuth 로그인", assignee: "김도현", status: "미시작", checked: true },
-  { id: "d2", title: "프로젝트 생성 및 관리 API", assignee: "김도현", status: "미시작", checked: true },
-  { id: "d3", title: "GitHub Repository 연동", assignee: "이서연", status: "미시작", checked: true },
-  { id: "d4", title: "AI 기능 자동 분해 모듈", assignee: "이서연", status: "미시작", checked: true },
-  { id: "d5", title: "Task Tree UI 구현", assignee: "박지민", status: "미시작", checked: true },
-  { id: "d6", title: "Dashboard 시각화", assignee: "박지민", status: "미시작", checked: true },
-];
-
 export default function NewProjectPage() {
   const router = useRouter();
   const [step, setStep] = useState<1 | 2>(1);
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [isDecomposing, setIsDecomposing] = useState(false);
+  const [isCreating, setIsCreating] = useState(false);
   const [tasks, setTasks] = useState<DraftTask[]>([]);
+  const [members, setMembers] = useState<Member[]>([]);
 
-  function handleDecompose() {
+  useEffect(() => {
+    let cancelled = false;
+    apiGet<Member[]>("/api/members").then((data) => {
+      if (!cancelled) setMembers(data);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  async function handleDecompose() {
     setIsDecomposing(true);
-    setTimeout(() => {
-      setTasks(initialDraftTasks);
-      setIsDecomposing(false);
+    try {
+      const drafts = await apiPost<
+        Array<{ id: string; title: string; assignee: string; status: TaskStatus }>
+      >("/api/tasks/decompose", { description });
+      setTasks(drafts.map((task) => ({ ...task, checked: true })));
       setStep(2);
-    }, 900);
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : "기능 분해에 실패했어요");
+    } finally {
+      setIsDecomposing(false);
+    }
   }
 
   function updateTask(id: string, patch: Partial<DraftTask>) {
@@ -70,11 +81,41 @@ export default function NewProjectPage() {
       {
         id: `d${prev.length + 1}-${Date.now()}`,
         title: "새 Task",
-        assignee: mockMembers[0]?.name ?? "",
+        assignee: members[0]?.name ?? "",
         status: "미시작",
         checked: true,
       },
     ]);
+  }
+
+  async function handleCreateProject() {
+    setIsCreating(true);
+    try {
+      const project = await apiPost<Project>("/api/projects", {
+        name,
+        description,
+      });
+      const checkedTasks = tasks.filter((task) => task.checked);
+      if (checkedTasks.length > 0) {
+        await Promise.all(
+          checkedTasks.map((task) =>
+            apiPost(`/api/projects/${project.id}/tasks`, {
+              title: task.title,
+              assignee: task.assignee,
+              status: task.status,
+              parentId: null,
+            })
+          )
+        );
+      }
+      toast.success(`"${project.name}" 프로젝트를 생성했어요`);
+      router.push(`/projects/${project.id}/dashboard`);
+    } catch (err) {
+      toast.error(
+        err instanceof ApiError ? err.message : "프로젝트 생성에 실패했어요"
+      );
+      setIsCreating(false);
+    }
   }
 
   return (
@@ -159,7 +200,7 @@ export default function NewProjectPage() {
                     <SelectValue placeholder="담당자" />
                   </SelectTrigger>
                   <SelectContent>
-                    {mockMembers.map((member) => (
+                    {members.map((member) => (
                       <SelectItem key={member.id} value={member.name}>
                         {member.name}
                       </SelectItem>
@@ -193,13 +234,11 @@ export default function NewProjectPage() {
       {step === 2 && (
         <div className="mt-6 flex justify-end">
           <Button
-            onClick={() => {
-              toast.success(`"${name}" 프로젝트를 생성했어요`);
-              router.push("/projects/1/dashboard");
-            }}
+            onClick={handleCreateProject}
+            disabled={isCreating}
             className="bg-primary text-primary-foreground hover:bg-primary/90"
           >
-            프로젝트 생성 완료
+            {isCreating ? "생성하는 중..." : "프로젝트 생성 완료"}
           </Button>
         </div>
       )}

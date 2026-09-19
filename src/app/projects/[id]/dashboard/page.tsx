@@ -1,25 +1,81 @@
+"use client";
+
+import { use, useEffect, useState } from "react";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
+import { Skeleton } from "@/components/ui/skeleton";
 import { AvatarFallbackCircle } from "@/components/avatar-fallback-circle";
 import { GithubStatusBadge } from "@/components/status-badge";
 import { GithubSyncButton } from "@/components/github-sync-button";
 import { FeatureProgressChart } from "@/components/charts/feature-progress-chart";
 import { TaskStatusChart } from "@/components/charts/task-status-chart";
-import { mockGithubActivity } from "@/lib/domains/github";
-import { mockMembers } from "@/lib/domains/member";
-import { mockProjects } from "@/lib/domains/project";
-import { mockTaskTree } from "@/lib/domains/task";
-import { calcFeatureProgress, countLeafStatuses } from "@/lib/task-tree";
+import { apiGet } from "@/lib/api";
+import type { GithubActivity } from "@/lib/domains/github";
+import type { Member } from "@/lib/domains/member";
+import type { Project } from "@/lib/domains/project";
+import type { FlatTask, TaskStatus } from "@/lib/domains/task";
+import { buildTaskTree, calcFeatureProgress, countLeafStatuses } from "@/lib/task-tree";
 
-export default async function DashboardPage({
+type DashboardData = {
+  project: Project;
+  members: Member[];
+  activity: GithubActivity[];
+  featureProgress: ReturnType<typeof calcFeatureProgress>;
+  statusCounts: Record<TaskStatus, number>;
+};
+
+async function loadDashboard(projectId: string): Promise<DashboardData> {
+  const [project, members, activity, flatTasks] = await Promise.all([
+    apiGet<Project>(`/api/projects/${projectId}`),
+    apiGet<Member[]>(`/api/projects/${projectId}/members`),
+    apiGet<GithubActivity[]>(`/api/projects/${projectId}/github/activity`),
+    apiGet<FlatTask[]>(`/api/projects/${projectId}/tasks`),
+  ]);
+
+  const tree = buildTaskTree(flatTasks);
+
+  return {
+    project,
+    members,
+    activity,
+    // 집계는 서버에서 끝내는 것이 이상적이지만(문서 2-4 참고), 확정 전까지는
+    // 프론트에서 Task 목록을 받아 동일 규칙으로 계산한다.
+    featureProgress: calcFeatureProgress(tree),
+    statusCounts: countLeafStatuses(tree),
+  };
+}
+
+export default function DashboardPage({
   params,
 }: PageProps<"/projects/[id]/dashboard">) {
-  const { id } = await params;
-  const project = mockProjects.find((p) => p.id === id) ?? mockProjects[0];
+  const { id } = use(params);
+  const [data, setData] = useState<DashboardData | null>(null);
 
-  // 집계는 서버에서 끝내고, 차트 컴포넌트에는 계산된 값만 넘긴다.
-  const featureProgress = calcFeatureProgress(mockTaskTree);
-  const statusCounts = countLeafStatuses(mockTaskTree);
+  useEffect(() => {
+    let cancelled = false;
+    loadDashboard(id).then((result) => {
+      if (!cancelled) setData(result);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [id]);
+
+  if (!data) {
+    return (
+      <div className="mx-auto w-full max-w-5xl space-y-8 px-4 py-6 sm:px-6 sm:py-10">
+        <Skeleton className="h-8 w-48" />
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          {Array.from({ length: 4 }).map((_, i) => (
+            <Skeleton key={i} className="h-40 w-full" />
+          ))}
+        </div>
+        <Skeleton className="h-64 w-full" />
+      </div>
+    );
+  }
+
+  const { project, members, activity, featureProgress, statusCounts } = data;
 
   return (
     <div className="mx-auto w-full max-w-5xl space-y-8 px-4 py-6 sm:px-6 sm:py-10">
@@ -35,11 +91,11 @@ export default async function DashboardPage({
             </span>
           </div>
         </div>
-        <GithubSyncButton />
+        <GithubSyncButton projectId={id} />
       </div>
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        {mockMembers.map((member) => (
+        {members.map((member) => (
           <Card key={member.id} className="border-border bg-card">
             <CardContent className="flex flex-col items-center gap-3 pt-6 text-center">
               <AvatarFallbackCircle label={member.avatarFallback} className="h-12 w-12" />
@@ -98,20 +154,20 @@ export default async function DashboardPage({
           </h2>
         </CardHeader>
         <CardContent className="space-y-3">
-          {mockGithubActivity.map((activity) => (
+          {activity.map((item) => (
             <div
-              key={activity.id}
+              key={item.id}
               className="flex items-center justify-between gap-3 rounded-md border border-border bg-secondary/40 px-3 py-2.5"
             >
               <div className="min-w-0">
                 <p className="truncate text-sm text-foreground">
-                  {activity.type === "pr" ? "PR" : "Issue"} · {activity.title}
+                  {item.type === "pr" ? "PR" : "Issue"} · {item.title}
                 </p>
                 <p className="text-xs text-muted-foreground">
-                  {activity.timestamp}
+                  {item.timestamp}
                 </p>
               </div>
-              <GithubStatusBadge status={activity.status} />
+              <GithubStatusBadge status={item.status} />
             </div>
           ))}
         </CardContent>

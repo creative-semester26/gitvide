@@ -1,13 +1,28 @@
+"use client";
+
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { Plus, Users, FolderKanban } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
+import { Skeleton } from "@/components/ui/skeleton";
 import { EmptyState } from "@/components/empty-state";
-import { mockProjects } from "@/lib/domains/project";
+import { apiGet } from "@/lib/api";
+import type { Project } from "@/lib/domains/project";
 
 export default function ProjectsPage() {
-  const hasProjects = mockProjects.length > 0;
+  const [projects, setProjects] = useState<Project[] | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    apiGet<Project[]>("/api/projects").then((data) => {
+      if (!cancelled) setProjects(data);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   return (
     <div className="mx-auto w-full max-w-5xl px-4 py-6 sm:px-6 sm:py-10">
@@ -22,9 +37,24 @@ export default function ProjectsPage() {
         </Button>
       </div>
 
-      {hasProjects ? (
+      {projects === null ? (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {mockProjects.map((project) => (
+          {Array.from({ length: 3 }).map((_, i) => (
+            <Card key={i} className="border-border bg-card">
+              <CardHeader>
+                <Skeleton className="h-5 w-32" />
+                <Skeleton className="h-4 w-full" />
+              </CardHeader>
+              <CardContent className="space-y-4">
+                <Skeleton className="h-3 w-20" />
+                <Skeleton className="h-8 w-full" />
+              </CardContent>
+            </Card>
+          ))}
+        </div>
+      ) : projects.length > 0 ? (
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          {projects.map((project) => (
             <Card key={project.id} className="flex flex-col border-border bg-card">
               <CardHeader>
                 <h2 className="text-lg font-semibold text-foreground">

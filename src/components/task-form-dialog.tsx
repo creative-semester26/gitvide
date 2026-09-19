@@ -19,8 +19,9 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { apiGet } from "@/lib/api";
 import type { Task, TaskStatus } from "@/lib/domains/task";
-import { mockMembers } from "@/lib/domains/member";
+import type { Member } from "@/lib/domains/member";
 
 const statusOptions: TaskStatus[] = ["미시작", "진행 중", "완료"];
 
@@ -31,10 +32,10 @@ export type TaskFormValues = {
   linkedIssue: string;
 };
 
-function emptyValues(): TaskFormValues {
+function emptyValues(firstMemberName: string): TaskFormValues {
   return {
     title: "",
-    assignee: mockMembers[0]?.name ?? "",
+    assignee: firstMemberName,
     status: "미시작",
     linkedIssue: "",
   };
@@ -62,11 +63,28 @@ export function TaskFormDialog({
   onOpenChange: (open: boolean) => void;
   onSubmit: (values: TaskFormValues) => void;
 }) {
-  const [values, setValues] = useState<TaskFormValues>(emptyValues);
+  const [values, setValues] = useState<TaskFormValues>(() => emptyValues(""));
+  const [members, setMembers] = useState<Member[]>([]);
 
   useEffect(() => {
     if (!open) return;
-    setValues(mode === "edit" && task ? taskToValues(task) : emptyValues());
+    let cancelled = false;
+    apiGet<Member[]>("/api/members").then((data) => {
+      if (!cancelled) setMembers(data);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    setValues(
+      mode === "edit" && task ? taskToValues(task) : emptyValues(members[0]?.name ?? "")
+    );
+    // members는 open 시점에 한 번 불러오면 충분하고, 여기서 의존성에 넣으면
+    // fetch 완료 후 재실행되며 사용자가 이미 고친 값을 덮어쓸 수 있어 제외한다.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, mode, task]);
 
   function handleSubmit() {
@@ -113,7 +131,7 @@ export function TaskFormDialog({
                   <SelectValue placeholder="담당자" />
                 </SelectTrigger>
                 <SelectContent>
-                  {mockMembers.map((member) => (
+                  {members.map((member) => (
                     <SelectItem key={member.id} value={member.name}>
                       {member.name}
                     </SelectItem>

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { usePathname } from "next/navigation";
@@ -13,6 +13,8 @@ import {
   X,
 } from "lucide-react";
 import { AvatarFallbackCircle } from "@/components/avatar-fallback-circle";
+import { apiGet } from "@/lib/api";
+import type { Project } from "@/lib/domains/project";
 import { cn } from "@/lib/utils";
 
 function NavItem({
@@ -131,15 +133,24 @@ function SidebarContent({
   );
 }
 
-export function ProjectSidebar({
-  projectId,
-  projectName,
-}: {
-  projectId: string;
-  projectName: string;
-}) {
+export function ProjectSidebar({ projectId }: { projectId: string }) {
   const pathname = usePathname();
   const [isOpen, setIsOpen] = useState(false);
+  const [projectName, setProjectName] = useState("프로젝트");
+
+  useEffect(() => {
+    let cancelled = false;
+    apiGet<Project>(`/api/projects/${projectId}`)
+      .then((project) => {
+        if (!cancelled) setProjectName(project.name);
+      })
+      .catch(() => {
+        // 존재하지 않는 프로젝트 id일 수 있음 — 기본 라벨을 유지한다.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [projectId]);
 
   return (
     <>

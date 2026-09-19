@@ -44,3 +44,6 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# playwright mcp (검증용 스냅샷/로그, 커밋 불필요)
+/.playwright-mcp/
