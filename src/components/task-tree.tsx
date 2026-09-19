@@ -7,6 +7,7 @@ import {
   ChevronRight,
   Pencil,
   Plus,
+  Sparkles,
   Trash2,
   Link2,
 } from "lucide-react";
@@ -25,6 +26,7 @@ import {
   TaskFormDialog,
   type TaskFormValues,
 } from "@/components/task-form-dialog";
+import { AiDecomposeDialog, type DraftTask } from "@/components/ai-decompose-dialog";
 import type { Task } from "@/lib/domains/task";
 import { collectParentIds } from "@/lib/task-tree";
 import { cn } from "@/lib/utils";
@@ -164,6 +166,7 @@ export function TaskTree({ tasks: initialTasks }: { tasks: Task[] }) {
   const [selected, setSelected] = useState<Task | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Task | null>(null);
   const [formTarget, setFormTarget] = useState<FormTarget | null>(null);
+  const [isAiDialogOpen, setIsAiDialogOpen] = useState(false);
   // 접기/펼치기는 서버가 보유한 Task 데이터가 아니라 화면 전용 상태이므로
   // 열린 노드의 id만 Set으로 분리해 관리한다. 초기 상태는 전체 펼침.
   const [expandedIds, setExpandedIds] = useState(
@@ -257,9 +260,31 @@ export function TaskTree({ tasks: initialTasks }: { tasks: Task[] }) {
     toast.success(`"${values.title}" Task를 추가했어요`);
   }
 
+  function handleAiConfirm(draftTasks: DraftTask[]) {
+    if (draftTasks.length === 0) return;
+    const newTasks: Task[] = draftTasks.map((draft) => ({
+      id: createTaskId(),
+      title: draft.title,
+      assignee: draft.assignee,
+      status: draft.status,
+    }));
+    setTasks((prev) => [...prev, ...newTasks]);
+    toast.success(`AI가 분해한 Task ${newTasks.length}개를 추가했어요`);
+  }
+
   return (
     <div className="flex min-w-0 flex-1 flex-col gap-6 lg:flex-row">
       <div className="flex min-w-0 flex-1 flex-col gap-4">
+        <div className="flex justify-end">
+          <Button
+            onClick={() => setIsAiDialogOpen(true)}
+            className="gap-2 bg-gradient-to-r from-primary to-emerald-400 text-primary-foreground hover:opacity-90"
+          >
+            <Sparkles className="h-4 w-4" />
+            AI 기능 분해
+          </Button>
+        </div>
+
         <div className="min-w-0 overflow-x-auto rounded-lg border border-border bg-card p-2">
           <div className="min-w-max space-y-0.5">
             {tasks.map((task) => (
@@ -290,6 +315,13 @@ export function TaskTree({ tasks: initialTasks }: { tasks: Task[] }) {
           Task 추가
         </Button>
       </div>
+
+      <AiDecomposeDialog
+        open={isAiDialogOpen}
+        onOpenChange={setIsAiDialogOpen}
+        onConfirm={handleAiConfirm}
+        confirmLabel="Task Tree에 추가"
+      />
 
       <TaskFormDialog
         open={!!formTarget}
