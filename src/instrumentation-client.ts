@@ -4,9 +4,7 @@
  * 프로덕션 빌드에서는 실행하지 않는다 — 실제 API 연동 전까지만 쓰는 임시 장치.
  */
 if (process.env.NODE_ENV === "development") {
-  import("@/mocks/browser").then(({ worker }) => {
-    worker.start({
-      onUnhandledRequest: "bypass",
-    });
+  import("@/mocks/browser").then(({ ensureWorkerStarted }) => {
+    ensureWorkerStarted();
   });
 }

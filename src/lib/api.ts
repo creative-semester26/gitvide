@@ -19,6 +19,15 @@ export async function apiFetch<T>(
   input: string,
   init?: RequestInit
 ): Promise<T> {
+  // 개발 환경에서는 MSW 워커가 준비되기 전에 fetch가 나가면 Next.js 서버까지
+  // 그대로 도달해 404가 난다(서버엔 이 /api 경로들이 없으므로). instrumentation-client.ts가
+  // 워커 시작을 fire-and-forget으로 트리거하므로, 실제 요청 전에 항상 그 Promise를 기다려
+  // 레이스 컨디션을 없앤다. 프로덕션 빌드에는 이 모듈 자체가 없으므로 동적 import로만 접근한다.
+  if (process.env.NODE_ENV === "development") {
+    const { ensureWorkerStarted } = await import("@/mocks/browser");
+    await ensureWorkerStarted();
+  }
+
   const res = await fetch(input, {
     headers: { "Content-Type": "application/json", ...init?.headers },
     ...init,
