@@ -1,0 +1,920 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>주간 발표자료 템플릿</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Pretendard:wght@300;400;500;600;700;800&display=swap');
+
+  :root {
+    --bg: #000000;
+    --bg-card: #0f0f0f;
+    --green: #4ade80;
+    --green-dim: #22c55e;
+    --green-muted: #166534;
+    --green-subtle: #0f2718;
+    --text: #ffffff;
+    --text-sub: #a3e6b8;
+    --text-muted: #6b7280;
+    --border: #1f2f23;
+    --slide-w: 1280px;
+    --slide-h: 720px;
+  }
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    background: #111;
+    font-family: 'Pretendard', -apple-system, sans-serif;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 24px;
+    padding: 40px 20px;
+  }
+
+  .slide {
+    width: var(--slide-w);
+    height: var(--slide-h);
+    background: var(--bg);
+    position: relative;
+    overflow: hidden;
+    flex-shrink: 0;
+    border: 1px solid #1a1a1a;
+  }
+
+  .slide::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background-image:
+      linear-gradient(rgba(74,222,128,0.03) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(74,222,128,0.03) 1px, transparent 1px);
+    background-size: 60px 60px;
+    pointer-events: none;
+  }
+
+  .slide-num {
+    position: absolute;
+    bottom: 36px;
+    right: 36px;
+    font-size: 16px;
+    color: var(--text-muted);
+    letter-spacing: 0.05em;
+  }
+
+  .eyebrow {
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: 0.2em;
+    color: var(--green-dim);
+    text-transform: uppercase;
+    margin-bottom: 12px;
+  }
+
+  .slide-title {
+    font-size: 52px;
+    font-weight: 800;
+    color: var(--text);
+    line-height: 1.1;
+    margin-bottom: 32px;
+  }
+  .slide-title .accent { color: var(--green); }
+
+  .card {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 22px 26px;
+  }
+  .card-title {
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--green);
+    margin-bottom: 12px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .card ul { list-style: none; }
+  .card ul li {
+    font-size: 14px;
+    color: var(--text-sub);
+    padding: 3px 0;
+    padding-left: 16px;
+    position: relative;
+    line-height: 1.65;
+  }
+  .card ul li::before {
+    content: '–';
+    position: absolute;
+    left: 0;
+    color: var(--green-dim);
+  }
+
+  /* ══ SLIDE 1 — 표지 ══ */
+  #s1 {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+  }
+  #s1 .badge {
+    display: inline-block;
+    border: 1px solid var(--green-dim);
+    color: var(--green);
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: 0.15em;
+    padding: 8px 22px;
+    border-radius: 999px;
+    margin-bottom: 36px;
+    text-transform: uppercase;
+  }
+  #s1 .project-name {
+    font-size: 58px;
+    font-weight: 800;
+    color: var(--text);
+    line-height: 1.15;
+    margin-bottom: 14px;
+    max-width: 900px;
+  }
+  #s1 .project-sub {
+    font-size: 17px;
+    color: var(--text-sub);
+    margin-bottom: 52px;
+    font-weight: 400;
+  }
+  #s1 .meta {
+    display: flex;
+    align-items: center;
+    gap: 20px;
+    font-size: 14px;
+    color: var(--text-muted);
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+  #s1 .meta .member { color: var(--text-sub); font-weight: 500; }
+  #s1 .divider { width: 1px; height: 14px; background: var(--text-muted); }
+
+  /* ══ SLIDE 2 — 간트차트 ══ */
+  .gantt-wrap { margin-top: 4px; }
+  .gantt-header {
+    display: grid;
+    grid-template-columns: 160px repeat(12, 1fr);
+    margin-bottom: 4px;
+  }
+  .gantt-header .gh-label {
+    text-align: center;
+    font-size: 11px;
+    color: var(--text-muted);
+    font-weight: 500;
+  }
+  .gantt-row {
+    display: grid;
+    grid-template-columns: 160px repeat(12, 1fr);
+    align-items: center;
+    margin-bottom: 4px;
+    min-height: 28px;
+  }
+  .gantt-row-label {
+    font-size: 11.5px;
+    color: var(--text-sub);
+    font-weight: 500;
+    padding-right: 10px;
+  }
+  .gantt-row-label.member-label {
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--green);
+    letter-spacing: 0.05em;
+    margin-top: 8px;
+  }
+  .gantt-cell { height: 22px; position: relative; }
+  .gantt-bar {
+    position: absolute;
+    inset: 2px 2px;
+    border-radius: 4px;
+    display: flex;
+    align-items: center;
+    padding-left: 8px;
+    font-size: 10px;
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+  }
+  .bar-done    { background: #000; border: 1px solid #4ade80; color: #4ade80; }
+  .bar-current { background: linear-gradient(90deg, #16a34a, #86efac); color: #000; }
+  .bar-plan    { background: transparent; border: 1px dashed #374151; color: #6b7280; }
+  .gantt-legend { display: flex; gap: 20px; margin-top: 12px; }
+  .legend-item { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--text-muted); }
+  .legend-dot { width: 24px; height: 10px; border-radius: 3px; }
+
+  /* ══ 팀원 슬라이드 공통 ══ */
+  .member-slide { padding: 40px 56px; }
+  .member-tag { display: inline-flex; align-items: center; gap: 8px; margin-bottom: 16px; }
+  .member-tag .name { font-size: 13px; font-weight: 700; color: var(--green); letter-spacing: 0.1em; text-transform: uppercase; }
+  .member-tag .role { font-size: 12px; color: var(--text-muted); }
+  .member-tag .sep { color: var(--border); }
+
+  /* 텍스트 + 이미지 레이아웃 */
+  .content-with-image {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 24px;
+    align-items: start;
+  }
+  .cards-col { display: flex; flex-direction: column; gap: 16px; }
+  .img-placeholder {
+    background: var(--bg-card);
+    border: 1.5px dashed var(--green-muted);
+    border-radius: 12px;
+    height: 100%;
+    min-height: 380px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    color: var(--text-muted);
+    font-size: 12px;
+    text-align: center;
+    padding: 20px;
+    cursor: pointer;
+    position: relative;
+  }
+  .img-placeholder .img-icon { font-size: 32px; margin-bottom: 4px; }
+  .img-placeholder .img-label { color: var(--green-dim); font-weight: 600; font-size: 13px; }
+  .img-placeholder .img-desc { color: var(--text-muted); font-size: 11px; line-height: 1.5; }
+  /* 실제 이미지 삽입 시 img 태그 사용 */
+  .img-placeholder img {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    border-radius: 8px;
+  }
+
+  /* ══ 학습 성과 슬라이드 ══ */
+  .achievement-slide { padding: 40px 56px; }
+  .achievement-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 16px; }
+  .achievement-card {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 22px 26px;
+  }
+  .achievement-card .ac-header { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; }
+  .ac-avatar {
+    width: 34px; height: 34px;
+    border-radius: 50%;
+    background: var(--green-subtle);
+    border: 1px solid var(--green-muted);
+    display: flex; align-items: center; justify-content: center;
+    font-size: 15px; flex-shrink: 0;
+  }
+  .ac-name { font-size: 15px; font-weight: 700; color: var(--text); }
+  .ac-role { font-size: 12px; color: var(--text-muted); }
+  .check-list { list-style: none; }
+  .check-list li {
+    font-size: 14px; color: var(--text-sub);
+    padding: 3px 0; padding-left: 20px;
+    position: relative; line-height: 1.6;
+  }
+  .check-list li::before { content: '✓'; position: absolute; left: 0; color: var(--green); font-weight: 700; }
+  .achievement-summary {
+    background: var(--green-subtle);
+    border: 1px solid var(--green-muted);
+    border-radius: 10px;
+    padding: 13px 20px;
+    font-size: 14px; color: var(--green);
+    font-weight: 500;
+    display: flex; align-items: center; gap: 10px;
+  }
+
+  /* ══ 다음 주 계획 슬라이드 ══ */
+  .next-slide { padding: 40px 56px; }
+  .next-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .next-card {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 22px 26px;
+  }
+  .next-card .nc-header { display: flex; align-items: center; gap: 10px; margin-bottom: 16px; }
+  .nc-name { font-size: 15px; font-weight: 700; color: var(--text); }
+  .nc-role { font-size: 12px; color: var(--text-muted); }
+  .numbered-list { list-style: none; }
+  .numbered-list li {
+    display: flex; align-items: flex-start; gap: 10px;
+    font-size: 14px; color: var(--text-sub);
+    padding: 4px 0; line-height: 1.6;
+  }
+  .num-badge {
+    width: 20px; height: 20px; border-radius: 50%;
+    background: var(--green-subtle); border: 1px solid var(--green-muted);
+    color: var(--green); font-size: 11px; font-weight: 700;
+    display: flex; align-items: center; justify-content: center;
+    flex-shrink: 0; margin-top: 2px;
+  }
+</style>
+</head>
+<body>
+
+<!-- ══════════════════════════════
+     SLIDE 1 — 표지
+══════════════════════════════ -->
+<div class="slide" id="s1">
+  <div class="badge">2026-2학기 세종창의학기제 · N주차</div>
+  <div class="project-name">AI Task 분해 +<br>진행도 자동화 Dashboard</div>
+  <div class="project-sub">GitHub를 쓰는 소규모 개발팀을 위한 협업 플랫폼 · 주간학습 발표</div>
+  <div class="meta">
+    <span class="member">⚙️ 팀원A (Backend · 인증/관리)</span>
+    <div class="divider"></div>
+    <span class="member">🤖 팀원B (Backend · GitHub/AI)</span>
+    <div class="divider"></div>
+    <span class="member">📊 팀원C (Frontend · Dashboard)</span>
+    <div class="divider"></div>
+    <span class="member">🎨 팀원D (Frontend · UI/UX)</span>
+    <div class="divider"></div>
+    <span>📅 2026.00.00 – 00.00</span>
+  </div>
+  <div class="slide-num">1 / N</div>
+</div>
+
+<!-- ══════════════════════════════
+     SLIDE 2 — 프로젝트 소개 및 개발 동기
+     수정: 설명/동기 텍스트
+══════════════════════════════ -->
+<div class="slide" style="padding: 52px 72px;">
+  <div class="eyebrow">About This Project</div>
+  <div class="slide-title" style="font-size:38px; margin-bottom:32px;">
+    프로젝트 <span class="accent">소개 및 개발 동기</span>
+  </div>
+  <div style="display:grid; grid-template-columns:1fr 1fr; gap:20px; height:420px;">
+
+    <!-- 왼쪽: 서비스 소개 -->
+    <div style="display:flex; flex-direction:column; gap:14px;">
+      <div style="background:var(--bg-card); border:1px solid var(--border); border-radius:12px; padding:22px 26px;">
+        <div style="font-size:12px; font-weight:700; color:var(--green); letter-spacing:0.15em; text-transform:uppercase; margin-bottom:12px;">🚀 서비스 한 줄 소개</div>
+        <!-- 수정: 서비스 한 줄 설명 -->
+        <div style="font-size:18px; font-weight:600; color:var(--text); line-height:1.6;">
+          GitHub를 쓰는 소규모 개발팀을 위한<br>
+          <span style="color:var(--green);">AI Task 분해 + 진행도 자동화 Dashboard</span>
+        </div>
+      </div>
+      <div style="background:var(--bg-card); border:1px solid var(--border); border-radius:12px; padding:22px 26px; flex:1;">
+        <div style="font-size:12px; font-weight:700; color:var(--green); letter-spacing:0.15em; text-transform:uppercase; margin-bottom:12px;">⚙️ 핵심 기능</div>
+        <ul style="list-style:none; display:flex; flex-direction:column; gap:8px;">
+          <li style="display:flex; align-items:center; gap:10px; font-size:13px; color:var(--text-sub);">
+            <span style="width:6px;height:6px;border-radius:50%;background:var(--green);flex-shrink:0;"></span>
+            <!-- 수정: 핵심 기능 1 -->
+            LLM API 기반 프로젝트 기능 자동 분해 및 Task 생성
+          </li>
+          <li style="display:flex; align-items:center; gap:10px; font-size:13px; color:var(--text-sub);">
+            <span style="width:6px;height:6px;border-radius:50%;background:var(--green);flex-shrink:0;"></span>
+            GitHub Issue / PR 연동을 통한 진행률 자동 계산
+          </li>
+          <li style="display:flex; align-items:center; gap:10px; font-size:13px; color:var(--text-sub);">
+            <span style="width:6px;height:6px;border-radius:50%;background:var(--green);flex-shrink:0;"></span>
+            Task Tree 구조 기반 프로젝트 관리
+          </li>
+          <li style="display:flex; align-items:center; gap:10px; font-size:13px; color:var(--text-sub);">
+            <span style="width:6px;height:6px;border-radius:50%;background:var(--green);flex-shrink:0;"></span>
+            팀원별 작업 현황 Dashboard 시각화
+          </li>
+        </ul>
+      </div>
+    </div>
+
+    <!-- 오른쪽: 개발 동기 -->
+    <div style="background:var(--bg-card); border:1px solid var(--border); border-radius:12px; padding:22px 26px; display:flex; flex-direction:column; gap:16px;">
+      <div style="font-size:12px; font-weight:700; color:var(--green); letter-spacing:0.15em; text-transform:uppercase; margin-bottom:4px;">💡 개발 동기</div>
+      <!-- 수정: 개발 동기 항목들 -->
+      <div style="display:flex; flex-direction:column; gap:12px; flex:1;">
+        <div style="background:var(--green-subtle); border:1px solid var(--green-muted); border-radius:8px; padding:14px 16px;">
+          <div style="font-size:12px; font-weight:600; color:var(--green); margin-bottom:6px;">기능 설계에 너무 많은 시간이 소요됩니다</div>
+          <div style="font-size:12px; color:var(--text-muted); line-height:1.6;">프로젝트 시작마다 기능 분해 기준이 없어 팀 회의에서 많은 시간을 소비했습니다.</div>
+        </div>
+        <div style="background:var(--green-subtle); border:1px solid var(--green-muted); border-radius:8px; padding:14px 16px;">
+          <div style="font-size:12px; font-weight:600; color:var(--green); margin-bottom:6px;">GitHub 활동이 진행 상황과 연결되지 않습니다</div>
+          <div style="font-size:12px; color:var(--text-muted); line-height:1.6;">Issue와 PR을 관리해도 전체 진행률을 파악하려면 수동으로 상태를 취합해야 했습니다.</div>
+        </div>
+        <div style="background:var(--green-subtle); border:1px solid var(--green-muted); border-radius:8px; padding:14px 16px;">
+          <div style="font-size:12px; font-weight:600; color:var(--green); margin-bottom:6px;">기존 협업 도구는 개발 프로젝트에 특화되지 않습니다</div>
+          <div style="font-size:12px; color:var(--text-muted); line-height:1.6;">Jira, Notion 등은 강력하지만 GitHub 기반 진행률 자동화가 어렵습니다.</div>
+        </div>
+      </div>
+    </div>
+
+  </div>
+  <div class="slide-num">2 / N</div>
+</div>
+
+<!-- ══════════════════════════════
+     SLIDE 2 — 로드맵 1~6주차
+══════════════════════════════ -->
+<div class="slide">
+  <div style="padding: 32px 56px;">
+    <!-- 수정: 주차 범위 (예: 1~6주차 / 7~12주차) -->
+    <div class="eyebrow">Project Timeline · 1~6주차</div>
+    <!-- 수정: 단계 설명 텍스트 -->
+    <div class="slide-title" style="font-size:32px; margin-bottom:14px;">전체 <span class="accent">진행 계획</span> <span style="font-size:18px; font-weight:500; color:var(--text-muted);">기획 → 개발 N단계</span></div>
+    <div class="gantt-wrap">
+
+      <!-- 헤더 -->
+      <div style="display:grid; grid-template-columns: 140px repeat(6,1fr); margin-bottom:6px;">
+        <div></div>
+        <div style="text-align:center; font-size:12px; color:var(--text-muted); font-weight:600;">1주차</div>
+        <div style="text-align:center; font-size:12px; color:var(--text-muted); font-weight:600;">2주차</div>
+        <div style="text-align:center; font-size:12px; color:var(--text-muted); font-weight:600;">3주차</div>
+        <div style="text-align:center; font-size:12px; color:var(--text-muted); font-weight:600;">4주차</div>
+        <div style="text-align:center; font-size:12px; color:var(--text-muted); font-weight:600;">5주차</div>
+        <div style="text-align:center; font-size:12px; color:var(--text-muted); font-weight:600;">6주차</div>
+      </div>
+
+      <!-- 단계 라벨 -->
+      <div style="display:grid; grid-template-columns: 140px repeat(6,1fr); margin-bottom:10px;">
+        <div></div>
+        <div style="grid-column:span 2; background:#1e3a5f; border-radius:4px; text-align:center; font-size:11px; font-weight:600; color:#60a5fa; padding:3px 0; margin:0 2px;">📋 기획</div>
+        <div style="grid-column:span 4; background:var(--green-subtle); border-radius:4px; text-align:center; font-size:11px; font-weight:600; color:var(--green); padding:3px 0; margin:0 2px;">⚙️ 개발 1단계</div>
+      </div>
+
+      <div style="display:grid; grid-template-columns: 140px repeat(6,1fr); align-items:center; margin-bottom:3px;">
+        <div style="font-size:12px; font-weight:700; color:var(--green); letter-spacing:0.05em;">구가영 · Backend A</div>
+        <div style="grid-column:span 6; height:1px; background:var(--border);"></div>
+      </div>
+      <div style="display:grid; grid-template-columns: 140px repeat(6,1fr); margin-bottom:4px; min-height:30px; align-items:center;"><div style="font-size:11px; color:var(--text-muted);">ERD / DB 설계</div><div style="position:relative; height:26px;"><div style="position:absolute;inset:2px 2px;border-radius:4px;background:#000;border:1px solid #4ade80;color:#4ade80;font-size:11px;font-weight:600;display:flex;align-items:center;padding-left:8px;">ERD 초안 작성</div></div><div style="position:relative; height:26px;"><div style="position:absolute;inset:2px 2px;border-radius:4px;background:linear-gradient(90deg,#16a34a,#86efac);color:#000;font-size:11px;font-weight:600;display:flex;align-items:center;padding-left:8px;">ERD 확정 · 정규화</div></div><div style="position:relative; height:26px;"><div style="position:absolute;inset:2px 2px;border-radius:4px;background:transparent;border:1px dashed #374151;color:#6b7280;font-size:11px;font-weight:600;display:flex;align-items:center;padding-left:8px;">마이그레이션 초안</div></div><div></div><div></div><div></div></div>
+      <div style="display:grid; grid-template-columns: 140px repeat(6,1fr); margin-bottom:8px; min-height:30px; align-items:center;"><div style="font-size:11px; color:var(--text-muted);">인증 / 프로젝트 API</div><div></div><div style="position:relative; height:26px;"><div style="position:absolute;inset:2px 2px;border-radius:4px;background:linear-gradient(90deg,#16a34a,#86efac);color:#000;font-size:11px;font-weight:600;display:flex;align-items:center;padding-left:8px;">API 명세 참여</div></div><div style="position:relative; height:26px;"><div style="position:absolute;inset:2px 2px;border-radius:4px;background:transparent;border:1px dashed #374151;color:#6b7280;font-size:11px;font-weight:600;display:flex;align-items:center;padding-left:8px;">OAuth · JWT 구현</div></div><div style="position:relative; height:26px;"><div style="position:absolute;inset:2px 2px;border-radius:4px;background:transparent;border:1px dashed #374151;color:#6b7280;font-size:11px;font-weight:600;display:flex;align-items:center;padding-left:8px;">프로젝트 CRUD API</div></div><div style="position:relative; height:26px;"><div style="position:absolute;inset:2px 2px;border-radius:4px;background:transparent;border:1px dashed #374151;color:#6b7280;font-size:11px;font-weight:600;display:flex;align-items:center;padding-left:8px;">Task CRUD API</div></div><div style="position:relative; height:26px;"><div style="position:absolute;inset:2px 2px;border-radius:4px;background:transparent;border:1px dashed #374151;color:#6b7280;font-size:11px;font-weight:600;display:flex;align-items:center;padding-left:8px;">권한 고도화</div></div></div>
+
+      <div style="display:grid; grid-template-columns: 140px repeat(6,1fr); align-items:center; margin-bottom:3px;">
+        <div style="font-size:12px; font-weight:700; color:var(--green); letter-spacing:0.05em;">이다혜 · Backend B</div>
+        <div style="grid-column:span 6; height:1px; background:var(--border);"></div>
+      </div>
+      <div style="display:grid; grid-template-columns: 140px repeat(6,1fr); margin-bottom:4px; min-height:30px; align-items:center;"><div style="font-size:11px; color:var(--text-muted);">GitHub API 연동</div><div style="position:relative; height:26px;"><div style="position:absolute;inset:2px 2px;border-radius:4px;background:#000;border:1px solid #4ade80;color:#4ade80;font-size:11px;font-weight:600;display:flex;align-items:center;padding-left:8px;">REST API 조사</div></div><div style="position:relative; height:26px;"><div style="position:absolute;inset:2px 2px;border-radius:4px;background:linear-gradient(90deg,#16a34a,#86efac);color:#000;font-size:11px;font-weight:600;display:flex;align-items:center;padding-left:8px;">OAuth App 조사</div></div><div style="position:relative; height:26px;"><div style="position:absolute;inset:2px 2px;border-radius:4px;background:transparent;border:1px dashed #374151;color:#6b7280;font-size:11px;font-weight:600;display:flex;align-items:center;padding-left:8px;">OAuth App 등록</div></div><div></div><div style="position:relative; height:26px;"><div style="position:absolute;inset:2px 2px;border-radius:4px;background:transparent;border:1px dashed #374151;color:#6b7280;font-size:11px;font-weight:600;display:flex;align-items:center;padding-left:8px;">Issue · PR API</div></div><div style="position:relative; height:26px;"><div style="position:absolute;inset:2px 2px;border-radius:4px;background:transparent;border:1px dashed #374151;color:#6b7280;font-size:11px;font-weight:600;display:flex;align-items:center;padding-left:8px;">연동 구현</div></div></div>
+      <div style="display:grid; grid-template-columns: 140px repeat(6,1fr); margin-bottom:8px; min-height:30px; align-items:center;"><div style="font-size:11px; color:var(--text-muted);">LLM / 진행률</div><div style="position:relative; height:26px;"><div style="position:absolute;inset:2px 2px;border-radius:4px;background:#000;border:1px solid #4ade80;color:#4ade80;font-size:11px;font-weight:600;display:flex;align-items:center;padding-left:8px;">GPT API 선정</div></div><div style="position:relative; height:26px;"><div style="position:absolute;inset:2px 2px;border-radius:4px;background:linear-gradient(90deg,#16a34a,#86efac);color:#000;font-size:11px;font-weight:600;display:flex;align-items:center;padding-left:8px;">API 명세서 작성</div></div><div></div><div style="position:relative; height:26px;"><div style="position:absolute;inset:2px 2px;border-radius:4px;background:transparent;border:1px dashed #374151;color:#6b7280;font-size:11px;font-weight:600;display:flex;align-items:center;padding-left:8px;">LLM 연동 · 프롬프트</div></div><div style="position:relative; height:26px;"><div style="position:absolute;inset:2px 2px;border-radius:4px;background:transparent;border:1px dashed #374151;color:#6b7280;font-size:11px;font-weight:600;display:flex;align-items:center;padding-left:8px;">Task Tree 파싱</div></div><div style="position:relative; height:26px;"><div style="position:absolute;inset:2px 2px;border-radius:4px;background:transparent;border:1px dashed #374151;color:#6b7280;font-size:11px;font-weight:600;display:flex;align-items:center;padding-left:8px;">진행률 알고리즘</div></div></div>
+
+      <div style="display:grid; grid-template-columns: 140px repeat(6,1fr); align-items:center; margin-bottom:3px;">
+        <div style="font-size:12px; font-weight:700; color:var(--green); letter-spacing:0.05em;">김민오 · Frontend C</div>
+        <div style="grid-column:span 6; height:1px; background:var(--border);"></div>
+      </div>
+      <div style="display:grid; grid-template-columns: 140px repeat(6,1fr); margin-bottom:4px; min-height:30px; align-items:center;"><div style="font-size:11px; color:var(--text-muted);">공통 컴포넌트</div><div style="position:relative; height:26px;"><div style="position:absolute;inset:2px 2px;border-radius:4px;background:#000;border:1px solid #4ade80;color:#4ade80;font-size:11px;font-weight:600;display:flex;align-items:center;padding-left:8px;">기술 스택 확정</div></div><div style="position:relative; height:26px;"><div style="position:absolute;inset:2px 2px;border-radius:4px;background:linear-gradient(90deg,#16a34a,#86efac);color:#000;font-size:11px;font-weight:600;display:flex;align-items:center;padding-left:8px;">프로젝트 세팅</div></div><div style="position:relative; height:26px;"><div style="position:absolute;inset:2px 2px;border-radius:4px;background:transparent;border:1px dashed #374151;color:#6b7280;font-size:11px;font-weight:600;display:flex;align-items:center;padding-left:8px;">버튼 · 카드 · 입력</div></div><div style="position:relative; height:26px;"><div style="position:absolute;inset:2px 2px;border-radius:4px;background:transparent;border:1px dashed #374151;color:#6b7280;font-size:11px;font-weight:600;display:flex;align-items:center;padding-left:8px;">모달 · 토스트</div></div><div></div><div></div></div>
+      <div style="display:grid; grid-template-columns: 140px repeat(6,1fr); margin-bottom:8px; min-height:30px; align-items:center;"><div style="font-size:11px; color:var(--text-muted);">Task Tree / Dashboard</div><div style="position:relative; height:26px;"><div style="position:absolute;inset:2px 2px;border-radius:4px;background:#000;border:1px solid #4ade80;color:#4ade80;font-size:11px;font-weight:600;display:flex;align-items:center;padding-left:8px;">데이터 흐름 파악</div></div><div style="position:relative; height:26px;"><div style="position:absolute;inset:2px 2px;border-radius:4px;background:linear-gradient(90deg,#16a34a,#86efac);color:#000;font-size:11px;font-weight:600;display:flex;align-items:center;padding-left:8px;">Chart.js 선정</div></div><div></div><div></div><div style="position:relative; height:26px;"><div style="position:absolute;inset:2px 2px;border-radius:4px;background:transparent;border:1px dashed #374151;color:#6b7280;font-size:11px;font-weight:600;display:flex;align-items:center;padding-left:8px;">Task Tree UI 구현</div></div><div style="position:relative; height:26px;"><div style="position:absolute;inset:2px 2px;border-radius:4px;background:transparent;border:1px dashed #374151;color:#6b7280;font-size:11px;font-weight:600;display:flex;align-items:center;padding-left:8px;">AI 렌더링 연동</div></div></div>
+
+      <div style="display:grid; grid-template-columns: 140px repeat(6,1fr); align-items:center; margin-bottom:3px;">
+        <div style="font-size:12px; font-weight:700; color:var(--green); letter-spacing:0.05em;">유혁상 · Frontend D</div>
+        <div style="grid-column:span 6; height:1px; background:var(--border);"></div>
+      </div>
+      <div style="display:grid; grid-template-columns: 140px repeat(6,1fr); margin-bottom:4px; min-height:30px; align-items:center;"><div style="font-size:11px; color:var(--text-muted);">UI/UX · 디자인 시스템</div><div style="position:relative; height:26px;"><div style="position:absolute;inset:2px 2px;border-radius:4px;background:#000;border:1px solid #4ade80;color:#4ade80;font-size:11px;font-weight:600;display:flex;align-items:center;padding-left:8px;">User Flow 초안</div></div><div style="position:relative; height:26px;"><div style="position:absolute;inset:2px 2px;border-radius:4px;background:linear-gradient(90deg,#16a34a,#86efac);color:#000;font-size:11px;font-weight:600;display:flex;align-items:center;padding-left:8px;">디자인 시스템 확정</div></div><div style="position:relative; height:26px;"><div style="position:absolute;inset:2px 2px;border-radius:4px;background:transparent;border:1px dashed #374151;color:#6b7280;font-size:11px;font-weight:600;display:flex;align-items:center;padding-left:8px;">와이어프레임 완성</div></div><div></div><div></div><div></div></div>
+      <div style="display:grid; grid-template-columns: 140px repeat(6,1fr); margin-bottom:10px; min-height:30px; align-items:center;"><div style="font-size:11px; color:var(--text-muted);">GitHub 연동 화면</div><div></div><div style="position:relative; height:26px;"><div style="position:absolute;inset:2px 2px;border-radius:4px;background:linear-gradient(90deg,#16a34a,#86efac);color:#000;font-size:11px;font-weight:600;display:flex;align-items:center;padding-left:8px;">와이어프레임 초안</div></div><div style="position:relative; height:26px;"><div style="position:absolute;inset:2px 2px;border-radius:4px;background:transparent;border:1px dashed #374151;color:#6b7280;font-size:11px;font-weight:600;display:flex;align-items:center;padding-left:8px;">로그인 화면 구현</div></div><div style="position:relative; height:26px;"><div style="position:absolute;inset:2px 2px;border-radius:4px;background:transparent;border:1px dashed #374151;color:#6b7280;font-size:11px;font-weight:600;display:flex;align-items:center;padding-left:8px;">Repository 연동 화면</div></div><div style="position:relative; height:26px;"><div style="position:absolute;inset:2px 2px;border-radius:4px;background:transparent;border:1px dashed #374151;color:#6b7280;font-size:11px;font-weight:600;display:flex;align-items:center;padding-left:8px;">Issue/PR 조회·매핑</div></div><div style="position:relative; height:26px;"><div style="position:absolute;inset:2px 2px;border-radius:4px;background:transparent;border:1px dashed #374151;color:#6b7280;font-size:11px;font-weight:600;display:flex;align-items:center;padding-left:8px;">반응형 기초 적용</div></div></div>
+
+      <!-- 범례 -->
+      <div style="display:flex; gap:20px;">
+        <div style="display:flex;align-items:center;gap:6px;font-size:11px;color:var(--text-muted);">
+          <div style="width:24px;height:10px;border-radius:3px;background:#000;border:1px solid #4ade80;"></div> 완료
+        </div>
+        <div style="display:flex;align-items:center;gap:6px;font-size:11px;color:var(--text-muted);">
+          <div style="width:24px;height:10px;border-radius:3px;background:linear-gradient(90deg,#16a34a,#86efac);"></div> 진행 중
+        </div>
+        <div style="display:flex;align-items:center;gap:6px;font-size:11px;color:var(--text-muted);">
+          <div style="width:24px;height:10px;border-radius:3px;background:transparent;border:1px dashed #374151;"></div> 예정
+        </div>
+      </div>
+
+    </div>
+  </div>
+  <div class="slide-num">2 / N</div>
+</div>
+
+<!-- ══════════════════════════════
+     SLIDE 4 — 로드맵 7~12주차
+     수정: 진행 상황에 따라 bar 클래스 변경
+══════════════════════════════ -->
+<div class="slide">
+  <div style="padding: 32px 56px;">
+    <div class="eyebrow">Project Timeline · 7~12주차</div>
+    <div class="slide-title" style="font-size:32px; margin-bottom:14px;">전체 <span class="accent">진행 계획</span> <span style="font-size:18px; font-weight:500; color:var(--text-muted);">개발 2단계 → 마무리 → 발표</span></div>
+    <div class="gantt-wrap">
+
+      <!-- 헤더 -->
+      <div style="display:grid; grid-template-columns: 140px repeat(6,1fr); margin-bottom:6px;">
+        <div></div>
+        <div style="text-align:center; font-size:12px; color:var(--text-muted); font-weight:600;">7주차</div>
+        <div style="text-align:center; font-size:12px; color:var(--text-muted); font-weight:600;">8주차</div>
+        <div style="text-align:center; font-size:12px; color:var(--text-muted); font-weight:600;">9주차</div>
+        <div style="text-align:center; font-size:12px; color:var(--text-muted); font-weight:600;">10주차</div>
+        <div style="text-align:center; font-size:12px; color:var(--text-muted); font-weight:600;">11주차</div>
+        <div style="text-align:center; font-size:12px; color:var(--text-muted); font-weight:600;">12주차</div>
+      </div>
+
+      <!-- 단계 라벨 -->
+      <div style="display:grid; grid-template-columns: 140px repeat(6,1fr); margin-bottom:10px;">
+        <div></div>
+        <div style="grid-column:span 1; background:var(--green-subtle); border-radius:4px; text-align:center; font-size:11px; font-weight:600; color:var(--green); padding:3px 0; margin:0 2px;">⚙️ 개발 1</div>
+        <div style="grid-column:span 1; background:#2d1f00; border-radius:4px; text-align:center; font-size:11px; font-weight:600; color:#f59e0b; padding:3px 0; margin:0 2px;">🔍 중간점검</div>
+        <div style="grid-column:span 2; background:var(--green-subtle); border-radius:4px; text-align:center; font-size:11px; font-weight:600; color:var(--green); padding:3px 0; margin:0 2px;">⚙️ 개발 2단계</div>
+        <div style="grid-column:span 1; background:#1a0a0a; border-radius:4px; text-align:center; font-size:11px; font-weight:600; color:#f87171; padding:3px 0; margin:0 2px;">🔧 마무리</div>
+        <div style="grid-column:span 1; background:#0a0a1a; border-radius:4px; text-align:center; font-size:11px; font-weight:600; color:#818cf8; padding:3px 0; margin:0 2px;">🎤 발표</div>
+      </div>
+
+      <!-- 구가영 -->
+      <div style="display:grid; grid-template-columns: 140px repeat(6,1fr); align-items:center; margin-bottom:3px;">
+        <div style="font-size:12px; font-weight:700; color:var(--green); letter-spacing:0.05em;">구가영 · Backend A</div>
+        <div style="grid-column:span 6; height:1px; background:var(--border);"></div>
+      </div>
+      <div style="display:grid; grid-template-columns: 140px repeat(6,1fr); margin-bottom:4px; min-height:30px; align-items:center;">
+        <div style="font-size:11px; color:var(--text-muted);">API 통합 점검</div>
+        <div style="position:relative;height:26px;"><div style="position:absolute;inset:2px 2px;border-radius:4px;background:transparent;border:1px dashed #374151;color:#6b7280;font-size:11px;font-weight:600;display:flex;align-items:center;padding-left:8px;">백엔드 통합 점검</div></div>
+        <div style="position:relative;height:26px;"><div style="position:absolute;inset:2px 2px;border-radius:4px;background:transparent;border:1px dashed #374151;color:#6b7280;font-size:11px;font-weight:600;display:flex;align-items:center;padding-left:8px;">중간점검 참여</div></div>
+        <div style="position:relative;height:26px;"><div style="position:absolute;inset:2px 2px;border-radius:4px;background:transparent;border:1px dashed #374151;color:#6b7280;font-size:11px;font-weight:600;display:flex;align-items:center;padding-left:8px;">Dashboard API 안정화</div></div>
+        <div style="position:relative;height:26px;"><div style="position:absolute;inset:2px 2px;border-radius:4px;background:transparent;border:1px dashed #374151;color:#6b7280;font-size:11px;font-weight:600;display:flex;align-items:center;padding-left:8px;">전체 API 점검</div></div>
+        <div style="position:relative;height:26px;"><div style="position:absolute;inset:2px 2px;border-radius:4px;background:transparent;border:1px dashed #374151;color:#6b7280;font-size:11px;font-weight:600;display:flex;align-items:center;padding-left:8px;">버그 수정 · 배포</div></div>
+        <div style="position:relative;height:26px;"><div style="position:absolute;inset:2px 2px;border-radius:4px;background:transparent;border:1px dashed #374151;color:#6b7280;font-size:11px;font-weight:600;display:flex;align-items:center;padding-left:8px;">최종 배포 · 발표</div></div>
+      </div>
+
+      <!-- 이다혜 -->
+      <div style="display:grid; grid-template-columns: 140px repeat(6,1fr); align-items:center; margin-bottom:3px; margin-top:6px;">
+        <div style="font-size:12px; font-weight:700; color:var(--green); letter-spacing:0.05em;">이다혜 · Backend B</div>
+        <div style="grid-column:span 6; height:1px; background:var(--border);"></div>
+      </div>
+      <div style="display:grid; grid-template-columns: 140px repeat(6,1fr); margin-bottom:4px; min-height:30px; align-items:center;">
+        <div style="font-size:11px; color:var(--text-muted);">매핑 · 진행률</div>
+        <div style="position:relative;height:26px;"><div style="position:absolute;inset:2px 2px;border-radius:4px;background:transparent;border:1px dashed #374151;color:#6b7280;font-size:11px;font-weight:600;display:flex;align-items:center;padding-left:8px;">매핑 API 완성</div></div>
+        <div style="position:relative;height:26px;"><div style="position:absolute;inset:2px 2px;border-radius:4px;background:transparent;border:1px dashed #374151;color:#6b7280;font-size:11px;font-weight:600;display:flex;align-items:center;padding-left:8px;">중간점검 참여</div></div>
+        <div style="position:relative;height:26px;"><div style="position:absolute;inset:2px 2px;border-radius:4px;background:transparent;border:1px dashed #374151;color:#6b7280;font-size:11px;font-weight:600;display:flex;align-items:center;padding-left:8px;">동기화 버튼 완성</div></div>
+        <div style="position:relative;height:26px;"><div style="position:absolute;inset:2px 2px;border-radius:4px;background:transparent;border:1px dashed #374151;color:#6b7280;font-size:11px;font-weight:600;display:flex;align-items:center;padding-left:8px;">Plus 기능 구현</div></div>
+        <div style="position:relative;height:26px;"><div style="position:absolute;inset:2px 2px;border-radius:4px;background:transparent;border:1px dashed #374151;color:#6b7280;font-size:11px;font-weight:600;display:flex;align-items:center;padding-left:8px;">시연 데이터 준비</div></div>
+        <div style="position:relative;height:26px;"><div style="position:absolute;inset:2px 2px;border-radius:4px;background:transparent;border:1px dashed #374151;color:#6b7280;font-size:11px;font-weight:600;display:flex;align-items:center;padding-left:8px;">시연 리허설</div></div>
+      </div>
+
+      <!-- 김민오 -->
+      <div style="display:grid; grid-template-columns: 140px repeat(6,1fr); align-items:center; margin-bottom:3px; margin-top:6px;">
+        <div style="font-size:12px; font-weight:700; color:var(--green); letter-spacing:0.05em;">김민오 · Frontend C</div>
+        <div style="grid-column:span 6; height:1px; background:var(--border);"></div>
+      </div>
+      <div style="display:grid; grid-template-columns: 140px repeat(6,1fr); margin-bottom:4px; min-height:30px; align-items:center;">
+        <div style="font-size:11px; color:var(--text-muted);">Dashboard / Plus</div>
+        <div style="position:relative;height:26px;"><div style="position:absolute;inset:2px 2px;border-radius:4px;background:transparent;border:1px dashed #374151;color:#6b7280;font-size:11px;font-weight:600;display:flex;align-items:center;padding-left:8px;">API 연동 완성</div></div>
+        <div style="position:relative;height:26px;"><div style="position:absolute;inset:2px 2px;border-radius:4px;background:transparent;border:1px dashed #374151;color:#6b7280;font-size:11px;font-weight:600;display:flex;align-items:center;padding-left:8px;">중간점검 참여</div></div>
+        <div style="position:relative;height:26px;"><div style="position:absolute;inset:2px 2px;border-radius:4px;background:transparent;border:1px dashed #374151;color:#6b7280;font-size:11px;font-weight:600;display:flex;align-items:center;padding-left:8px;">Dashboard 구현</div></div>
+        <div style="position:relative;height:26px;"><div style="position:absolute;inset:2px 2px;border-radius:4px;background:transparent;border:1px dashed #374151;color:#6b7280;font-size:11px;font-weight:600;display:flex;align-items:center;padding-left:8px;">Plus 기능 화면</div></div>
+        <div style="position:relative;height:26px;"><div style="position:absolute;inset:2px 2px;border-radius:4px;background:transparent;border:1px dashed #374151;color:#6b7280;font-size:11px;font-weight:600;display:flex;align-items:center;padding-left:8px;">UX 개선 · 버그 수정</div></div>
+        <div style="position:relative;height:26px;"><div style="position:absolute;inset:2px 2px;border-radius:4px;background:transparent;border:1px dashed #374151;color:#6b7280;font-size:11px;font-weight:600;display:flex;align-items:center;padding-left:8px;">최종 점검 · 발표</div></div>
+      </div>
+
+      <!-- 유혁상 -->
+      <div style="display:grid; grid-template-columns: 140px repeat(6,1fr); align-items:center; margin-bottom:3px; margin-top:6px;">
+        <div style="font-size:12px; font-weight:700; color:var(--green); letter-spacing:0.05em;">유혁상 · Frontend D</div>
+        <div style="grid-column:span 6; height:1px; background:var(--border);"></div>
+      </div>
+      <div style="display:grid; grid-template-columns: 140px repeat(6,1fr); margin-bottom:10px; min-height:30px; align-items:center;">
+        <div style="font-size:11px; color:var(--text-muted);">UI 완성 / 반응형</div>
+        <div style="position:relative;height:26px;"><div style="position:absolute;inset:2px 2px;border-radius:4px;background:transparent;border:1px dashed #374151;color:#6b7280;font-size:11px;font-weight:600;display:flex;align-items:center;padding-left:8px;">연동 화면 완성</div></div>
+        <div style="position:relative;height:26px;"><div style="position:absolute;inset:2px 2px;border-radius:4px;background:transparent;border:1px dashed #374151;color:#6b7280;font-size:11px;font-weight:600;display:flex;align-items:center;padding-left:8px;">중간점검 참여</div></div>
+        <div style="position:relative;height:26px;"><div style="position:absolute;inset:2px 2px;border-radius:4px;background:transparent;border:1px dashed #374151;color:#6b7280;font-size:11px;font-weight:600;display:flex;align-items:center;padding-left:8px;">Dashboard UI 적용</div></div>
+        <div style="position:relative;height:26px;"><div style="position:absolute;inset:2px 2px;border-radius:4px;background:transparent;border:1px dashed #374151;color:#6b7280;font-size:11px;font-weight:600;display:flex;align-items:center;padding-left:8px;">반응형 전체 적용</div></div>
+        <div style="position:relative;height:26px;"><div style="position:absolute;inset:2px 2px;border-radius:4px;background:transparent;border:1px dashed #374151;color:#6b7280;font-size:11px;font-weight:600;display:flex;align-items:center;padding-left:8px;">디자인 개선 주도</div></div>
+        <div style="position:relative;height:26px;"><div style="position:absolute;inset:2px 2px;border-radius:4px;background:transparent;border:1px dashed #374151;color:#6b7280;font-size:11px;font-weight:600;display:flex;align-items:center;padding-left:8px;">발표 자료 완성</div></div>
+      </div>
+
+      <!-- 범례 -->
+      <div style="display:flex; gap:20px;">
+        <div style="display:flex;align-items:center;gap:6px;font-size:11px;color:var(--text-muted);">
+          <div style="width:24px;height:10px;border-radius:3px;background:#000;border:1px solid #4ade80;"></div> 완료
+        </div>
+        <div style="display:flex;align-items:center;gap:6px;font-size:11px;color:var(--text-muted);">
+          <div style="width:24px;height:10px;border-radius:3px;background:linear-gradient(90deg,#16a34a,#86efac);"></div> 진행 중
+        </div>
+        <div style="display:flex;align-items:center;gap:6px;font-size:11px;color:var(--text-muted);">
+          <div style="width:24px;height:10px;border-radius:3px;background:transparent;border:1px dashed #374151;"></div> 예정
+        </div>
+      </div>
+
+    </div>
+  </div>
+  <div class="slide-num">4 / N</div>
+</div>
+
+<!-- ══════════════════════════════
+     SLIDE 3 — 구가영 (A)
+══════════════════════════════ -->
+<div class="slide member-slide">
+  <div class="member-tag">
+    <!-- 수정: 팀원 이름 -->
+    <span class="name">팀원A</span>
+    <span class="sep">·</span>
+    <span class="role">Backend · 인증 및 프로젝트 관리</span>
+  </div>
+  <div class="eyebrow">Week N · 이번 주 구현 내용</div>
+  <!-- 수정: 슬라이드 제목 -->
+  <div class="slide-title" style="font-size:36px; margin-bottom:18px;">
+    구현 내용 <span class="accent">제목</span>
+  </div>
+  <div class="content-with-image">
+    <div class="cards-col">
+      <div class="card">
+        <div class="card-title">🗄 ERD 초안 설계</div>
+        <ul>
+          <li>핵심 엔터티 정의: User, Project, Member, Task, GitHubLink</li>
+          <li>User–Project 다대다 관계를 Member 연결 엔터티로 표현</li>
+          <li>Task 자기참조 구조로 상하위 Task 표현 가능하도록 설계</li>
+          <li>정규화 대상 및 인덱스 후보 1차 검토 완료</li>
+        </ul>
+      </div>
+      <div class="card">
+        <div class="card-title">🔗 공통 API 응답 형식 및 개발 환경 세팅</div>
+        <ul>
+          <li>공통 응답 구조 초안 논의 (성공 여부, 데이터, 메시지)</li>
+          <li>인증 실패·권한 부족·리소스 없음 등 에러 코드 원칙 정리</li>
+          <li>GitHub 저장소 세팅: 브랜치·PR 규칙, 환경변수 관리 규칙 팀 공유</li>
+        </ul>
+      </div>
+    </div>
+    <div class="img-placeholder">
+      <div class="img-icon">🖼</div>
+      <div class="img-label">이미지 삽입</div>
+      <div class="img-desc">관련 이미지를<br>여기에 넣어주세요</div>
+    </div>
+  </div>
+  <div class="slide-num">3 / N</div>
+</div>
+
+<!-- ══════════════════════════════
+     SLIDE 4 — 이다혜 (B)
+══════════════════════════════ -->
+<div class="slide member-slide">
+  <div class="member-tag">
+    <!-- 수정: 팀원 이름 -->
+    <span class="name">팀원B</span>
+    <span class="sep">·</span>
+    <span class="role">Backend · GitHub 연동 및 AI / 진행률</span>
+  </div>
+  <div class="eyebrow">Week N · 이번 주 구현 내용</div>
+  <!-- 수정: 슬라이드 제목 -->
+  <div class="slide-title" style="font-size:36px; margin-bottom:18px;">
+    구현 내용 <span class="accent">제목</span>
+  </div>
+  <div class="content-with-image">
+    <div class="cards-col">
+      <div class="card">
+        <div class="card-title">🔗 GitHub REST API 기술 조사</div>
+        <ul>
+          <li>Repository / Issue / PR 조회 엔드포인트 및 필터링 파라미터 확인</li>
+          <li>Issue·PR 구분: 응답의 pull_request 필드 존재 여부로 구분</li>
+          <li>인증: Access Token을 Authorization Bearer 헤더에 포함</li>
+          <li>페이지네이션: 기본 30건, 최대 100건, Link 헤더 next 활용</li>
+        </ul>
+      </div>
+      <div class="card">
+        <div class="card-title">⚡ Rate Limit 대응 및 LLM 선정</div>
+        <ul>
+          <li>인증 사용자 기준 시간당 5,000회 요청 제한 확인</li>
+          <li>수동 동기화 방식 채택, Exponential Backoff 대응 방안 검토</li>
+          <li>GPT vs Claude 비교 후 GPT API 서비스 적용 LLM으로 선정</li>
+          <li>LLM 응답을 JSON 구조화 → Task Tree 활용 방식 검토</li>
+        </ul>
+      </div>
+    </div>
+    <div class="img-placeholder">
+      <div class="img-icon">🖼</div>
+      <div class="img-label">이미지 삽입</div>
+      <div class="img-desc">관련 이미지를<br>여기에 넣어주세요</div>
+    </div>
+  </div>
+  <div class="slide-num">4 / N</div>
+</div>
+
+<!-- ══════════════════════════════
+     SLIDE 5 — 김민오 (C)
+══════════════════════════════ -->
+<div class="slide member-slide">
+  <div class="member-tag">
+    <!-- 수정: 팀원 이름 -->
+    <span class="name">팀원C</span>
+    <span class="sep">·</span>
+    <span class="role">Frontend · Dashboard 및 핵심 화면</span>
+  </div>
+  <div class="eyebrow">Week N · 이번 주 구현 내용</div>
+  <!-- 수정: 슬라이드 제목 -->
+  <div class="slide-title" style="font-size:36px; margin-bottom:18px;">
+    구현 내용 <span class="accent">제목</span>
+  </div>
+  <div class="content-with-image">
+    <div class="cards-col">
+      <div class="card">
+        <div class="card-title">📊 Dashboard · Task Tree 데이터 흐름 파악</div>
+        <ul>
+          <li>전체 진행률(%) → 팀원 B의 진행률 계산 API 제공</li>
+          <li>팀원별 Task 현황 → A의 Member/Task 데이터 + B의 계산 결과</li>
+          <li>Task Tree: 자기참조 구조, 상태값(미시작/진행 중/완료), Issue/PR 매핑</li>
+          <li>재귀 컴포넌트 방식 1차 채택, Set 기반 접기/펼치기 상태 관리</li>
+        </ul>
+      </div>
+      <div class="card">
+        <div class="card-title">⚙️ 기술 스택 및 차트 라이브러리 선정</div>
+        <ul>
+          <li>Next.js + TypeScript 채택 (파일 기반 라우팅, OAuth 흐름 단순화)</li>
+          <li>Chart.js 1차 선정: 학습 곡선 낮음, 막대·도넛 차트 지원</li>
+          <li>전체 진행률 표시는 CSS 기반 진행 바로 구현 결정</li>
+        </ul>
+      </div>
+    </div>
+    <div class="img-placeholder">
+      <div class="img-icon">🖼</div>
+      <div class="img-label">이미지 삽입</div>
+      <div class="img-desc">관련 이미지를<br>여기에 넣어주세요</div>
+    </div>
+  </div>
+  <div class="slide-num">5 / N</div>
+</div>
+
+<!-- ══════════════════════════════
+     SLIDE 6 — 유혁상 (D)
+══════════════════════════════ -->
+<div class="slide member-slide">
+  <div class="member-tag">
+    <!-- 수정: 팀원 이름 -->
+    <span class="name">팀원D</span>
+    <span class="sep">·</span>
+    <span class="role">Frontend · UI/UX 및 GitHub 연동 화면</span>
+  </div>
+  <div class="eyebrow">Week N · 이번 주 구현 내용</div>
+  <!-- 수정: 슬라이드 제목 -->
+  <div class="slide-title" style="font-size:36px; margin-bottom:18px;">
+    구현 내용 <span class="accent">제목</span>
+  </div>
+  <div class="content-with-image">
+    <div class="cards-col">
+      <div class="card">
+        <div class="card-title">🗺 전체 User Flow 초안 작성</div>
+        <ul>
+          <li>로그인 → 프로젝트 생성 → AI Task 분해 → Task Tree → GitHub 연동 → Dashboard</li>
+          <li>D 담당 화면 목록 확정: OAuth 로그인, Repository 연동, Issue/PR 조회, 매핑 UI</li>
+          <li>FigJam을 활용한 전체 서비스 User Flow 흐름도 초안 작성</li>
+          <li>Linear, Notion, GitHub Projects UI 레퍼런스 조사 및 벤치마킹</li>
+        </ul>
+      </div>
+      <div class="card">
+        <div class="card-title">🎨 디자인 시스템 기초 방향 수립</div>
+        <ul>
+          <li>컬러 팔레트 초안: 메인 컬러, 배경, 텍스트, 상태 색상 체계 정의</li>
+          <li>타이포그래피 규칙: 제목/본문/캡션 폰트 크기 및 굵기 체계</li>
+          <li>공통 컴포넌트 목록 정리: 버튼, 입력 필드, 카드, 모달, 토스트 등</li>
+        </ul>
+      </div>
+    </div>
+    <div class="img-placeholder">
+      <div class="img-icon">🖼</div>
+      <div class="img-label">이미지 삽입</div>
+      <div class="img-desc">관련 이미지를<br>여기에 넣어주세요</div>
+    </div>
+  </div>
+  <div class="slide-num">6 / N</div>
+</div>
+
+<!-- ══════════════════════════════
+     SLIDE 7 — 이번 주 학습 성과
+══════════════════════════════ -->
+<div class="slide achievement-slide">
+  <div class="eyebrow">Achievement</div>
+  <div class="slide-title" style="font-size:38px; margin-bottom:18px;">
+    이번 주 <span class="accent">학습 성과</span>
+  </div>
+  <div class="achievement-grid">
+    <div class="achievement-card">
+      <div class="ac-header">
+        <div class="ac-avatar">⚙️</div>
+        <div>
+          <div class="ac-name">팀원A — 백엔드 A</div>
+          <div class="ac-role">Backend · 인증 및 프로젝트 관리</div>
+        </div>
+      </div>
+      <ul class="check-list">
+        <li>ERD 초안 완성 (User / Project / Member / Task / GitHubLink)</li>
+        <li>공통 API 응답 형식 및 에러 코드 원칙 정리 완료</li>
+        <li>GitHub 저장소 세팅 및 브랜치 규칙 팀 공유 완료</li>
+      </ul>
+    </div>
+    <div class="achievement-card">
+      <div class="ac-header">
+        <div class="ac-avatar">🤖</div>
+        <div>
+          <div class="ac-name">팀원B — 백엔드 B</div>
+          <div class="ac-role">Backend · GitHub 연동 및 AI</div>
+        </div>
+      </div>
+      <ul class="check-list">
+        <li>GitHub REST API 주요 엔드포인트 및 인증 방식 파악 완료</li>
+        <li>Rate Limit 대응 방안 조사 및 수동 동기화 방식 채택</li>
+        <li>GPT API 서비스 적용 LLM으로 선정 완료</li>
+      </ul>
+    </div>
+    <div class="achievement-card">
+      <div class="ac-header">
+        <div class="ac-avatar">📊</div>
+        <div>
+          <div class="ac-name">팀원C — 프론트엔드 C</div>
+          <div class="ac-role">Frontend · Dashboard 및 핵심 화면</div>
+        </div>
+      </div>
+      <ul class="check-list">
+        <li>Dashboard · Task Tree 화면 데이터 흐름 및 담당자별 제공 주체 도출</li>
+        <li>Task Tree 재귀 컴포넌트 방식 1차 채택, Chart.js 선정</li>
+        <li>Next.js + TypeScript 기술 스택 확정 완료</li>
+      </ul>
+    </div>
+    <div class="achievement-card">
+      <div class="ac-header">
+        <div class="ac-avatar">🎨</div>
+        <div>
+          <div class="ac-name">팀원D — 프론트엔드 D</div>
+          <div class="ac-role">Frontend · UI/UX 및 GitHub 연동</div>
+        </div>
+      </div>
+      <ul class="check-list">
+        <li>전체 서비스 User Flow 흐름도 초안 작성 및 팀 내 공유 완료</li>
+        <li>D 담당 화면 목록 확정 및 레이아웃 방향 정리 완료</li>
+        <li>디자인 시스템 컬러·타이포그래피 초안 정의 완료</li>
+      </ul>
+    </div>
+  </div>
+  <div class="achievement-summary">
+    <!-- 수정: 이번 주 총 달성 요약 한 줄 -->
+    🎯 N주차 목표 대비 100% 달성 — 요약 문구를 여기에 작성하세요
+  </div>
+  <div class="slide-num">7 / N</div>
+</div>
+
+<!-- ══════════════════════════════
+     SLIDE 8 — 다음 주 계획
+══════════════════════════════ -->
+<div class="slide next-slide">
+  <div class="eyebrow">Next Plan</div>
+  <div class="slide-title" style="font-size:38px; margin-bottom:20px;">
+    <!-- 수정: N+1주차 -->
+    N+1주차 <span class="accent">개발 계획</span>
+  </div>
+  <div class="next-grid">
+    <div class="next-card">
+      <div class="nc-header">
+        <div class="ac-avatar">⚙️</div>
+        <div>
+          <div class="nc-name">팀원A — 백엔드 A</div>
+          <div class="nc-role">Backend · 인증 및 프로젝트 관리</div>
+        </div>
+      </div>
+      <ul class="numbered-list">
+        <li><div class="num-badge">1</div> ERD 확정 및 팀 내 공유</li>
+        <li><div class="num-badge">2</div> DB 테이블 정규화 및 인덱스 확정</li>
+        <li><div class="num-badge">3</div> 마이그레이션 스크립트 초안 작성</li>
+      </ul>
+    </div>
+    <div class="next-card">
+      <div class="nc-header">
+        <div class="ac-avatar">🤖</div>
+        <div>
+          <div class="nc-name">팀원B — 백엔드 B</div>
+          <div class="nc-role">Backend · GitHub 연동 및 AI</div>
+        </div>
+      </div>
+      <ul class="numbered-list">
+        <li><div class="num-badge">1</div> GitHub OAuth App 사전 조사 및 등록 준비</li>
+        <li><div class="num-badge">2</div> 시스템 아키텍처 설계 참여</li>
+        <li><div class="num-badge">3</div> GitHub 연동 및 LLM 분해 API 명세서 초안 작성</li>
+      </ul>
+    </div>
+    <div class="next-card">
+      <div class="nc-header">
+        <div class="ac-avatar">📊</div>
+        <div>
+          <div class="nc-name">팀원C — 프론트엔드 C</div>
+          <div class="nc-role">Frontend · Dashboard 및 핵심 화면</div>
+        </div>
+      </div>
+      <ul class="numbered-list">
+        <li><div class="num-badge">1</div> Task Tree 렌더링 프로토타입 구현</li>
+        <li><div class="num-badge">2</div> Dashboard 레이아웃 구성 착수</li>
+        <li><div class="num-badge">3</div> Chart.js 연동 및 목업 데이터 렌더링 테스트</li>
+      </ul>
+    </div>
+    <div class="next-card">
+      <div class="nc-header">
+        <div class="ac-avatar">🎨</div>
+        <div>
+          <div class="nc-name">팀원D — 프론트엔드 D</div>
+          <div class="nc-role">Frontend · UI/UX 및 GitHub 연동</div>
+        </div>
+      </div>
+      <ul class="numbered-list">
+        <li><div class="num-badge">1</div> 디자인 시스템 구체화 (컬러 토큰, 타이포그래피, 스타일 가이드)</li>
+        <li><div class="num-badge">2</div> 담당 화면 와이어프레임 작성 (로그인, Repository 연동, Issue/PR 조회)</li>
+        <li><div class="num-badge">3</div> 공통 컴포넌트 개발 착수 (버튼, 입력 필드, 카드, 모달)</li>
+      </ul>
+    </div>
+  </div>
+  <div class="slide-num">8 / N</div>
+</div>
+
+</body>
+</html>
