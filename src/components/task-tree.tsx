@@ -27,7 +27,8 @@ import {
   type TaskFormValues,
 } from "@/components/task-form-dialog";
 import { AiDecomposeDialog, type DraftTask } from "@/components/ai-decompose-dialog";
-import { apiDelete, apiPatch, apiPost, ApiError } from "@/lib/api";
+import { apiDelete, apiPatch, apiPost } from "@/lib/api";
+import { describeApiError } from "@/lib/api-error-messages";
 import type { FlatTask, Task } from "@/lib/domains/task";
 import { buildTaskTree, collectParentIds } from "@/lib/task-tree";
 import { cn } from "@/lib/utils";
@@ -207,7 +208,7 @@ export function TaskTree({
       if (selected && idsToRemove.has(selected.id)) setSelected(null);
       toast.success(`"${target.title}" Task를 삭제했어요`);
     } catch (err) {
-      toast.error(err instanceof ApiError ? err.message : "삭제에 실패했어요");
+      toast.error(describeApiError(err, "삭제에 실패했어요"));
     }
   }
 
@@ -234,7 +235,7 @@ export function TaskTree({
         );
         toast.success(`"${values.title}" Task를 수정했어요`);
       } catch (err) {
-        toast.error(err instanceof ApiError ? err.message : "수정에 실패했어요");
+        toast.error(describeApiError(err, "수정에 실패했어요"));
       }
       return;
     }
@@ -259,7 +260,7 @@ export function TaskTree({
       }
       toast.success(`"${values.title}" Task를 추가했어요`);
     } catch (err) {
-      toast.error(err instanceof ApiError ? err.message : "추가에 실패했어요");
+      toast.error(describeApiError(err, "추가에 실패했어요"));
     }
   }
 
@@ -279,7 +280,7 @@ export function TaskTree({
       setFlatTasks((prev) => [...prev, ...created]);
       toast.success(`AI가 분해한 Task ${created.length}개를 추가했어요`);
     } catch (err) {
-      toast.error(err instanceof ApiError ? err.message : "Task 추가에 실패했어요");
+      toast.error(describeApiError(err, "Task 추가에 실패했어요"));
     }
   }
 

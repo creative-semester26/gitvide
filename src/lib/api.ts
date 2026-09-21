@@ -2,16 +2,45 @@
  * MSW 핸들러가 감싸는 공통 응답 형식({ success, data, message })을 파싱하는 fetch 래퍼.
  * docs/api-requirements-frontend.md 4-1 참고. 실제 백엔드도 같은 형식을 따르기로
  * 협의되었으므로, 나중에 MSW를 걷어내도 이 래퍼는 그대로 재사용한다.
+ *
+ * 실패 응답은 팀원 A가 정의한 { success: false, errorCode, message } 형식이다.
+ * errorCode를 버리면 화면이 토큰 만료·권한·Rate Limit을 구분할 수 없으므로
+ * ApiError가 코드를 그대로 들고 다닌다(3주차 검토에서 확인된 항목).
  */
 
-export type ApiResponse<T> =
-  | { success: true; data: T; message?: string }
-  | { success: false; data: null; message: string };
+export type ApiSuccess<T> = { success: true; data: T; message?: string };
+export type ApiFailure = {
+  success: false;
+  /** 팀원 A·B가 정의한 에러 코드. 서버가 아직 내려주지 않는 경우도 있어 optional. */
+  errorCode?: string;
+  message: string;
+};
+export type ApiResponse<T> = ApiSuccess<T> | ApiFailure;
 
 export class ApiError extends Error {
-  constructor(message: string) {
+  /** 서버가 내려준 errorCode. 코드 없이 실패한 경우(네트워크·비정상 응답)는 undefined. */
+  readonly code?: string;
+  readonly status: number;
+
+  constructor(message: string, options: { code?: string; status: number }) {
     super(message);
     this.name = "ApiError";
+    this.code = options.code;
+    this.status = options.status;
+  }
+
+  /** `if (err.is("TOKEN_EXPIRED"))`처럼 화면에서 분기할 때 사용한다. */
+  is(...codes: string[]): boolean {
+    return this.code !== undefined && codes.includes(this.code);
+  }
+}
+
+async function parseBody<T>(res: Response): Promise<ApiResponse<T> | null> {
+  try {
+    return (await res.json()) as ApiResponse<T>;
+  } catch {
+    // 502 HTML 응답처럼 JSON이 아닌 경우. 호출부가 SyntaxError를 받지 않도록 한다.
+    return null;
   }
 }
 
@@ -33,10 +62,17 @@ export async function apiFetch<T>(
     ...init,
   });
 
-  const body = (await res.json()) as ApiResponse<T>;
+  const body = await parseBody<T>(res);
+
+  if (body === null) {
+    throw new ApiError("서버 응답을 읽지 못했어요", { status: res.status });
+  }
 
   if (!body.success) {
-    throw new ApiError(body.message || "요청에 실패했어요");
+    throw new ApiError(body.message || "요청에 실패했어요", {
+      code: body.errorCode,
+      status: res.status,
+    });
   }
 
   return body.data;
@@ -62,4 +98,18 @@ export function apiPatch<T>(url: string, payload?: unknown) {
 
 export function apiDelete<T>(url: string) {
   return apiFetch<T>(url, { method: "DELETE" });
+}
+
+/** 쿼리스트링을 만든다. undefined/null 값은 제외해 기본값은 서버가 정하도록 둔다. */
+export function withQuery(
+  path: string,
+  params: Record<string, string | number | undefined | null>
+): string {
+  const query = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (value === undefined || value === null || value === "") continue;
+    query.set(key, String(value));
+  }
+  const queryString = query.toString();
+  return queryString ? `${path}?${queryString}` : path;
 }

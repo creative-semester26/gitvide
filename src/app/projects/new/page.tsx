@@ -17,7 +17,8 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { TaskStatusBadge } from "@/components/status-badge";
-import { apiGet, apiPost, ApiError } from "@/lib/api";
+import { apiGet, apiPost } from "@/lib/api";
+import { describeApiError } from "@/lib/api-error-messages";
 import type { TaskStatus } from "@/lib/domains/task";
 import type { Member } from "@/lib/domains/member";
 import type { Project } from "@/lib/domains/project";
@@ -59,7 +60,7 @@ export default function NewProjectPage() {
       setTasks(drafts.map((task) => ({ ...task, checked: true })));
       setStep(2);
     } catch (err) {
-      toast.error(err instanceof ApiError ? err.message : "기능 분해에 실패했어요");
+      toast.error(describeApiError(err, "기능 분해에 실패했어요"));
     } finally {
       setIsDecomposing(false);
     }
@@ -112,7 +113,7 @@ export default function NewProjectPage() {
       router.push(`/projects/${project.id}/dashboard`);
     } catch (err) {
       toast.error(
-        err instanceof ApiError ? err.message : "프로젝트 생성에 실패했어요"
+        describeApiError(err, "프로젝트 생성에 실패했어요")
       );
       setIsCreating(false);
     }

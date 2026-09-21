@@ -23,7 +23,8 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { TaskStatusBadge } from "@/components/status-badge";
-import { apiGet, apiPost, ApiError } from "@/lib/api";
+import { apiGet, apiPost } from "@/lib/api";
+import { describeApiError } from "@/lib/api-error-messages";
 import type { TaskStatus } from "@/lib/domains/task";
 import type { Member } from "@/lib/domains/member";
 
@@ -76,7 +77,7 @@ export function AiDecomposeDialog({
         drafts.map((task) => ({ ...task, id: createDraftId(), checked: true }))
       );
     } catch (err) {
-      toast.error(err instanceof ApiError ? err.message : "기능 분해에 실패했어요");
+      toast.error(describeApiError(err, "기능 분해에 실패했어요"));
     } finally {
       setIsDecomposing(false);
     }
