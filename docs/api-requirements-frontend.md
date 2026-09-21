@@ -146,3 +146,40 @@
 | 8 | 상태별 개수 집계 API 제공 여부 | B |
 | 9 | GitHub 활동 timestamp 형식 (ISO 8601 선호) | B |
 | 10 | GitHub 동기화 응답 방식 (동기 / 폴링) 및 실패 메시지 | B |
+
+---
+
+## 6. 3주차 후속 — 팀원 B 확정 명세와의 대조 결과
+
+> 상태: **프론트엔드 목 API를 명세에 맞춰 정렬 완료**. 아래 표는 협의가 필요한 잔여 항목이다.
+> 목 API 계약은 `src/mocks/handlers.test.ts`가 검증한다(19건).
+
+### 6-1. 정렬 완료 (프론트 코드 반영됨)
+
+| 기능 | 이전 프론트 경로 | 반영한 명세 경로 |
+|---|---|---|
+| 진행률 조회 | (프론트 임시 계산) | `GET /api/projects/{id}/progress` |
+| 동기화 | `POST .../github/sync` | `POST /api/projects/{id}/syncs` |
+| Repository 목록 | `GET /api/github/repositories` | `GET /api/projects/{id}/github/repos` (page·per_page) |
+| Repository 연결 | (없음, 화면 상태만) | `POST .../github/repo-links` |
+| Issue / PR 목록 | `GET .../github/issues` 한 건 | `GET .../github/issues` + `GET .../github/pulls` |
+| Task 매핑 | `PATCH .../issues/{id}` + Task **제목** | `POST /api/tasks/{taskId}/github-links` (id·번호 기반) |
+
+- 실패 응답은 모두 `{ success, errorCode, message }` 형식으로 통일했고, 프론트 공통 래퍼가
+  `errorCode`를 `ApiError.code`로 보존한다. 코드별 화면 동작은 `src/lib/api-error-messages.ts` 참고.
+- 시각은 전부 ISO 8601로 받고 화면에서 상대 시간으로 변환한다(`src/lib/format-time.ts`).
+
+### 6-2. 협의 필요 `[확정 필요]`
+
+| # | 항목 | 대상 | 내용 |
+|---|---|---|---|
+| 1 | AI 분해 저장 시점 | B | 명세는 즉시 저장 후 `createdTaskCount`만 반환한다. 현재 화면은 초안을 확인·수정한 뒤 저장하는 흐름이고 와이어프레임(`/projects/new` 2단계)도 동일하다. **저장 전 초안 반환**(또는 `dryRun`)이 필요하다. 프로젝트 생성 전 호출 가능 여부도 함께 확정해야 한다 |
+| 2 | 에러코드 구현 | A·B | 정의된 코드 상당수가 백엔드에 아직 구현되어 있지 않다. 실패 응답에 `errorCode`를 항상 포함하는 것부터 합의 필요 |
+| 3 | 활동 요약 엔드포인트 | B | Dashboard 최근 활동은 현재 `/issues` + `/pulls`를 프론트에서 병합한다. 요약 API 신설 여부와 노출 최대 건수를 정해야 한다 |
+| 4 | Task별 progressRate 표기 | B | `progressRate`(0~100)와 화면의 3단계 상태 뱃지를 함께 어떻게 보여줄지 미정 |
+| 5 | Repository 응답 필드 | B | 명세는 `id·fullName·private`만 내려준다. 목록에서 구분하려면 `description·language·updatedAt`이 필요하다 |
+| 6 | 연결 상태 조회·해제 | B | `GET`/`DELETE .../github/repo-links`가 명세에 없다. 화면 복원과 연결 변경에 필요하다 |
+| 7 | 프로젝트 전체 매핑 조회 | B | `GET /api/projects/{id}/github-links`가 없으면 Issue 목록 화면이 Task 수만큼 ⑧을 호출해야 한다 |
+| 8 | 매핑 해제 | B | 해제 API가 명세에 없다 |
+| 9 | Task.linkedIssue 중복 | A·B | Task 응답의 `linkedIssue` 문자열과 `github-links` 매핑이 이중 관리된다. 한쪽으로 일원화해야 한다 |
+| 10 | 기존 이월 항목 | A | 1~5절의 Task 조회 응답 형태·정렬 순서·status enum·아바타 URL·description은 여전히 미확정 |
