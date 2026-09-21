@@ -1,6 +1,6 @@
 "use client";
 
-import { use, useEffect, useState } from "react";
+import { use, useCallback, useEffect, useState } from "react";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -9,27 +9,53 @@ import { GithubStatusBadge } from "@/components/status-badge";
 import { GithubSyncButton } from "@/components/github-sync-button";
 import { FeatureProgressChart } from "@/components/charts/feature-progress-chart";
 import { TaskStatusChart } from "@/components/charts/task-status-chart";
-import { apiGet } from "@/lib/api";
-import type { GithubActivity } from "@/lib/domains/github";
+import { ApiError } from "@/lib/api";
+import { formatRelativeTime } from "@/lib/format-time";
+import { githubApi } from "@/lib/services/github";
+import { projectApi } from "@/lib/services/project";
+import type { GithubItem } from "@/lib/domains/github";
 import type { Member } from "@/lib/domains/member";
 import type { Project } from "@/lib/domains/project";
-import type { FlatTask, TaskStatus } from "@/lib/domains/task";
+import type { TaskStatus } from "@/lib/domains/task";
 import { buildTaskTree, calcFeatureProgress, countLeafStatuses } from "@/lib/task-tree";
 
 type DashboardData = {
   project: Project;
   members: Member[];
-  activity: GithubActivity[];
+  /** Issue·PR을 합친 최근 활동. Repository 미연결이면 빈 배열이다. */
+  activity: GithubItem[];
+  repoLinked: boolean;
+  /** 서버가 계산한 전체 진행률(0~100 정수). */
+  projectProgress: number;
   featureProgress: ReturnType<typeof calcFeatureProgress>;
   statusCounts: Record<TaskStatus, number>;
 };
 
+/**
+ * Repository가 연결되지 않은 프로젝트에서는 활동 조회가 REPO_NOT_LINKED로 실패한다.
+ * 이는 오류 상황이 아니라 아직 연동하지 않은 상태이므로 빈 목록으로 처리한다.
+ */
+async function loadActivity(
+  projectId: string
+): Promise<{ activity: GithubItem[]; repoLinked: boolean }> {
+  try {
+    const activity = await githubApi.listRecentActivity(projectId);
+    return { activity, repoLinked: true };
+  } catch (err) {
+    if (err instanceof ApiError && err.is("REPO_NOT_LINKED")) {
+      return { activity: [], repoLinked: false };
+    }
+    throw err;
+  }
+}
+
 async function loadDashboard(projectId: string): Promise<DashboardData> {
-  const [project, members, activity, flatTasks] = await Promise.all([
-    apiGet<Project>(`/api/projects/${projectId}`),
-    apiGet<Member[]>(`/api/projects/${projectId}/members`),
-    apiGet<GithubActivity[]>(`/api/projects/${projectId}/github/activity`),
-    apiGet<FlatTask[]>(`/api/projects/${projectId}/tasks`),
+  const [project, members, flatTasks, progress, activityResult] = await Promise.all([
+    projectApi.get(projectId),
+    projectApi.members(projectId),
+    projectApi.tasks(projectId),
+    projectApi.progress(projectId),
+    loadActivity(projectId),
   ]);
 
   const tree = buildTaskTree(flatTasks);
@@ -37,9 +63,11 @@ async function loadDashboard(projectId: string): Promise<DashboardData> {
   return {
     project,
     members,
-    activity,
-    // 집계는 서버에서 끝내는 것이 이상적이지만(문서 2-4 참고), 확정 전까지는
-    // 프론트에서 Task 목록을 받아 동일 규칙으로 계산한다.
+    activity: activityResult.activity,
+    repoLinked: activityResult.repoLinked,
+    // 전체 진행률은 서버(팀원 B의 진행률 API)가 계산한 정수를 그대로 쓴다.
+    projectProgress: progress.projectProgress,
+    // 기능별 진행도는 '기능'의 단위가 아직 확정되지 않아 최상위 Task 기준으로 프론트가 집계한다.
     featureProgress: calcFeatureProgress(tree),
     statusCounts: countLeafStatuses(tree),
   };
@@ -50,6 +78,10 @@ export default function DashboardPage({
 }: PageProps<"/projects/[id]/dashboard">) {
   const { id } = use(params);
   const [data, setData] = useState<DashboardData | null>(null);
+
+  const reload = useCallback(() => {
+    return loadDashboard(id).then(setData);
+  }, [id]);
 
   useEffect(() => {
     let cancelled = false;
@@ -75,7 +107,15 @@ export default function DashboardPage({
     );
   }
 
-  const { project, members, activity, featureProgress, statusCounts } = data;
+  const {
+    project,
+    members,
+    activity,
+    repoLinked,
+    projectProgress,
+    featureProgress,
+    statusCounts,
+  } = data;
 
   return (
     <div className="mx-auto w-full max-w-5xl space-y-8 px-4 py-6 sm:px-6 sm:py-10">
@@ -85,13 +125,13 @@ export default function DashboardPage({
             {project.name}
           </h1>
           <div className="flex items-center gap-3">
-            <Progress value={project.progress} className="w-full max-w-64" />
+            <Progress value={projectProgress} className="w-full max-w-64" />
             <span className="shrink-0 text-sm font-medium text-primary">
-              {project.progress}%
+              {projectProgress}%
             </span>
           </div>
         </div>
-        <GithubSyncButton projectId={id} />
+        <GithubSyncButton projectId={id} onSynced={reload} />
       </div>
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -154,20 +194,27 @@ export default function DashboardPage({
           </h2>
         </CardHeader>
         <CardContent className="space-y-3">
+          {activity.length === 0 && (
+            <p className="rounded-md border border-dashed border-border px-3 py-6 text-center text-sm text-muted-foreground">
+              {repoLinked
+                ? "아직 표시할 GitHub 활동이 없어요"
+                : "연결된 Repository가 없어요. GitHub 연동에서 Repository를 먼저 연결해주세요"}
+            </p>
+          )}
           {activity.map((item) => (
             <div
-              key={item.id}
+              key={`${item.itemType}-${item.number}`}
               className="flex items-center justify-between gap-3 rounded-md border border-border bg-secondary/40 px-3 py-2.5"
             >
               <div className="min-w-0">
                 <p className="truncate text-sm text-foreground">
-                  {item.type === "pr" ? "PR" : "Issue"} · {item.title}
+                  {item.itemType === "pr" ? "PR" : "Issue"} · {item.title}
                 </p>
                 <p className="text-xs text-muted-foreground">
-                  {item.timestamp}
+                  {formatRelativeTime(item.mergedAt ?? item.updatedAt)}
                 </p>
               </div>
-              <GithubStatusBadge status={item.status} />
+              <GithubStatusBadge status={item.state} />
             </div>
           ))}
         </CardContent>

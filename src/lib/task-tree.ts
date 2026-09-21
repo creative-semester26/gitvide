@@ -80,6 +80,27 @@ export function calcProgress(tasks: Task[]): number {
   return Math.round((counts.완료 / total) * 100);
 }
 
+/** GET /api/projects/{id}/progress 응답의 tasks 배열 한 건. */
+export type TaskProgressRate = { taskId: string; progressRate: number };
+
+/**
+ * Task별 진행률(0~100)을 트리 전체에 대해 산출한다.
+ * 리프는 완료 여부(0 또는 100), 상위 Task는 하위 리프들의 평균이다.
+ * 서버(팀원 B)가 Issue/PR 상태로 계산한 progressRate를 내려주면 이 함수는 필요 없어지며,
+ * 연동 전까지 같은 응답 형태를 목업으로 만들기 위해 사용한다.
+ */
+export function calcTaskProgressRates(tasks: Task[]): TaskProgressRate[] {
+  const rates: TaskProgressRate[] = [];
+
+  function visit(task: Task) {
+    rates.push({ taskId: task.id, progressRate: calcProgress([task]) });
+    for (const child of task.children ?? []) visit(child);
+  }
+
+  for (const task of tasks) visit(task);
+  return rates;
+}
+
 /** 최상위 Task 한 건을 하나의 '기능'으로 보고 기능별 진행도를 산출한다. */
 export function calcFeatureProgress(tasks: Task[]): FeatureProgress[] {
   return tasks.map((task) => ({

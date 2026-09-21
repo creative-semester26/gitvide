@@ -2,14 +2,17 @@ import { mockProjects, type Project } from "@/lib/domains/project";
 import { mockFlatTasks, type FlatTask, type TaskStatus } from "@/lib/domains/task";
 import { mockMembers, type Member } from "@/lib/domains/member";
 import {
-  mockGithubActivity,
+  mockIssues,
+  mockPulls,
   mockRepositories,
-  mockIssuesAndPrs,
-  type GithubActivity,
+  mockTaskGithubLinks,
+  type GithubItem,
+  type GithubItemType,
+  type RepoLink,
   type Repository,
-  type IssueOrPr,
+  type TaskGithubLink,
 } from "@/lib/domains/github";
-import { buildTaskTree, calcProgress } from "@/lib/task-tree";
+import { buildTaskTree, calcProgress, calcTaskProgressRates } from "@/lib/task-tree";
 
 /**
  * MSW 핸들러가 읽고 쓰는 인메모리 "DB". 페이지를 이동해도 핸들러는 항상 이 모듈을
@@ -35,19 +38,35 @@ const tasksByProject = new Map<string, FlatTask[]>([["1", clone(mockFlatTasks)]]
 
 const members: Member[] = clone(mockMembers);
 
-const activityByProject = new Map<string, GithubActivity[]>([
-  ["1", clone(mockGithubActivity)],
-]);
-
 let repositories: Repository[] = clone(mockRepositories);
 
-const issuesByProject = new Map<string, IssueOrPr[]>([
-  ["1", clone(mockIssuesAndPrs)],
+// 프로젝트당 연결 Repository는 1건이다(B 명세: 이미 연결되어 있으면 REPO_ALREADY_LINKED).
+const repoLinkByProject = new Map<string, RepoLink>([
+  [
+    "1",
+    {
+      projectId: "1",
+      githubRepoId: mockRepositories[0].id,
+      repositoryFullName: mockRepositories[0].fullName,
+      linkedAt: "2026-09-14T02:00:00Z",
+    },
+  ],
+]);
+
+const issuesByProject = new Map<string, GithubItem[]>([["1", clone(mockIssues)]]);
+const pullsByProject = new Map<string, GithubItem[]>([["1", clone(mockPulls)]]);
+const linksByProject = new Map<string, TaskGithubLink[]>([
+  ["1", clone(mockTaskGithubLinks)],
 ]);
 
 function ensureProjectTasks(projectId: string): FlatTask[] {
   if (!tasksByProject.has(projectId)) tasksByProject.set(projectId, []);
   return tasksByProject.get(projectId)!;
+}
+
+function ensure<T>(map: Map<string, T[]>, key: string): T[] {
+  if (!map.has(key)) map.set(key, []);
+  return map.get(key)!;
 }
 
 function recalcProjectProgress(projectId: string) {
@@ -59,6 +78,19 @@ function recalcProjectProgress(projectId: string) {
 
 function createId(prefix: string) {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+/** 링크가 가리키는 Issue/PR을 프로젝트 안에서 찾는다. */
+function findItem(
+  projectId: string,
+  itemType: GithubItemType,
+  number: number
+): GithubItem | undefined {
+  const pool =
+    itemType === "issue"
+      ? ensure(issuesByProject, projectId)
+      : ensure(pullsByProject, projectId);
+  return pool.find((item) => item.number === number);
 }
 
 export const db = {
@@ -81,11 +113,34 @@ export const db = {
       ensureProjectTasks(project.id);
       return project;
     },
+    /**
+     * GET /api/projects/{id}/progress 응답.
+     * 전체 진행률은 완료된 리프 Task 비율이고, Task별 진행률은 리프는 0/100,
+     * 상위 Task는 하위 리프 평균이다. 가중치('진행 중'을 0.5로 셀지 등)는 아직
+     * 팀원 B와 확정되지 않았다 — docs/api-requirements-frontend.md 2-1.
+     */
+    progress(projectId: string) {
+      const tree = buildTaskTree(ensureProjectTasks(projectId));
+      return {
+        projectProgress: calcProgress(tree),
+        tasks: calcTaskProgressRates(tree),
+      };
+    },
   },
 
   tasks: {
     listFlat(projectId: string): FlatTask[] {
       return ensureProjectTasks(projectId);
+    },
+    get(projectId: string, taskId: string): FlatTask | undefined {
+      return ensureProjectTasks(projectId).find((t) => t.id === taskId);
+    },
+    /** 프로젝트를 모르는 상태에서 taskId만으로 찾는다(POST /api/tasks/{id}/... 용). */
+    findProjectByTask(taskId: string): string | undefined {
+      for (const [projectId, list] of tasksByProject) {
+        if (list.some((t) => t.id === taskId)) return projectId;
+      }
+      return undefined;
     },
     create(
       projectId: string,
@@ -146,6 +201,11 @@ export const db = {
       }
       const remaining = list.filter((t) => !idsToRemove.has(t.id));
       tasksByProject.set(projectId, remaining);
+      // 사라진 Task에 걸려 있던 매핑도 함께 정리한다.
+      const links = ensure(linksByProject, projectId).filter(
+        (link) => !idsToRemove.has(link.taskId)
+      );
+      linksByProject.set(projectId, links);
       recalcProjectProgress(projectId);
     },
   },
@@ -160,24 +220,98 @@ export const db = {
     listRepositories(): Repository[] {
       return repositories;
     },
-    listActivity(projectId: string): GithubActivity[] {
-      if (!activityByProject.has(projectId)) activityByProject.set(projectId, []);
-      return activityByProject.get(projectId)!;
+    getRepoLink(projectId: string): RepoLink | undefined {
+      return repoLinkByProject.get(projectId);
     },
-    listIssues(projectId: string): IssueOrPr[] {
-      if (!issuesByProject.has(projectId)) issuesByProject.set(projectId, []);
-      return issuesByProject.get(projectId)!;
-    },
-    mapIssueToTask(
+    linkRepo(
       projectId: string,
-      issueId: string,
-      taskTitle: string | null
-    ): IssueOrPr | undefined {
-      const list = this.listIssues(projectId);
-      const issue = list.find((i) => i.id === issueId);
-      if (!issue) return undefined;
-      issue.mappedTask = taskTitle ?? undefined;
-      return issue;
+      input: { githubRepoId: number; repositoryFullName: string }
+    ): RepoLink {
+      const link: RepoLink = {
+        projectId,
+        githubRepoId: input.githubRepoId,
+        repositoryFullName: input.repositoryFullName,
+        linkedAt: new Date().toISOString(),
+      };
+      repoLinkByProject.set(projectId, link);
+      return link;
+    },
+    unlinkRepo(projectId: string): void {
+      repoLinkByProject.delete(projectId);
+    },
+    listIssues(projectId: string): GithubItem[] {
+      return ensure(issuesByProject, projectId);
+    },
+    listPulls(projectId: string): GithubItem[] {
+      return ensure(pullsByProject, projectId);
+    },
+    findItem,
+    listLinks(projectId: string): TaskGithubLink[] {
+      return ensure(linksByProject, projectId);
+    },
+    listLinksByTask(projectId: string, taskId: string): TaskGithubLink[] {
+      return ensure(linksByProject, projectId).filter(
+        (link) => link.taskId === taskId
+      );
+    },
+    findLink(
+      projectId: string,
+      itemType: GithubItemType,
+      number: number
+    ): TaskGithubLink | undefined {
+      return ensure(linksByProject, projectId).find(
+        (link) => link.itemType === itemType && link.githubItemNumber === number
+      );
+    },
+    createLink(
+      projectId: string,
+      input: { taskId: string; itemType: GithubItemType; githubItemNumber: number }
+    ): TaskGithubLink {
+      const item = findItem(projectId, input.itemType, input.githubItemNumber)!;
+      const link: TaskGithubLink = {
+        id: createId("gl"),
+        taskId: input.taskId,
+        itemType: input.itemType,
+        githubItemNumber: input.githubItemNumber,
+        githubState: item.state,
+        lastSyncedAt: new Date().toISOString(),
+      };
+      ensure(linksByProject, projectId).push(link);
+      return link;
+    },
+    removeLink(projectId: string, linkId: string): boolean {
+      const links = ensure(linksByProject, projectId);
+      const index = links.findIndex((link) => link.id === linkId);
+      if (index === -1) return false;
+      links.splice(index, 1);
+      return true;
+    },
+    /**
+     * POST /api/projects/{id}/syncs 의 목업.
+     * Issue/PR 상태를 링크에 다시 반영하고, 닫히거나 병합된 항목이 걸린 Task를 완료로 올린다.
+     * 실제 계산 규칙은 팀원 B 담당이며 여기서는 화면 피드백(갱신 건수·시각) 확인이 목적이다.
+     */
+    sync(projectId: string): { syncedAt: string; updatedTaskCount: number } {
+      const syncedAt = new Date().toISOString();
+      const links = ensure(linksByProject, projectId);
+      const updatedTaskIds = new Set<string>();
+
+      for (const link of links) {
+        const item = findItem(projectId, link.itemType, link.githubItemNumber);
+        if (!item) continue;
+        link.githubState = item.state;
+        link.lastSyncedAt = syncedAt;
+
+        const isDone = item.state === "merged" || item.state === "closed";
+        const task = db.tasks.get(projectId, link.taskId);
+        if (isDone && task && task.status !== "완료") {
+          task.status = "완료";
+          updatedTaskIds.add(task.id);
+        }
+      }
+
+      if (updatedTaskIds.size > 0) recalcProjectProgress(projectId);
+      return { syncedAt, updatedTaskCount: updatedTaskIds.size };
     },
   },
 };
@@ -187,8 +321,17 @@ export function resetDb() {
   tasksByProject.clear();
   tasksByProject.set("1", clone(mockFlatTasks));
   repositories = clone(mockRepositories);
-  activityByProject.clear();
-  activityByProject.set("1", clone(mockGithubActivity));
+  repoLinkByProject.clear();
+  repoLinkByProject.set("1", {
+    projectId: "1",
+    githubRepoId: mockRepositories[0].id,
+    repositoryFullName: mockRepositories[0].fullName,
+    linkedAt: "2026-09-14T02:00:00Z",
+  });
   issuesByProject.clear();
-  issuesByProject.set("1", clone(mockIssuesAndPrs));
+  issuesByProject.set("1", clone(mockIssues));
+  pullsByProject.clear();
+  pullsByProject.set("1", clone(mockPulls));
+  linksByProject.clear();
+  linksByProject.set("1", clone(mockTaskGithubLinks));
 }

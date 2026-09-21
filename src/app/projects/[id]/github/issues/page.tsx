@@ -15,10 +15,12 @@ import {
 } from "@/components/ui/select";
 import { AvatarFallbackCircle } from "@/components/avatar-fallback-circle";
 import { GithubStatusBadge } from "@/components/status-badge";
-import { apiGet, apiPatch, ApiError } from "@/lib/api";
-import type { IssueOrPr } from "@/lib/domains/github";
+import { describeApiError } from "@/lib/api-error-messages";
+import { formatDate } from "@/lib/format-time";
+import { githubApi } from "@/lib/services/github";
+import { projectApi } from "@/lib/services/project";
+import { githubItemKey, type GithubItem, type TaskGithubLink } from "@/lib/domains/github";
 import type { FlatTask } from "@/lib/domains/task";
-import { buildTaskTree } from "@/lib/task-tree";
 
 const filterTabs = ["전체", "open", "closed", "merged"] as const;
 
@@ -31,17 +33,23 @@ export default function GithubIssuesPage({
 }: PageProps<"/projects/[id]/github/issues">) {
   const { id } = use(params);
   const [filter, setFilter] = useState<(typeof filterTabs)[number]>("전체");
-  const [issues, setIssues] = useState<IssueOrPr[] | null>(null);
+  const [items, setItems] = useState<GithubItem[] | null>(null);
+  const [links, setLinks] = useState<TaskGithubLink[]>([]);
   const [allTasks, setAllTasks] = useState<FlatTask[]>([]);
 
   useEffect(() => {
     let cancelled = false;
+    // Issue와 PR은 서로 다른 엔드포인트로 분리되어 있어(팀원 B 명세 ③④) 각각 받아 합친다.
+    // PR은 명세상 state 기본값이 open이므로 전체를 보려면 state를 명시해야 한다.
     Promise.all([
-      apiGet<IssueOrPr[]>(`/api/projects/${id}/github/issues`),
-      apiGet<FlatTask[]>(`/api/projects/${id}/tasks`),
-    ]).then(([issueData, taskData]) => {
+      githubApi.listIssues(id, { state: "all" }),
+      githubApi.listPulls(id, { state: "all" }),
+      githubApi.listProjectLinks(id),
+      projectApi.tasks(id),
+    ]).then(([issues, pulls, linkData, taskData]) => {
       if (cancelled) return;
-      setIssues(issueData);
+      setItems([...issues, ...pulls]);
+      setLinks(linkData);
       setAllTasks(taskData);
     });
     return () => {
@@ -49,29 +57,48 @@ export default function GithubIssuesPage({
     };
   }, [id]);
 
-  const taskOptions = buildTaskTree(allTasks).flatMap((task) => [
-    task,
-    ...(task.children ?? []),
-  ]);
-
-  const filtered = (issues ?? []).filter((item) =>
-    filter === "전체" ? true : item.status === filter
+  const filtered = (items ?? []).filter((item) =>
+    filter === "전체" ? true : item.state === filter
   );
 
-  async function handleMap(issue: IssueOrPr, taskTitle: string | null) {
+  function findLink(item: GithubItem): TaskGithubLink | undefined {
+    return links.find(
+      (link) =>
+        link.itemType === item.itemType && link.githubItemNumber === item.number
+    );
+  }
+
+  /**
+   * 매핑은 Task id와 GitHub 항목 번호로 등록한다(POST /api/tasks/{taskId}/github-links).
+   * 이전에는 Issue에 Task 제목 문자열을 저장했는데, 제목을 수정하면 매핑이 끊어져
+   * 팀원 B의 명세대로 id 기반으로 바꿨다.
+   */
+  async function handleMap(item: GithubItem, taskId: string | null) {
+    const existing = findLink(item);
     try {
-      const updated = await apiPatch<IssueOrPr>(
-        `/api/projects/${id}/github/issues/${issue.id}`,
-        { mappedTask: taskTitle }
-      );
-      setIssues((prev) =>
-        (prev ?? []).map((i) => (i.id === issue.id ? updated : i))
-      );
-      if (taskTitle) {
-        toast.success(`#${issue.number}을(를) "${taskTitle}"에 매핑했어요`);
+      if (!taskId) {
+        if (!existing) return;
+        await githubApi.unlinkTaskItem(id, existing.id);
+        setLinks((prev) => prev.filter((link) => link.id !== existing.id));
+        return;
       }
+      // 같은 항목을 다른 Task로 옮기는 경우: 서버가 중복 매핑을 409로 막으므로 먼저 해제한다.
+      if (existing) {
+        if (existing.taskId === taskId) return;
+        await githubApi.unlinkTaskItem(id, existing.id);
+      }
+      const created = await githubApi.linkTaskItem(taskId, {
+        itemType: item.itemType,
+        githubItemNumber: item.number,
+      });
+      setLinks((prev) => [
+        ...prev.filter((link) => link.id !== existing?.id),
+        created,
+      ]);
+      const task = allTasks.find((t) => t.id === taskId);
+      toast.success(`#${item.number}을(를) "${task?.title ?? "Task"}"에 매핑했어요`);
     } catch (err) {
-      toast.error(err instanceof ApiError ? err.message : "매핑에 실패했어요");
+      toast.error(describeApiError(err, "매핑에 실패했어요"));
     }
   }
 
@@ -96,24 +123,27 @@ export default function GithubIssuesPage({
       </Tabs>
 
       <div className="space-y-3">
-        {issues === null &&
+        {items === null &&
           Array.from({ length: 4 }).map((_, i) => (
             <Skeleton key={i} className="h-24 w-full" />
           ))}
 
-        {issues !== null &&
+        {items !== null &&
           filtered.map((item) => {
-          const mappedTask = item.mappedTask;
+          const link = findLink(item);
+          const mappedTask = link
+            ? allTasks.find((task) => task.id === link.taskId)
+            : undefined;
           return (
-            <Card key={item.id} className="border-border bg-card">
+            <Card key={githubItemKey(item)} className="border-border bg-card">
               <CardContent className="flex flex-col gap-3 pt-6 sm:flex-row sm:items-center sm:justify-between">
                 <div className="min-w-0 flex-1">
                   <div className="mb-1 flex items-center gap-2">
                     <span className="text-xs text-muted-foreground">
                       #{item.number}
                     </span>
-                    <GithubStatusBadge status={item.status} />
-                    {mappedTask && (
+                    <GithubStatusBadge status={item.state} />
+                    {link && (
                       <Badge className="bg-accent text-accent-foreground border-primary/30">
                         연결됨
                       </Badge>
@@ -137,13 +167,13 @@ export default function GithubIssuesPage({
                       </Badge>
                     ))}
                     <span className="text-xs text-muted-foreground">
-                      {item.createdAt}
+                      {formatDate(item.createdAt)}
                     </span>
                   </div>
                 </div>
 
                 <Select
-                  value={mappedTask ?? ""}
+                  value={mappedTask?.id ?? ""}
                   onValueChange={(value: string | null) =>
                     handleMap(item, value || null)
                   }
@@ -152,8 +182,8 @@ export default function GithubIssuesPage({
                     <SelectValue placeholder="Task 매핑" />
                   </SelectTrigger>
                   <SelectContent>
-                    {taskOptions.map((task) => (
-                      <SelectItem key={task.id} value={task.title}>
+                    {allTasks.map((task) => (
+                      <SelectItem key={task.id} value={task.id}>
                         {task.title}
                       </SelectItem>
                     ))}
