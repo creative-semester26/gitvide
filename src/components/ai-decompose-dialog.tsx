@@ -48,11 +48,13 @@ export function AiDecomposeDialog({
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onConfirm: (tasks: DraftTask[]) => void;
+  /** 저장이 끝날 때까지 기다린다. 예외가 올라오면 다이얼로그를 닫지 않는다. */
+  onConfirm: (tasks: DraftTask[]) => void | Promise<void>;
   confirmLabel?: string;
 }) {
   const [description, setDescription] = useState("");
   const [isDecomposing, setIsDecomposing] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
   const [tasks, setTasks] = useState<DraftTask[]>([]);
   const [members, setMembers] = useState<Member[]>([]);
 
@@ -107,6 +109,8 @@ export function AiDecomposeDialog({
   }
 
   function handleOpenChange(next: boolean) {
+    // 저장 중에는 닫지 않는다. 분해 결과를 잃으면 다시 AI를 호출해야 한다.
+    if (isSaving && !next) return;
     if (!next) {
       setDescription("");
       setTasks([]);
@@ -115,9 +119,17 @@ export function AiDecomposeDialog({
     onOpenChange(next);
   }
 
-  function handleConfirm() {
-    onConfirm(tasks.filter((task) => task.checked));
-    handleOpenChange(false);
+  async function handleConfirm() {
+    if (isSaving) return;
+    setIsSaving(true);
+    try {
+      await onConfirm(tasks.filter((task) => task.checked));
+      handleOpenChange(false);
+    } catch {
+      // 실패 안내는 호출부가 토스트로 처리한다. 분해 결과를 남겨 재시도할 수 있게 둔다.
+    } finally {
+      setIsSaving(false);
+    }
   }
 
   return (
@@ -222,16 +234,18 @@ export function AiDecomposeDialog({
           <Button
             variant="outline"
             onClick={() => handleOpenChange(false)}
+            disabled={isSaving}
             className="border-border"
           >
             취소
           </Button>
           <Button
             onClick={handleConfirm}
-            disabled={tasks.filter((t) => t.checked).length === 0}
-            className="bg-primary text-primary-foreground hover:bg-primary/90"
+            disabled={tasks.filter((t) => t.checked).length === 0 || isSaving}
+            className="gap-2 bg-primary text-primary-foreground hover:bg-primary/90"
           >
-            {confirmLabel}
+            {isSaving && <Loader2 className="h-4 w-4 animate-spin" />}
+            {isSaving ? "저장 중..." : confirmLabel}
           </Button>
         </DialogFooter>
       </DialogContent>

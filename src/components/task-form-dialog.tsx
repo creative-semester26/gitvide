@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -61,10 +62,12 @@ export function TaskFormDialog({
   mode: "create" | "edit";
   task: Task | null;
   onOpenChange: (open: boolean) => void;
-  onSubmit: (values: TaskFormValues) => void;
+  /** 저장이 끝날 때까지 기다린다. 실패해 예외가 올라오면 다이얼로그를 닫지 않는다. */
+  onSubmit: (values: TaskFormValues) => void | Promise<void>;
 }) {
   const [values, setValues] = useState<TaskFormValues>(() => emptyValues(""));
   const [members, setMembers] = useState<Member[]>([]);
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   useEffect(() => {
     if (!open) return;
@@ -87,14 +90,29 @@ export function TaskFormDialog({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, mode, task]);
 
-  function handleSubmit() {
-    if (!values.title.trim()) return;
-    onSubmit({ ...values, title: values.title.trim() });
-    onOpenChange(false);
+  async function handleSubmit() {
+    if (!values.title.trim() || isSubmitting) return;
+    setIsSubmitting(true);
+    try {
+      // 서버 응답을 기다리는 동안 버튼을 잠가 중복 저장을 막는다.
+      await onSubmit({ ...values, title: values.title.trim() });
+      onOpenChange(false);
+    } catch {
+      // 실패 안내는 호출부가 토스트로 처리한다. 입력값을 잃지 않도록 다이얼로그는 열어 둔다.
+    } finally {
+      setIsSubmitting(false);
+    }
   }
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        // 저장 중에는 바깥 클릭·ESC로 닫히지 않게 한다.
+        if (isSubmitting && !next) return;
+        onOpenChange(next);
+      }}
+    >
       <DialogContent>
         <DialogHeader>
           <DialogTitle>{mode === "edit" ? "Task 수정" : "Task 추가"}</DialogTitle>
@@ -182,16 +200,22 @@ export function TaskFormDialog({
           <Button
             variant="outline"
             onClick={() => onOpenChange(false)}
+            disabled={isSubmitting}
             className="border-border"
           >
             취소
           </Button>
           <Button
             onClick={handleSubmit}
-            disabled={!values.title.trim()}
-            className="bg-primary text-primary-foreground hover:bg-primary/90"
+            disabled={!values.title.trim() || isSubmitting}
+            className="gap-2 bg-primary text-primary-foreground hover:bg-primary/90"
           >
-            {mode === "edit" ? "저장" : "추가"}
+            {isSubmitting && <Loader2 className="h-4 w-4 animate-spin" />}
+            {isSubmitting
+              ? "저장 중..."
+              : mode === "edit"
+                ? "저장"
+                : "추가"}
           </Button>
         </DialogFooter>
       </DialogContent>

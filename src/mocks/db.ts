@@ -1,6 +1,11 @@
 import { mockProjects, type Project } from "@/lib/domains/project";
 import { mockFlatTasks, type FlatTask, type TaskStatus } from "@/lib/domains/task";
-import { mockMembers, type Member } from "@/lib/domains/member";
+import {
+  mockMembers,
+  type Member,
+  type MemberProgress,
+} from "@/lib/domains/member";
+import { calcMemberStats } from "@/lib/member-stats";
 import {
   mockIssues,
   mockPulls,
@@ -211,8 +216,13 @@ export const db = {
   },
 
   members: {
+    /** 담당자 선택 목록용 팀 로스터. 진행 지표는 포함하지 않는다. */
     list(): Member[] {
       return members;
+    },
+    /** 프로젝트 화면용. 담당 건수·완료율을 그 프로젝트의 Task에서 산출한다. */
+    listByProject(projectId: string): MemberProgress[] {
+      return calcMemberStats(members, ensure(tasksByProject, projectId));
     },
   },
 

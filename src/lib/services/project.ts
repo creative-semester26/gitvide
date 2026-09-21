@@ -1,5 +1,5 @@
 import { apiGet } from "@/lib/api";
-import type { Member } from "@/lib/domains/member";
+import type { MemberProgress } from "@/lib/domains/member";
 import type { Project } from "@/lib/domains/project";
 import type { FlatTask } from "@/lib/domains/task";
 
@@ -24,8 +24,9 @@ export const projectApi = {
     return apiGet<Project>(`/api/projects/${projectId}`);
   },
 
+  /** 담당 건수·완료율은 서버가 Task 데이터에서 산출해 내려준다. */
   members(projectId: string) {
-    return apiGet<Member[]>(`/api/projects/${projectId}/members`);
+    return apiGet<MemberProgress[]>(`/api/projects/${projectId}/members`);
   },
 
   /** 계층 구조는 parentId 평탄 배열로 받아 화면에서 buildTaskTree로 변환한다. */

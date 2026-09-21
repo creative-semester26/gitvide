@@ -138,8 +138,12 @@ export const handlers = [
     return ok(db.members.list());
   }),
 
-  http.get("*/api/projects/:id/members", () => {
-    return ok(db.members.list());
+  http.get("*/api/projects/:id/members", ({ params }) => {
+    const projectId = params.id as string;
+    if (!db.projects.get(projectId)) {
+      return fail("PROJECT_NOT_FOUND", "프로젝트를 찾을 수 없어요", 404);
+    }
+    return ok(db.members.listByProject(projectId));
   }),
 
   // --- GitHub (B 명세 ①~⑧) ---

@@ -10,6 +10,7 @@ import {
   Sparkles,
   Trash2,
   Link2,
+  Loader2,
 } from "lucide-react";
 import { TaskStatusBadge } from "@/components/status-badge";
 import { AvatarFallbackCircle } from "@/components/avatar-fallback-circle";
@@ -29,6 +30,7 @@ import {
 import { AiDecomposeDialog, type DraftTask } from "@/components/ai-decompose-dialog";
 import { apiDelete, apiPatch, apiPost } from "@/lib/api";
 import { describeApiError } from "@/lib/api-error-messages";
+import { describePartialFailure, splitSettled } from "@/lib/bulk-result";
 import type { FlatTask, Task } from "@/lib/domains/task";
 import { buildTaskTree, collectParentIds } from "@/lib/task-tree";
 import { cn } from "@/lib/utils";
@@ -172,6 +174,7 @@ export function TaskTree({
   const [deleteTarget, setDeleteTarget] = useState<Task | null>(null);
   const [formTarget, setFormTarget] = useState<FormTarget | null>(null);
   const [isAiDialogOpen, setIsAiDialogOpen] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
   // 접기/펼치기는 서버가 보유한 Task 데이터가 아니라 화면 전용 상태이므로
   // 열린 노드의 id만 Set으로 분리해 관리한다. 초기 상태는 전체 펼침.
   const [expandedIds, setExpandedIds] = useState(
@@ -187,9 +190,10 @@ export function TaskTree({
   }
 
   async function confirmDelete() {
-    if (!deleteTarget) return;
+    if (!deleteTarget || isDeleting) return;
     const target = deleteTarget;
-    setDeleteTarget(null);
+    // 서버 응답을 받기 전에 닫으면 실패했을 때 사용자가 무엇이 남았는지 알 수 없다.
+    setIsDeleting(true);
     try {
       await apiDelete(`/api/projects/${projectId}/tasks/${target.id}`);
       // 삭제된 Task와 그 하위를 모두 화면에서도 제거한다.
@@ -207,8 +211,11 @@ export function TaskTree({
       setFlatTasks((prev) => prev.filter((t) => !idsToRemove.has(t.id)));
       if (selected && idsToRemove.has(selected.id)) setSelected(null);
       toast.success(`"${target.title}" Task를 삭제했어요`);
+      setDeleteTarget(null);
     } catch (err) {
       toast.error(describeApiError(err, "삭제에 실패했어요"));
+    } finally {
+      setIsDeleting(false);
     }
   }
 
@@ -236,6 +243,7 @@ export function TaskTree({
         toast.success(`"${values.title}" Task를 수정했어요`);
       } catch (err) {
         toast.error(describeApiError(err, "수정에 실패했어요"));
+        throw err; // 입력값을 남겨 두기 위해 다이얼로그를 닫지 않는다.
       }
       return;
     }
@@ -261,27 +269,36 @@ export function TaskTree({
       toast.success(`"${values.title}" Task를 추가했어요`);
     } catch (err) {
       toast.error(describeApiError(err, "추가에 실패했어요"));
+      throw err; // 입력값을 남겨 두기 위해 다이얼로그를 닫지 않는다.
     }
   }
 
   async function handleAiConfirm(draftTasks: DraftTask[]) {
     if (draftTasks.length === 0) return;
-    try {
-      const created = await Promise.all(
-        draftTasks.map((draft) =>
-          apiPost<FlatTask>(`/api/projects/${projectId}/tasks`, {
-            title: draft.title,
-            assignee: draft.assignee,
-            status: draft.status,
-            parentId: null,
-          })
-        )
-      );
+    // 여러 건을 한 번에 저장하므로 한 건이 실패해도 성공한 건은 살린다.
+    const settled = await Promise.allSettled(
+      draftTasks.map((draft) =>
+        apiPost<FlatTask>(`/api/projects/${projectId}/tasks`, {
+          title: draft.title,
+          assignee: draft.assignee,
+          status: draft.status,
+          parentId: null,
+        })
+      )
+    );
+    const { created, errors } = splitSettled(settled);
+    if (created.length > 0) {
       setFlatTasks((prev) => [...prev, ...created]);
-      toast.success(`AI가 분해한 Task ${created.length}개를 추가했어요`);
-    } catch (err) {
-      toast.error(describeApiError(err, "Task 추가에 실패했어요"));
     }
+
+    const partial = describePartialFailure(created.length, errors.length);
+    if (!partial) {
+      toast.success(`AI가 분해한 Task ${created.length}개를 추가했어요`);
+      return;
+    }
+    toast.error(describeApiError(errors[0], partial));
+    // 전부 실패했을 때만 다이얼로그를 열어 둔다. 일부라도 저장됐으면 중복 추가를 막기 위해 닫는다.
+    if (created.length === 0) throw errors[0];
   }
 
   return (
@@ -345,7 +362,10 @@ export function TaskTree({
 
       <Dialog
         open={!!deleteTarget}
-        onOpenChange={(open) => !open && setDeleteTarget(null)}
+        onOpenChange={(open) => {
+          if (isDeleting) return;
+          if (!open) setDeleteTarget(null);
+        }}
       >
         <DialogContent>
           <DialogHeader>
@@ -359,12 +379,19 @@ export function TaskTree({
             <Button
               variant="outline"
               onClick={() => setDeleteTarget(null)}
+              disabled={isDeleting}
               className="border-border"
             >
               취소
             </Button>
-            <Button variant="destructive" onClick={confirmDelete}>
-              삭제
+            <Button
+              variant="destructive"
+              onClick={confirmDelete}
+              disabled={isDeleting}
+              className="gap-2"
+            >
+              {isDeleting && <Loader2 className="h-4 w-4 animate-spin" />}
+              {isDeleting ? "삭제 중..." : "삭제"}
             </Button>
           </DialogFooter>
         </DialogContent>

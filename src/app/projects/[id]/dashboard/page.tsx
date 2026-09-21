@@ -14,14 +14,14 @@ import { formatRelativeTime } from "@/lib/format-time";
 import { githubApi } from "@/lib/services/github";
 import { projectApi } from "@/lib/services/project";
 import type { GithubItem } from "@/lib/domains/github";
-import type { Member } from "@/lib/domains/member";
+import type { MemberProgress } from "@/lib/domains/member";
 import type { Project } from "@/lib/domains/project";
 import type { TaskStatus } from "@/lib/domains/task";
 import { buildTaskTree, calcFeatureProgress, countLeafStatuses } from "@/lib/task-tree";
 
 type DashboardData = {
   project: Project;
-  members: Member[];
+  members: MemberProgress[];
   /** Issue·PR을 합친 최근 활동. Repository 미연결이면 빈 배열이다. */
   activity: GithubItem[];
   repoLinked: boolean;

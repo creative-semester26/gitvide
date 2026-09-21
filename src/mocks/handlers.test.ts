@@ -256,3 +256,24 @@ describe("공통 실패 응답", () => {
     expect(body.message.length).toBeGreaterThan(0);
   });
 });
+
+describe("팀원 현황", () => {
+  it("담당 건수·완료율을 Task 데이터에서 산출해 내려준다", async () => {
+    const { body } = await call<
+      Array<{ name: string; assignedCount: number; completionRate: number }>
+    >("/api/projects/1/members");
+    if (!body.success) throw new Error("실패 응답");
+
+    const 김도현 = body.data.find((m) => m.name === "김도현");
+    // mock Task 기준 김도현의 리프는 t1-1·t1-2 두 건이고 둘 다 완료다.
+    expect(김도현).toMatchObject({ assignedCount: 2, completionRate: 100 });
+    // 합계가 리프 Task 수(9건)를 넘지 않는다 = 상위 Task를 중복해서 세지 않는다.
+    const total = body.data.reduce((sum, m) => sum + m.assignedCount, 0);
+    expect(total).toBe(9);
+  });
+
+  it("없는 프로젝트면 PROJECT_NOT_FOUND", async () => {
+    const { body } = await call("/api/projects/999/members");
+    expect(body.success === false && body.errorCode).toBe("PROJECT_NOT_FOUND");
+  });
+});
