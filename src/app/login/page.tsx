@@ -1,22 +1,29 @@
 "use client";
 
 import { useState } from "react";
+import { useRouter } from "next/navigation";
 import Image from "next/image";
 import { GitBranch, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { describeApiError } from "@/lib/api-error-messages";
+import { authApi } from "@/lib/services/auth";
 
 export default function LoginPage() {
+  const router = useRouter();
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  function handleLogin() {
+  async function handleLogin() {
     setError(null);
     setIsLoading(true);
-    setTimeout(() => {
+    try {
+      await authApi.login();
+      router.push("/projects");
+    } catch (err) {
+      setError(describeApiError(err, "로그인에 실패했습니다. 다시 시도해주세요."));
       setIsLoading(false);
-      setError("로그인에 실패했습니다. 다시 시도해주세요.");
-    }, 1200);
+    }
   }
 
   return (

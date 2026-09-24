@@ -46,6 +46,15 @@ function filterItems(
 }
 
 export const handlers = [
+  // --- Auth ---
+  // 실제 GitHub OAuth 연동은 팀원 A 담당. 화면이 로그인 이후 흐름으로 넘어갈 수 있도록
+  // 항상 성공하는 목업만 둔다. 세션/토큰 발급은 팀원 A의 실제 백엔드 영역이라 범위 밖이다.
+  http.post("*/api/auth/login", async () => {
+    return ok({
+      user: { name: "testuser", avatarUrl: null as string | null },
+    });
+  }),
+
   // --- Projects ---
   http.get("*/api/projects", () => {
     return ok(db.projects.list());
