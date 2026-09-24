@@ -13,8 +13,7 @@ import {
   X,
 } from "lucide-react";
 import { AvatarFallbackCircle } from "@/components/avatar-fallback-circle";
-import { apiGet } from "@/lib/api";
-import type { Project } from "@/lib/domains/project";
+import { projectApi } from "@/lib/services/project";
 import { cn } from "@/lib/utils";
 
 function NavItem({
@@ -140,7 +139,8 @@ export function ProjectSidebar({ projectId }: { projectId: string }) {
 
   useEffect(() => {
     let cancelled = false;
-    apiGet<Project>(`/api/projects/${projectId}`)
+    projectApi
+      .get(projectId)
       .then((project) => {
         if (!cancelled) setProjectName(project.name);
       })

@@ -8,7 +8,7 @@ import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
 import { Skeleton } from "@/components/ui/skeleton";
 import { EmptyState } from "@/components/empty-state";
-import { apiGet } from "@/lib/api";
+import { projectApi } from "@/lib/services/project";
 import type { Project } from "@/lib/domains/project";
 
 export default function ProjectsPage() {
@@ -16,7 +16,7 @@ export default function ProjectsPage() {
 
   useEffect(() => {
     let cancelled = false;
-    apiGet<Project[]>("/api/projects").then((data) => {
+    projectApi.list().then((data) => {
       if (!cancelled) setProjects(data);
     });
     return () => {

@@ -3,7 +3,7 @@
 import { use, useEffect, useState } from "react";
 import { TaskTree } from "@/components/task-tree";
 import { Skeleton } from "@/components/ui/skeleton";
-import { apiGet } from "@/lib/api";
+import { projectApi } from "@/lib/services/project";
 import type { FlatTask } from "@/lib/domains/task";
 
 export default function TasksPage({
@@ -14,7 +14,7 @@ export default function TasksPage({
 
   useEffect(() => {
     let cancelled = false;
-    apiGet<FlatTask[]>(`/api/projects/${id}/tasks`).then((data) => {
+    projectApi.tasks(id).then((data) => {
       if (!cancelled) setFlatTasks(data);
     });
     return () => {

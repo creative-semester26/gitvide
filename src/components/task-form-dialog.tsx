@@ -20,7 +20,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { apiGet } from "@/lib/api";
+import { memberApi } from "@/lib/services/member";
 import type { Task, TaskStatus } from "@/lib/domains/task";
 import type { Member } from "@/lib/domains/member";
 
@@ -72,7 +72,7 @@ export function TaskFormDialog({
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
-    apiGet<Member[]>("/api/members").then((data) => {
+    memberApi.list().then((data) => {
       if (!cancelled) setMembers(data);
     });
     return () => {

@@ -17,8 +17,11 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { TaskStatusBadge } from "@/components/status-badge";
-import { apiGet, apiPost } from "@/lib/api";
+import { apiPost } from "@/lib/api";
 import { describeApiError } from "@/lib/api-error-messages";
+import { describePartialFailure, splitSettled } from "@/lib/bulk-result";
+import { memberApi } from "@/lib/services/member";
+import { projectApi } from "@/lib/services/project";
 import type { TaskStatus } from "@/lib/domains/task";
 import type { Member } from "@/lib/domains/member";
 import type { Project } from "@/lib/domains/project";
@@ -43,7 +46,7 @@ export default function NewProjectPage() {
 
   useEffect(() => {
     let cancelled = false;
-    apiGet<Member[]>("/api/members").then((data) => {
+    memberApi.list().then((data) => {
       if (!cancelled) setMembers(data);
     });
     return () => {
@@ -91,32 +94,41 @@ export default function NewProjectPage() {
 
   async function handleCreateProject() {
     setIsCreating(true);
+    let project: Project;
     try {
-      const project = await apiPost<Project>("/api/projects", {
-        name,
-        description,
-      });
-      const checkedTasks = tasks.filter((task) => task.checked);
-      if (checkedTasks.length > 0) {
-        await Promise.all(
-          checkedTasks.map((task) =>
-            apiPost(`/api/projects/${project.id}/tasks`, {
-              title: task.title,
-              assignee: task.assignee,
-              status: task.status,
-              parentId: null,
-            })
-          )
-        );
-      }
-      toast.success(`"${project.name}" 프로젝트를 생성했어요`);
-      router.push(`/projects/${project.id}/dashboard`);
+      project = await projectApi.create({ name, description });
     } catch (err) {
-      toast.error(
-        describeApiError(err, "프로젝트 생성에 실패했어요")
-      );
+      toast.error(describeApiError(err, "프로젝트 생성에 실패했어요"));
       setIsCreating(false);
+      return;
     }
+
+    // 프로젝트는 이미 만들어졌으므로, 여기서부터는 부분 실패로 다룬다.
+    // Task 한 건이 실패해도 나머지가 저장됐다면 화면은 그대로 넘어가고 실패만 알린다.
+    const checkedTasks = tasks.filter((task) => task.checked);
+    if (checkedTasks.length > 0) {
+      const settled = await Promise.allSettled(
+        checkedTasks.map((task) =>
+          projectApi.createTask(project.id, {
+            title: task.title,
+            assignee: task.assignee,
+            status: task.status,
+            parentId: null,
+          })
+        )
+      );
+      const { created, errors } = splitSettled(settled);
+      const partial = describePartialFailure(created.length, errors.length);
+      if (partial) {
+        toast.error(describeApiError(errors[0], partial));
+      } else {
+        toast.success(`"${project.name}" 프로젝트를 생성했어요`);
+      }
+    } else {
+      toast.success(`"${project.name}" 프로젝트를 생성했어요`);
+    }
+
+    router.push(`/projects/${project.id}/dashboard`);
   }
 
   return (

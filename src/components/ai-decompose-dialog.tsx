@@ -23,8 +23,9 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { TaskStatusBadge } from "@/components/status-badge";
-import { apiGet, apiPost } from "@/lib/api";
+import { apiPost } from "@/lib/api";
 import { describeApiError } from "@/lib/api-error-messages";
+import { memberApi } from "@/lib/services/member";
 import type { TaskStatus } from "@/lib/domains/task";
 import type { Member } from "@/lib/domains/member";
 
@@ -61,7 +62,7 @@ export function AiDecomposeDialog({
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
-    apiGet<Member[]>("/api/members").then((data) => {
+    memberApi.list().then((data) => {
       if (!cancelled) setMembers(data);
     });
     return () => {

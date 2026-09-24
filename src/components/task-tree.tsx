@@ -28,9 +28,9 @@ import {
   type TaskFormValues,
 } from "@/components/task-form-dialog";
 import { AiDecomposeDialog, type DraftTask } from "@/components/ai-decompose-dialog";
-import { apiDelete, apiPatch, apiPost } from "@/lib/api";
 import { describeApiError } from "@/lib/api-error-messages";
 import { describePartialFailure, splitSettled } from "@/lib/bulk-result";
+import { projectApi } from "@/lib/services/project";
 import type { FlatTask, Task } from "@/lib/domains/task";
 import { buildTaskTree, collectParentIds } from "@/lib/task-tree";
 import { cn } from "@/lib/utils";
@@ -195,7 +195,7 @@ export function TaskTree({
     // 서버 응답을 받기 전에 닫으면 실패했을 때 사용자가 무엇이 남았는지 알 수 없다.
     setIsDeleting(true);
     try {
-      await apiDelete(`/api/projects/${projectId}/tasks/${target.id}`);
+      await projectApi.deleteTask(projectId, target.id);
       // 삭제된 Task와 그 하위를 모두 화면에서도 제거한다.
       const idsToRemove = new Set([target.id]);
       let changed = true;
@@ -230,10 +230,7 @@ export function TaskTree({
         linkedIssue: values.linkedIssue || undefined,
       };
       try {
-        await apiPatch(
-          `/api/projects/${projectId}/tasks/${formTarget.task.id}`,
-          patch
-        );
+        await projectApi.updateTask(projectId, formTarget.task.id, patch);
         setFlatTasks((prev) =>
           prev.map((t) => (t.id === formTarget.task.id ? { ...t, ...patch } : t))
         );
@@ -252,16 +249,13 @@ export function TaskTree({
       formTarget.mode === "create-child" ? formTarget.parent.id : null;
 
     try {
-      const created = await apiPost<FlatTask>(
-        `/api/projects/${projectId}/tasks`,
-        {
-          title: values.title,
-          assignee: values.assignee,
-          status: values.status,
-          parentId,
-          linkedIssue: values.linkedIssue || undefined,
-        }
-      );
+      const created = await projectApi.createTask(projectId, {
+        title: values.title,
+        assignee: values.assignee,
+        status: values.status,
+        parentId,
+        linkedIssue: values.linkedIssue || undefined,
+      });
       setFlatTasks((prev) => [...prev, created]);
       if (parentId) {
         setExpandedIds((prev) => new Set(prev).add(parentId));
@@ -278,7 +272,7 @@ export function TaskTree({
     // 여러 건을 한 번에 저장하므로 한 건이 실패해도 성공한 건은 살린다.
     const settled = await Promise.allSettled(
       draftTasks.map((draft) =>
-        apiPost<FlatTask>(`/api/projects/${projectId}/tasks`, {
+        projectApi.createTask(projectId, {
           title: draft.title,
           assignee: draft.assignee,
           status: draft.status,
