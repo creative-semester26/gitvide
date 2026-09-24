@@ -2,8 +2,9 @@ import { defineConfig } from "vitest/config";
 import { fileURLToPath } from "node:url";
 
 /**
- * 순수 로직(트리 변환·진행률 집계·응답 파싱·시각 변환)과 목 API 계약을 검증한다.
- * 화면 렌더링 테스트는 아직 포함하지 않는다.
+ * 순수 로직(트리 변환·진행률 집계·응답 파싱·시각 변환), 목 API 계약,
+ * 화면 렌더링·상호작용(*.test.tsx)을 검증한다.
+ * jsdom 환경은 순수 로직(*.test.ts) 테스트에도 영향을 주지 않는다.
  */
 export default defineConfig({
   resolve: {
@@ -12,7 +13,8 @@ export default defineConfig({
     },
   },
   test: {
-    environment: "node",
-    include: ["src/**/*.test.ts"],
+    environment: "jsdom",
+    include: ["src/**/*.test.{ts,tsx}"],
+    setupFiles: ["./vitest.setup.ts"],
   },
 });
