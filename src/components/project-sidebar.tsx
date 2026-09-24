@@ -8,6 +8,7 @@ import {
   LayoutDashboard,
   ListTree,
   GitBranch,
+  GitPullRequest,
   LogOut,
   Menu,
   X,
@@ -73,6 +74,11 @@ function SidebarContent({
       label: "GitHub 연동",
       icon: GitBranch,
     },
+    {
+      href: `/projects/${projectId}/github/issues`,
+      label: "Issue / PR",
+      icon: GitPullRequest,
+    },
   ];
 
   return (
@@ -108,7 +114,7 @@ function SidebarContent({
             href={item.href}
             label={item.label}
             icon={item.icon}
-            active={pathname === item.href || !!pathname?.startsWith(item.href + "/")}
+            active={pathname === item.href}
             onNavigate={onNavigate}
           />
         ))}

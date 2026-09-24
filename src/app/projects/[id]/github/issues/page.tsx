@@ -15,6 +15,7 @@ import {
 } from "@/components/ui/select";
 import { AvatarFallbackCircle } from "@/components/avatar-fallback-circle";
 import { GithubStatusBadge } from "@/components/status-badge";
+import { ApiError } from "@/lib/api";
 import { describeApiError } from "@/lib/api-error-messages";
 import { formatDate } from "@/lib/format-time";
 import { githubApi } from "@/lib/services/github";
@@ -36,6 +37,7 @@ export default function GithubIssuesPage({
   const [items, setItems] = useState<GithubItem[] | null>(null);
   const [links, setLinks] = useState<TaskGithubLink[]>([]);
   const [allTasks, setAllTasks] = useState<FlatTask[]>([]);
+  const [repoLinked, setRepoLinked] = useState(true);
 
   useEffect(() => {
     let cancelled = false;
@@ -46,12 +48,27 @@ export default function GithubIssuesPage({
       githubApi.listPulls(id, { state: "all" }),
       githubApi.listProjectLinks(id),
       projectApi.tasks(id),
-    ]).then(([issues, pulls, linkData, taskData]) => {
-      if (cancelled) return;
-      setItems([...issues, ...pulls]);
-      setLinks(linkData);
-      setAllTasks(taskData);
-    });
+    ])
+      .then(([issues, pulls, linkData, taskData]) => {
+        if (cancelled) return;
+        setItems([...issues, ...pulls]);
+        setLinks(linkData);
+        setAllTasks(taskData);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        // Repository 미연결 프로젝트에서는 Issue/PR 조회가 REPO_NOT_LINKED로 실패한다.
+        // Dashboard의 loadActivity와 동일하게 오류가 아니라 빈 상태로 처리한다.
+        if (err instanceof ApiError && err.is("REPO_NOT_LINKED")) {
+          setItems([]);
+          setLinks([]);
+          setAllTasks([]);
+          setRepoLinked(false);
+          return;
+        }
+        toast.error(describeApiError(err, "Issue/PR 목록을 불러오지 못했어요"));
+        setItems([]);
+      });
     return () => {
       cancelled = true;
     };
@@ -128,7 +145,14 @@ export default function GithubIssuesPage({
             <Skeleton key={i} className="h-24 w-full" />
           ))}
 
+        {items !== null && !repoLinked && (
+          <p className="rounded-md border border-dashed border-border px-3 py-6 text-center text-sm text-muted-foreground">
+            연결된 Repository가 없어요. GitHub 연동에서 Repository를 먼저 연결해주세요
+          </p>
+        )}
+
         {items !== null &&
+          repoLinked &&
           filtered.map((item) => {
           const link = findLink(item);
           const mappedTask = link
@@ -179,7 +203,11 @@ export default function GithubIssuesPage({
                   }
                 >
                   <SelectTrigger className="w-full sm:w-48">
-                    <SelectValue placeholder="Task 매핑" />
+                    <SelectValue placeholder="Task 매핑">
+                      {(value: string) =>
+                        allTasks.find((task) => task.id === value)?.title ?? "Task 매핑"
+                      }
+                    </SelectValue>
                   </SelectTrigger>
                   <SelectContent>
                     {allTasks.map((task) => (

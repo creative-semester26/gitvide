@@ -155,7 +155,7 @@ export const handlers = [
     return ok(db.members.listByProject(projectId));
   }),
 
-  // --- GitHub (B 명세 ①~⑧) ---
+  // --- GitHub (B 명세 ①~⑧, ⑥은 명세 문서에서 확인 불가 — 팀원 B에게 확인 필요) ---
   // ① 연결 가능한 Repository 목록
   http.get("*/api/projects/:id/github/repos", ({ params, request }) => {
     if (!db.projects.get(params.id as string)) {
