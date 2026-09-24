@@ -27,7 +27,7 @@ export default function ProjectsPage() {
   return (
     <div className="mx-auto w-full max-w-5xl px-4 py-6 sm:px-6 sm:py-10">
       <div className="mb-8 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <h1 className="text-2xl font-semibold text-foreground">내 프로젝트</h1>
+        <h1 className="text-heading-page font-semibold text-foreground">내 프로젝트</h1>
         <Button
           render={<Link href="/projects/new" />}
           nativeButton={false}
@@ -57,7 +57,7 @@ export default function ProjectsPage() {
           {projects.map((project) => (
             <Card key={project.id} className="flex flex-col border-border bg-card">
               <CardHeader>
-                <h2 className="text-lg font-semibold text-foreground">
+                <h2 className="text-heading-section font-semibold text-foreground">
                   {project.name}
                 </h2>
                 <p className="text-sm text-muted-foreground">

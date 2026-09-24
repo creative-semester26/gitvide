@@ -133,7 +133,7 @@ export default function NewProjectPage() {
 
   return (
     <div className="mx-auto w-full max-w-3xl px-4 py-6 sm:px-6 sm:py-10">
-      <h1 className="mb-1 text-2xl font-semibold text-foreground">
+      <h1 className="mb-1 text-heading-page font-semibold text-foreground">
         새 프로젝트 만들기
       </h1>
       <p className="mb-8 text-sm text-muted-foreground">
@@ -142,7 +142,7 @@ export default function NewProjectPage() {
 
       <Card className="border-border bg-card">
         <CardHeader>
-          <h2 className="text-sm font-medium text-muted-foreground">
+          <h2 className="text-heading-card font-medium text-muted-foreground">
             1단계 · 프로젝트 정보
           </h2>
         </CardHeader>
@@ -180,7 +180,7 @@ export default function NewProjectPage() {
       {step === 2 && (
         <Card className="mt-6 border-border bg-card">
           <CardHeader>
-            <h2 className="text-sm font-medium text-muted-foreground">
+            <h2 className="text-heading-card font-medium text-muted-foreground">
               2단계 · AI 분해 결과 확인 및 수정
             </h2>
           </CardHeader>

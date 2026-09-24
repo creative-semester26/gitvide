@@ -121,7 +121,7 @@ export default function DashboardPage({
     <div className="mx-auto w-full max-w-5xl space-y-8 px-4 py-6 sm:px-6 sm:py-10">
       <div className="flex flex-col items-start gap-4 sm:flex-row sm:items-start sm:justify-between">
         <div className="w-full space-y-3 sm:w-auto">
-          <h1 className="text-2xl font-semibold text-foreground">
+          <h1 className="text-heading-page font-semibold text-foreground">
             {project.name}
           </h1>
           <div className="flex items-center gap-3">
@@ -166,7 +166,7 @@ export default function DashboardPage({
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
         <Card className="border-border bg-card lg:col-span-2">
           <CardHeader>
-            <h2 className="text-sm font-medium text-muted-foreground">
+            <h2 className="text-heading-card font-medium text-muted-foreground">
               기능별 진행도
             </h2>
           </CardHeader>
@@ -177,7 +177,7 @@ export default function DashboardPage({
 
         <Card className="border-border bg-card">
           <CardHeader>
-            <h2 className="text-sm font-medium text-muted-foreground">
+            <h2 className="text-heading-card font-medium text-muted-foreground">
               Task 상태 분포
             </h2>
           </CardHeader>
@@ -189,7 +189,7 @@ export default function DashboardPage({
 
       <Card className="border-border bg-card">
         <CardHeader>
-          <h2 className="text-sm font-medium text-muted-foreground">
+          <h2 className="text-heading-card font-medium text-muted-foreground">
             최근 GitHub 활동
           </h2>
         </CardHeader>

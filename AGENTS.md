@@ -32,6 +32,9 @@ C(Frontend·Dashboard 및 핵심 화면), D(Frontend·UI/UX 및 GitHub 연동 �
 - Chart.js는 canvas에 직접 그리므로 CSS 변수를 못 읽는다. `src/components/charts/chart-tokens.ts`의
   `useChartTokens()`로 런타임에 토큰 값을 읽어 전달한다(SSR 안전, `useSyncExternalStore` 사용).
 - 상태를 색상만으로 구분하지 않는다(WCAG 2.2 Use of Color). Task 상태 뱃지처럼 아이콘/텍스트를 병행한다.
+- 타이포그래피도 컬러와 같은 방식으로 토큰화한다. 제목류(`h1`/`h2`)는 `text-heading-page`
+  `text-heading-section` `text-heading-card`만 쓰고 `text-2xl` 같은 기본 크기를 직접 쓰지 않는다.
+  스케일 전체와 본문/캡션(`text-body`/`text-caption`) 적용 범위는 `docs/typography.md` 참고.
 
 ## 폴더 구조
 

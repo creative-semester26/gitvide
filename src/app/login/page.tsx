@@ -38,7 +38,7 @@ export default function LoginPage() {
               height={56}
               className="rounded-xl"
             />
-            <h1 className="text-xl font-semibold text-foreground">
+            <h1 className="text-heading-page font-semibold text-foreground">
               GitVide
             </h1>
             <p className="text-sm text-muted-foreground">
