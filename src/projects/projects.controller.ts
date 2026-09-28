@@ -12,8 +12,10 @@ import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { AuthenticatedUser } from '../auth/jwt-payload';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import {
+  AddProjectMemberDto,
   CreateProjectDto,
   UpdateProjectDto,
+  UpdateProjectMemberDto,
 } from './dto/project.dto';
 import { ProjectsService } from './projects.service';
 
@@ -39,6 +41,42 @@ export class ProjectsController {
     @CurrentUser() user: AuthenticatedUser,
   ) {
     return this.projectsService.generateTaskTree(projectId, description, user.userId);
+  }
+
+  @Get(':projectId/members')
+  findMembers(
+    @Param('projectId') projectId: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.projectsService.findMembers(projectId, user.userId);
+  }
+
+  @Post(':projectId/members')
+  addMember(
+    @Param('projectId') projectId: string,
+    @Body() body: AddProjectMemberDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.projectsService.addMember(projectId, body, user.userId);
+  }
+
+  @Patch(':projectId/members/:memberId')
+  updateMember(
+    @Param('projectId') projectId: string,
+    @Param('memberId') memberId: string,
+    @Body() body: UpdateProjectMemberDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.projectsService.updateMember(projectId, memberId, body, user.userId);
+  }
+
+  @Delete(':projectId/members/:memberId')
+  removeMember(
+    @Param('projectId') projectId: string,
+    @Param('memberId') memberId: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.projectsService.removeMember(projectId, memberId, user.userId);
   }
 
   @Get(':projectId')

@@ -1,4 +1,4 @@
-import { ProjectVisibility } from '@prisma/client';
+import { MemberRole, ProjectVisibility } from '@prisma/client';
 
 export interface CreateProjectDto {
   name: string;
@@ -14,3 +14,11 @@ export interface UpdateProjectDto {
   repositoryFullName?: string | null;
 }
 
+export interface AddProjectMemberDto {
+  githubLogin: string;
+  role?: MemberRole;
+}
+
+export interface UpdateProjectMemberDto {
+  role: MemberRole;
+}
