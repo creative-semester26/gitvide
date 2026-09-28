@@ -1,10 +1,27 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { MemberRole, Prisma, ProjectVisibility } from '@prisma/client';
 import { AiRateLimiterService } from '../ai/ai-rate-limiter.service';
 import { AiService, TaskTree } from '../ai/ai.service';
 import { ErrorCode } from '../common/constants/error-code';
 import { PrismaService } from '../prisma/prisma.service';
 import { ProjectAccessService } from '../project-access/project-access.service';
 import { TasksService } from '../tasks/tasks.service';
+import { CreateProjectDto, UpdateProjectDto } from './dto/project.dto';
+
+const PROJECT_FIELDS = {
+  id: true,
+  ownerId: true,
+  name: true,
+  description: true,
+  visibility: true,
+  repositoryFullName: true,
+  createdAt: true,
+  updatedAt: true,
+} satisfies Prisma.ProjectSelect;
 
 @Injectable()
 export class ProjectsService {
@@ -16,14 +33,88 @@ export class ProjectsService {
     private readonly projectAccess: ProjectAccessService,
   ) {}
 
-  /**
-   * 프로젝트 설명으로 AI Task Tree를 생성하고, 생성된 Task Tree를 해당 프로젝트의
-   * 실제 Task row로 저장한다 (parentId 기반 재귀 구조). 기존 Task는 건드리지 않고
-   * 새 Task를 추가하는 방식이다 — 이 엔드포인트가 프로젝트의 Task를 지운다는 근거가
-   * 기존 코드/기획서 어디에도 없기 때문이다.
-   *
-   * 응답은 기존과 동일하게 TaskTree를 그대로 반환해 프론트 호환성을 유지한다.
-   */
+  async create(input: CreateProjectDto, userId: string) {
+    const data = this.validateCreateInput(input);
+
+    // Prisma nested write는 Project와 OWNER Member를 하나의 트랜잭션으로 처리한다.
+    const project = await this.prisma.project.create({
+      data: {
+        ownerId: userId,
+        ...data,
+        members: { create: { userId, role: MemberRole.OWNER } },
+      },
+      select: PROJECT_FIELDS,
+    });
+
+    return { ...project, myRole: MemberRole.OWNER, memberCount: 1 };
+  }
+
+  async findMine(userId: string) {
+    const projects = await this.prisma.project.findMany({
+      where: {
+        OR: [{ ownerId: userId }, { members: { some: { userId } } }],
+      },
+      orderBy: { updatedAt: 'desc' },
+      select: {
+        ...PROJECT_FIELDS,
+        members: { where: { userId }, select: { role: true }, take: 1 },
+        _count: { select: { members: true } },
+      },
+    });
+
+    return projects.map(({ members, _count, ...project }) => ({
+      ...project,
+      myRole: project.ownerId === userId ? MemberRole.OWNER : members[0]?.role,
+      memberCount: _count.members,
+    }));
+  }
+
+  async findOne(projectId: string, userId: string) {
+    const myRole = await this.projectAccess.requireMember(projectId, userId);
+    const project = await this.prisma.project.findUnique({
+      where: { id: projectId },
+      select: {
+        ...PROJECT_FIELDS,
+        _count: { select: { members: true, tasks: true } },
+      },
+    });
+
+    // 접근 검사 직후 삭제되는 극히 짧은 경쟁 상태도 404로 정리한다.
+    if (!project) throw this.projectNotFound();
+
+    const { _count, ...fields } = project;
+    return {
+      ...fields,
+      myRole,
+      memberCount: _count.members,
+      taskCount: _count.tasks,
+    };
+  }
+
+  async update(projectId: string, input: UpdateProjectDto, userId: string) {
+    await this.projectAccess.requireAdmin(projectId, userId);
+    const data = this.validateUpdateInput(input);
+
+    return this.prisma.project.update({
+      where: { id: projectId },
+      data,
+      select: PROJECT_FIELDS,
+    });
+  }
+
+  async remove(projectId: string, userId: string): Promise<{ id: string }> {
+    await this.projectAccess.requireOwner(projectId, userId);
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.githubLink.deleteMany({ where: { projectId } });
+      await tx.task.deleteMany({ where: { projectId } });
+      await tx.member.deleteMany({ where: { projectId } });
+      await tx.project.delete({ where: { id: projectId } });
+    });
+
+    return { id: projectId };
+  }
+
   async generateTaskTree(projectId: string, description: string, userId: string): Promise<TaskTree> {
     if (!description?.trim()) {
       throw new BadRequestException({
@@ -33,14 +124,87 @@ export class ProjectsService {
     }
 
     await this.projectAccess.requireMember(projectId, userId);
-
-    // 실제 OpenAI 호출 직전에 소비해야 한다 (검증 실패로 호출도 안 하는 요청까지 카운트하지 않기 위해).
     this.aiRateLimiter.consume(userId);
 
     const taskTree = await this.aiService.generateTaskTree(description.trim());
-
     await this.tasksService.createTaskTree(projectId, taskTree.tasks);
-
     return taskTree;
   }
+
+  private validateCreateInput(input: CreateProjectDto) {
+    return {
+      name: this.requireText(input?.name, '프로젝트 이름', 100),
+      description: this.optionalText(input?.description, '프로젝트 설명', 5000),
+      visibility: this.validateVisibility(input?.visibility ?? ProjectVisibility.PRIVATE),
+      repositoryFullName: this.validateRepositoryFullName(input?.repositoryFullName),
+    };
+  }
+
+  private validateUpdateInput(input: UpdateProjectDto): Prisma.ProjectUpdateInput {
+    if (!input || typeof input !== 'object') {
+      throw this.validationError('수정할 프로젝트 정보를 입력해 주세요.');
+    }
+
+    const data: Prisma.ProjectUpdateInput = {};
+    if ('name' in input) data.name = this.requireText(input.name, '프로젝트 이름', 100);
+    if ('description' in input) {
+      data.description = this.optionalText(input.description, '프로젝트 설명', 5000);
+    }
+    if ('visibility' in input) data.visibility = this.validateVisibility(input.visibility);
+    if ('repositoryFullName' in input) {
+      data.repositoryFullName = this.validateRepositoryFullName(input.repositoryFullName);
+    }
+
+    if (Object.keys(data).length === 0) {
+      throw this.validationError('수정할 프로젝트 정보를 입력해 주세요.');
+    }
+    return data;
+  }
+
+  private validateVisibility(value: ProjectVisibility | undefined): ProjectVisibility {
+    if (value !== ProjectVisibility.PUBLIC && value !== ProjectVisibility.PRIVATE) {
+      throw this.validationError('공개 범위는 PUBLIC 또는 PRIVATE여야 합니다.');
+    }
+    return value;
+  }
+
+  private validateRepositoryFullName(value: string | null | undefined): string | null {
+    if (value === undefined || value === null || value === '') return null;
+    if (typeof value !== 'string' || !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(value.trim())) {
+      throw this.validationError('저장소 이름은 owner/repository 형식이어야 합니다.');
+    }
+    return value.trim();
+  }
+
+  private optionalText(
+    value: string | null | undefined,
+    label: string,
+    maxLength: number,
+  ): string | null {
+    if (value === undefined || value === null || value === '') return null;
+    return this.requireText(value, label, maxLength);
+  }
+
+  private requireText(value: unknown, label: string, maxLength: number): string {
+    if (typeof value !== 'string' || !value.trim()) {
+      throw this.validationError(`${label}을(를) 입력해 주세요.`);
+    }
+    const trimmed = value.trim();
+    if (trimmed.length > maxLength) {
+      throw this.validationError(`${label}은(는) ${maxLength}자 이하여야 합니다.`);
+    }
+    return trimmed;
+  }
+
+  private validationError(message: string): BadRequestException {
+    return new BadRequestException({ errorCode: ErrorCode.VALIDATION_ERROR, message });
+  }
+
+  private projectNotFound(): NotFoundException {
+    return new NotFoundException({
+      errorCode: ErrorCode.PROJECT_NOT_FOUND,
+      message: '프로젝트를 찾을 수 없습니다.',
+    });
+  }
+
 }
