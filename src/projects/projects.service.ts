@@ -1,8 +1,9 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable } from '@nestjs/common';
 import { AiRateLimiterService } from '../ai/ai-rate-limiter.service';
 import { AiService, TaskTree } from '../ai/ai.service';
 import { ErrorCode } from '../common/constants/error-code';
 import { PrismaService } from '../prisma/prisma.service';
+import { ProjectAccessService } from '../project-access/project-access.service';
 import { TasksService } from '../tasks/tasks.service';
 
 @Injectable()
@@ -12,6 +13,7 @@ export class ProjectsService {
     private readonly aiService: AiService,
     private readonly tasksService: TasksService,
     private readonly aiRateLimiter: AiRateLimiterService,
+    private readonly projectAccess: ProjectAccessService,
   ) {}
 
   /**
@@ -30,18 +32,12 @@ export class ProjectsService {
       });
     }
 
-    const project = await this.prisma.project.findUnique({ where: { id: projectId } });
-    if (!project) {
-      throw new NotFoundException({
-        errorCode: ErrorCode.PROJECT_NOT_FOUND,
-        message: '프로젝트를 찾을 수 없습니다.',
-      });
-    }
+    await this.projectAccess.requireMember(projectId, userId);
 
     // 실제 OpenAI 호출 직전에 소비해야 한다 (검증 실패로 호출도 안 하는 요청까지 카운트하지 않기 위해).
     this.aiRateLimiter.consume(userId);
 
-    const taskTree = await this.aiService.generateTaskTree(description);
+    const taskTree = await this.aiService.generateTaskTree(description.trim());
 
     await this.tasksService.createTaskTree(projectId, taskTree.tasks);
 

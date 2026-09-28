@@ -3,3 +3,15 @@
 ALTER TABLE "User" ADD COLUMN "githubLogin" TEXT;
 
 CREATE UNIQUE INDEX "User_githubLogin_key" ON "User"("githubLogin");
+
+-- 기존 방식으로 생성된 Project에도 OWNER Member row를 보장한다.
+INSERT INTO "Member" ("id", "userId", "projectId", "role", "createdAt")
+SELECT
+  'backfill_' || md5(project."id" || ':' || project."ownerId"),
+  project."ownerId",
+  project."id",
+  'OWNER'::"MemberRole",
+  project."createdAt"
+FROM "Project" AS project
+ON CONFLICT ("userId", "projectId")
+DO UPDATE SET "role" = 'OWNER'::"MemberRole";
