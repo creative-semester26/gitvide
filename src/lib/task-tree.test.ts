@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  countTaskNodes,
   buildTaskTree,
   calcFeatureProgress,
   calcProgress,
@@ -130,5 +131,20 @@ describe("calcTaskProgressRates", () => {
     const rates = calcTaskProgressRates(tree);
     // t1의 상태는 '진행 중'이지만 하위 리프 2건 중 1건만 완료이므로 50이다.
     expect(rates.find((r) => r.taskId === "t1")?.progressRate).toBe(50);
+  });
+});
+
+describe("countTaskNodes", () => {
+  it("AI 생성 트리의 상위·하위 노드를 모두 센다", () => {
+    expect(
+      countTaskNodes([
+        { title: "A", children: [{ title: "A-1", children: [{ title: "A-1-a", children: [] }] }] },
+        { title: "B", children: [] },
+      ])
+    ).toBe(4);
+  });
+
+  it("빈 트리는 0", () => {
+    expect(countTaskNodes([])).toBe(0);
   });
 });

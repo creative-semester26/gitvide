@@ -1,4 +1,10 @@
-import type { FeatureProgress, FlatTask, Task, TaskStatus } from "@/lib/domains/task";
+import type {
+  FeatureProgress,
+  FlatTask,
+  GeneratedTaskNode,
+  Task,
+  TaskStatus,
+} from "@/lib/domains/task";
 
 /**
  * 백엔드가 각 Task에 parentId만 담아 평탄한 배열로 응답하는 경우를 위한 변환 함수.
@@ -108,4 +114,9 @@ export function calcFeatureProgress(tasks: Task[]): FeatureProgress[] {
     label: task.title,
     percentage: calcProgress([task]),
   }));
+}
+
+/** AI가 생성한 트리의 전체 노드 수(상위·하위 모두). "Task N개를 만들었어요" 안내에 쓴다. */
+export function countTaskNodes(nodes: GeneratedTaskNode[]): number {
+  return nodes.reduce((sum, node) => sum + 1 + countTaskNodes(node.children), 0);
 }

@@ -21,6 +21,15 @@ export type FlatTask = {
   linkedIssue?: string;
 };
 
+/**
+ * AI Task 생성(POST /projects/{id}/task-generations) 응답의 한 노드. 팀원 B 구현 기준으로
+ * 서버가 호출 즉시 저장하고 제목·하위 구조만 돌려준다(id·담당자·상태 없음 — 필요하면 Task 목록을 다시 조회).
+ */
+export type GeneratedTaskNode = {
+  title: string;
+  children: GeneratedTaskNode[];
+};
+
 export type FeatureProgress = {
   id: string;
   label: string;

@@ -27,9 +27,8 @@ import {
   TaskFormDialog,
   type TaskFormValues,
 } from "@/components/task-form-dialog";
-import { AiDecomposeDialog, type DraftTask } from "@/components/ai-decompose-dialog";
+import { AiDecomposeDialog } from "@/components/ai-decompose-dialog";
 import { describeApiError } from "@/lib/api-error-messages";
-import { describePartialFailure, splitSettled } from "@/lib/bulk-result";
 import { projectApi } from "@/lib/services/project";
 import type { FlatTask, Task } from "@/lib/domains/task";
 import { buildTaskTree, collectParentIds } from "@/lib/task-tree";
@@ -267,32 +266,15 @@ export function TaskTree({
     }
   }
 
-  async function handleAiConfirm(draftTasks: DraftTask[]) {
-    if (draftTasks.length === 0) return;
-    // 여러 건을 한 번에 저장하므로 한 건이 실패해도 성공한 건은 살린다.
-    const settled = await Promise.allSettled(
-      draftTasks.map((draft) =>
-        projectApi.createTask(projectId, {
-          title: draft.title,
-          assignee: draft.assignee,
-          status: draft.status,
-          parentId: null,
-        })
-      )
-    );
-    const { created, errors } = splitSettled(settled);
-    if (created.length > 0) {
-      setFlatTasks((prev) => [...prev, ...created]);
+  async function handleAiGenerated() {
+    // 생성 응답에는 id가 없으므로 저장된 Task를 다시 불러와 트리를 갱신한다.
+    try {
+      const latest = await projectApi.tasks(projectId);
+      setFlatTasks(latest);
+      setExpandedIds(new Set(collectParentIds(buildTaskTree(latest))));
+    } catch (err) {
+      toast.error(describeApiError(err, "Task 목록을 새로 불러오지 못했어요"));
     }
-
-    const partial = describePartialFailure(created.length, errors.length);
-    if (!partial) {
-      toast.success(`AI가 분해한 Task ${created.length}개를 추가했어요`);
-      return;
-    }
-    toast.error(describeApiError(errors[0], partial));
-    // 전부 실패했을 때만 다이얼로그를 열어 둔다. 일부라도 저장됐으면 중복 추가를 막기 위해 닫는다.
-    if (created.length === 0) throw errors[0];
   }
 
   return (
@@ -342,8 +324,8 @@ export function TaskTree({
       <AiDecomposeDialog
         open={isAiDialogOpen}
         onOpenChange={setIsAiDialogOpen}
-        onConfirm={handleAiConfirm}
-        confirmLabel="Task Tree에 추가"
+        projectId={projectId}
+        onGenerated={handleAiGenerated}
       />
 
       <TaskFormDialog
