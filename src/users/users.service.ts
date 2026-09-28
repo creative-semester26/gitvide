@@ -7,6 +7,7 @@ import { UserProfileDto, toUserProfileDto } from './dto/user-profile.dto';
 
 export interface GithubProfile {
   githubId: string;
+  githubLogin: string;
   name: string;
   profileUrl: string | null;
   accessToken: string;
@@ -31,12 +32,14 @@ export class UsersService {
       where: { githubId: profile.githubId },
       create: {
         githubId: profile.githubId,
+        githubLogin: profile.githubLogin,
         name: profile.name,
         profileUrl: profile.profileUrl,
         accessToken,
       },
       // 재로그인 때마다 최신 프로필과 새 GitHub 토큰으로 갱신 (팀원 B가 이 토큰으로 GitHub API 호출)
       update: {
+        githubLogin: profile.githubLogin,
         name: profile.name,
         profileUrl: profile.profileUrl,
         accessToken,

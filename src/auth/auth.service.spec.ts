@@ -20,6 +20,7 @@ const userFixture = (overrides: Partial<User> = {}): User =>
   ({
     id: 'user-1',
     githubId: '12345',
+    githubLogin: 'gayeong',
     name: '구가영',
     profileUrl: null,
     accessToken: 'gho_test',

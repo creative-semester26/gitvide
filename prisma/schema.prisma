@@ -43,6 +43,7 @@ enum GithubLinkState {
 model User {
   id          String   @id @default(cuid())
   githubId    String   @unique
+  githubLogin String?  @unique
   name        String
   profileUrl  String?
   // GitHub API 인증용 토큰 (팀원 B 요청). AES-256-GCM으로 암호화해 저장하므로 컬럼 값은 암호문이다.

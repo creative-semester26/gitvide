@@ -7,6 +7,7 @@ import { User } from '@prisma/client';
 export interface UserProfileDto {
   id: string;
   githubId: string;
+  githubLogin: string | null;
   name: string;
   profileUrl: string | null;
   /** GitHub 계정 연동 상태 (토큰 보유 여부). 토큰 값 자체는 내려보내지 않는다. */
@@ -17,6 +18,7 @@ export interface UserProfileDto {
 export const toUserProfileDto = (user: User): UserProfileDto => ({
   id: user.id,
   githubId: user.githubId,
+  githubLogin: user.githubLogin,
   name: user.name,
   profileUrl: user.profileUrl,
   githubConnected: Boolean(user.accessToken),
