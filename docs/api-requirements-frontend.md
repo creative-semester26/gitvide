@@ -173,8 +173,8 @@
 
 | # | 항목 | 대상 | 내용 |
 |---|---|---|---|
-| 1 | AI 분해 저장 시점 | B | 명세는 즉시 저장 후 `createdTaskCount`만 반환한다. 현재 화면은 초안을 확인·수정한 뒤 저장하는 흐름이고 와이어프레임(`/projects/new` 2단계)도 동일하다. **저장 전 초안 반환**(또는 `dryRun`)이 필요하다. 프로젝트 생성 전 호출 가능 여부도 함께 확정해야 한다 |
-| 2 | 에러코드 구현 | A·B | 정의된 코드 상당수가 백엔드에 아직 구현되어 있지 않다. 실패 응답에 `errorCode`를 항상 포함하는 것부터 합의 필요 |
+| 1 | AI 분해 저장 시점 **→ 4주차 확정(8-1)** | B | 명세는 즉시 저장 후 `createdTaskCount`만 반환한다. 현재 화면은 초안을 확인·수정한 뒤 저장하는 흐름이고 와이어프레임(`/projects/new` 2단계)도 동일하다. **저장 전 초안 반환**(또는 `dryRun`)이 필요하다. 프로젝트 생성 전 호출 가능 여부도 함께 확정해야 한다 |
+| 2 | 에러코드 구현 **→ 4주차 확정(8-2)** | A·B | 정의된 코드 상당수가 백엔드에 아직 구현되어 있지 않다. 실패 응답에 `errorCode`를 항상 포함하는 것부터 합의 필요 |
 | 3 | 활동 요약 엔드포인트 | B | Dashboard 최근 활동은 현재 `/issues` + `/pulls`를 프론트에서 병합한다. 요약 API 신설 여부와 노출 최대 건수를 정해야 한다 |
 | 4 | Task별 progressRate 표기 | B | `progressRate`(0~100)와 화면의 3단계 상태 뱃지를 함께 어떻게 보여줄지 미정 |
 | 5 | Repository 응답 필드 | B | 명세는 `id·fullName·private`만 내려준다. 목록에서 구분하려면 `description·language·updatedAt`이 필요하다 |
@@ -192,7 +192,7 @@
 |---|---|---|
 | 팀원별 `assignedCount` · `completionRate` | 고정값이 아니라 **해당 프로젝트 Task에서 산출**한다. 리프 Task만 세고(`calcMemberStats`), 담당 Task가 없으면 0% | 진행률(`calcProgress`)과 같은 규칙이어야 Dashboard의 두 숫자가 어긋나지 않는다. 2-3절 응답 형태는 그대로 |
 | 저장 대기 표시 | 생성·수정·삭제 다이얼로그는 **서버 응답을 받은 뒤에 닫는다.** 대기 중 버튼 잠금 + 스피너, 실패 시 입력값을 남긴 채 유지 | 즉시 닫으면 실패했을 때 사용자가 입력을 잃는다 |
-| AI 분해 일괄 저장 | `Promise.allSettled`로 저장해 **성공분은 반영하고 실패 건수를 안내**한다. 전부 실패했을 때만 다이얼로그를 유지 | 한 건 실패로 나머지를 버리면 AI를 다시 호출해야 한다 |
+| ~~AI 분해 일괄 저장~~ (4주차 폐기 — 서버가 트리 전체를 한 트랜잭션으로 저장하므로 부분 실패가 없다. 8-1) | `Promise.allSettled`로 저장해 **성공분은 반영하고 실패 건수를 안내**한다. 전부 실패했을 때만 다이얼로그를 유지 | 한 건 실패로 나머지를 버리면 AI를 다시 호출해야 한다 |
 
 > 2-3절의 아바타 URL, 6-2의 10개 항목은 여전히 협의 대기다.
 
@@ -200,6 +200,8 @@
 
 ## 7. 우선 협의 요청 — AI 분해 저장 시점 (6-2 #1 상세)
 
+> **4주차 결정: 즉시 저장.** 결과와 프론트 반영 내용은 8-1절 참고. 아래는 결정 전 검토 기록이다.
+>
 > 6-2절 표에는 한 줄로만 적혀 있지만, 8주차 중간점검 전 중간 규모 재작업으로 이어질 수 있어
 > 가장 먼저 결정을 요청한다. 결정만 되면 프론트 반영은 반나절 내로 끝난다.
 
@@ -234,3 +236,68 @@
 전환한다.
 
 **요청 시한**: 8주차 중간점검 전에는 확정되어야 화면 재작업 시간을 확보할 수 있다.
+
+---
+
+## 8. 4주차 확정 결과 — AI 계약 · 에러코드 · 실제 API 전환
+
+> 기준: 백엔드 `main`(팀원 B AI Task 생성, PR #1) + `feat/project-management`(팀원 A 프로젝트·멤버 API).
+> 프론트 반영 검증: `src/lib/api.test.ts`, `src/mocks/handlers.test.ts`, `src/lib/task-tree.test.ts` (총 80건).
+
+### 8-1. AI Task 생성 — 즉시 저장으로 확정
+
+| 항목 | 확정 내용 |
+|---|---|
+| 경로 | `POST /projects/{projectId}/task-generations` (프론트 서비스 계층 경로는 `/api/...`, 8-3 참고) |
+| 요청 | `{ "description": string }` — 비어 있으면 `400 VALIDATION_ERROR` |
+| 응답 | `{ "tasks": [{ "title", "children": [...] }] }` — **호출 즉시 저장**되며 id·담당자·상태는 없다 |
+| 저장 방식 | 트리 전체를 한 트랜잭션으로 저장(최대 5단계, 초과 시 `TASK_TREE_TOO_DEEP`). 부분 저장 없음 |
+| 선행 조건 | 프로젝트가 먼저 있어야 한다(멤버 권한 검사 → 호출 제한 → AI 호출 순) |
+| 호출 제한 | 사용자별 60초당 5회(환경변수로 조정), 초과 시 `429 AI_RATE_LIMIT_EXCEEDED` |
+
+**채택 이유**: 7절에서 검토한 두 안 중 즉시 저장은 백엔드에 이미 구현·검증(시연 케이스 3건, 실제 호출로 38개 Task 저장 확인)되어 있고,
+트랜잭션 저장 덕분에 프론트의 부분 실패 처리가 필요 없어진다. 초안 편집 기능은 저장 후 Task Tree의 기존 수정·삭제 기능으로 대체한다.
+
+**프론트 반영**
+
+- `/projects/new`: 프로젝트 생성 → AI Task 생성 → 저장된 트리 확인 → "Task Tree에서 편집하기".
+  AI 생성만 실패하면 만들어진 프로젝트를 기억해 두고 **재시도 시 프로젝트를 중복 생성하지 않는다.**
+  호출 한도 초과처럼 다시 눌러도 같은 결과인 오류는 재시도 버튼을 잠그고 "Task 없이 이동"을 제공한다.
+- `AiDecomposeDialog`(Task Tree 화면): 체크박스·담당자 선택을 없애고 "생성 → 저장된 결과 확인"으로 변경.
+  응답에 id가 없으므로 생성 후 Task 목록을 다시 조회해 트리를 갱신한다.
+- 3주차에 만든 일괄 저장 부분 실패 처리(`bulk-result.ts`)는 쓰는 곳이 없어져 제거했다.
+
+### 8-2. 에러코드 — 백엔드 enum 기준으로 확정
+
+- 모든 실패 응답에 `errorCode`가 포함된다(백엔드 전역 `HttpExceptionFilter`가 없으면 HTTP 상태로 기본 코드를 채운다).
+- 프론트 대응표(`src/lib/api-error-messages.ts`)를 백엔드 `ErrorCode` 23개 기준으로 다시 맞췄다.
+  - 추가: `TOKEN_MISSING` `REFRESH_TOKEN_INVALID` `OAUTH_*` `USER_NOT_FOUND` `PROJECT_ACCESS_DENIED`
+    `PROJECT_OWNER_REQUIRED` `PROJECT_OWNER_IMMUTABLE` `PROJECT_MEMBER_*` `INVALID_MEMBER_ROLE`
+    `AI_RATE_LIMIT_EXCEEDED` `TASK_TREE_TOO_DEEP` `GITHUB_API_ERROR` `INTERNAL_SERVER_ERROR` 등
+  - 제거: 백엔드에 없는 `AI_QUOTA_EXCEEDED` `DESCRIPTION_TOO_SHORT` `AI_RESPONSE_PARSE_FAILED`
+  - `VALIDATION_ERROR`는 서버 문구("프로젝트 이름을 입력해 주세요.")가 더 구체적이라 화면 문구로 덮지 않는다.
+- 백엔드 코드가 하나라도 대응표에서 빠지면 `api.test.ts`의 "백엔드 에러코드 대응표" 테스트가 실패한다.
+  백엔드에 코드를 추가하면 테스트의 목록과 대응표를 함께 갱신한다.
+- GitHub 연동 코드(`REPO_NOT_LINKED` 등)는 팀원 B 3주차 명세 기준이며 백엔드 구현 시 다시 대조한다.
+
+### 8-3. 실제 API 전환 방법
+
+| 항목 | 내용 |
+|---|---|
+| 전환 스위치 | `.env.local`에 `NEXT_PUBLIC_API_BASE_URL=http://localhost:4000`. 비우면 MSW 목 API(기본) |
+| 경로 | 서비스 계층은 `/api/...`를 그대로 쓰고, `resolveApiUrl`이 `/api`를 떼고 base URL을 붙인다(백엔드에는 `/api` 접두사가 없다) |
+| 포트 | 백엔드 기본 포트(3000)가 Next.js와 겹친다. 백엔드를 `PORT=4000`, `FRONTEND_URL=http://localhost:3000`으로 띄운다(CORS 허용 출처도 이 값) |
+| 인증 헤더 | Access 토큰은 메모리에만 두고 모든 요청에 `Authorization: Bearer` |
+| 재발급 | `TOKEN_EXPIRED`·`TOKEN_MISSING`(새로고침으로 토큰 유실)이면 `POST /auth/refresh`(`credentials: include`) 후 **한 번만** 재요청. 재발급 실패 시 그 오류(`REFRESH_TOKEN_INVALID` 등)를 던진다 |
+| 동시 재발급 | 서버가 Refresh 토큰을 호출마다 회전시키므로, 동시에 만료된 요청들이 각자 재발급하면 두 번째부터 실패해 로그아웃된다. 진행 중인 재발급 Promise를 공유해 한 번만 호출한다 |
+| 로그인 콜백 | 백엔드가 로그인 후 `/auth/callback`으로 돌려보낸다. 이 화면이 재발급으로 첫 Access 토큰을 받아 `/projects`로 이동하고, 실패하면 `/login?error=코드`로 보낸다 |
+
+### 8-4. 전달 사항
+
+- **팀원 D (로그인 화면)**: 실제 연동 시 로그인 버튼은 `authApi.login()` 대신
+  `window.location.href = authApi.githubLoginUrl()`로 이동한다. `/login?error=코드`의 코드는
+  `describeApiError`와 같은 대응표(`API_ERROR_MESSAGES`)로 문구를 보여주면 된다. 토큰 저장·재발급은 공통 API 계층이 처리한다.
+- **팀원 A**: 멤버 목록 응답(`{ id, role, user: {...} }`)에는 Dashboard가 쓰는 담당 건수·완료율이 없다.
+  2-3절 형태로 별도 제공할지, 프론트가 Task 목록에서 산출할지 5주차 Task API와 함께 정한다.
+  6-2 #10의 이월 항목(Task 조회 응답 형태·정렬 순서·status enum·아바타 URL·description)도 Task API 구현 전 확정이 필요하다.
+- **팀원 B**: 생성 응답에 저장된 Task id가 없어 프론트가 목록을 한 번 더 조회한다. 응답에 id를 포함하면 이 왕복을 줄일 수 있다(필수 아님).
