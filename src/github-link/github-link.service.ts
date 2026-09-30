@@ -80,4 +80,20 @@ export class GithubLinkService {
       data: { projectId, taskId, issuePrNumber, type, state },
     });
   }
+
+  /**
+   * 프로젝트에 저장된 Issue/PR 매핑 목록을 돌려준다. DB에 저장된 값을 그대로 읽을 뿐
+   * GitHub 상태를 새로 조회하지 않는다. 매핑이 없으면 빈 배열을 반환한다.
+   */
+  async findLinksByProject(projectId: string): Promise<GithubLink[]> {
+    const project = await this.prisma.project.findUnique({ where: { id: projectId } });
+    if (!project) {
+      throw new NotFoundException({
+        errorCode: ErrorCode.PROJECT_NOT_FOUND,
+        message: '프로젝트를 찾을 수 없습니다.',
+      });
+    }
+
+    return this.prisma.githubLink.findMany({ where: { projectId } });
+  }
 }

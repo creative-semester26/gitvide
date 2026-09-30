@@ -30,6 +30,20 @@ const taskFixture = (overrides: Partial<Task> = {}): Task =>
     ...overrides,
   }) as Task;
 
+const linkFixture = (overrides: Partial<GithubLink> = {}): GithubLink =>
+  ({
+    id: 'link-1',
+    projectId: 'project-1',
+    taskId: 'task-1',
+    issuePrNumber: 12,
+    type: 'ISSUE',
+    state: 'OPEN',
+    lastSyncedAt: null,
+    createdAt: new Date('2026-09-30T00:00:00Z'),
+    updatedAt: new Date('2026-09-30T00:00:00Z'),
+    ...overrides,
+  }) as GithubLink;
+
 const inputFixture = (overrides: Partial<CreateGithubLinkInput> = {}): CreateGithubLinkInput => ({
   projectId: 'project-1',
   taskId: 'task-1',
@@ -43,7 +57,7 @@ describe('GithubLinkService', () => {
   let prisma: {
     project: { findUnique: jest.Mock };
     task: { findUnique: jest.Mock };
-    githubLink: { create: jest.Mock };
+    githubLink: { create: jest.Mock; findMany: jest.Mock };
   };
   let service: GithubLinkService;
 
@@ -61,6 +75,7 @@ describe('GithubLinkService', () => {
             ...data,
           } as GithubLink),
         ),
+        findMany: jest.fn(),
       },
     };
 
@@ -175,6 +190,45 @@ describe('GithubLinkService', () => {
       });
 
       expect(prisma.githubLink.create).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('findLinksByProject', () => {
+    it('프로젝트에 저장된 GithubLink 목록을 그대로 반환한다', async () => {
+      const links = [
+        linkFixture(),
+        linkFixture({ id: 'link-2', taskId: null, issuePrNumber: 34, type: 'PR', state: 'MERGED' }),
+      ];
+      prisma.githubLink.findMany.mockResolvedValue(links);
+
+      await expect(service.findLinksByProject('project-1')).resolves.toEqual(links);
+    });
+
+    it('매핑이 하나도 없으면 빈 배열을 반환한다', async () => {
+      prisma.githubLink.findMany.mockResolvedValue([]);
+
+      await expect(service.findLinksByProject('project-1')).resolves.toEqual([]);
+    });
+
+    it('존재하지 않는 프로젝트는 PROJECT_NOT_FOUND로 거부하고 매핑을 조회하지 않는다', async () => {
+      prisma.project.findUnique.mockResolvedValue(null);
+
+      await expect(service.findLinksByProject('missing-project')).rejects.toMatchObject({
+        response: { errorCode: ErrorCode.PROJECT_NOT_FOUND, message: expect.any(String) },
+      });
+
+      expect(prisma.githubLink.findMany).not.toHaveBeenCalled();
+    });
+
+    it('요청한 projectId의 매핑만 조회한다', async () => {
+      prisma.githubLink.findMany.mockResolvedValue([]);
+
+      await service.findLinksByProject('project-42');
+
+      expect(prisma.project.findUnique).toHaveBeenCalledWith({ where: { id: 'project-42' } });
+      expect(prisma.githubLink.findMany).toHaveBeenCalledWith({
+        where: { projectId: 'project-42' },
+      });
     });
   });
 });
