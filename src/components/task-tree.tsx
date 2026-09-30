@@ -347,6 +347,18 @@ export function TaskTree({
       />
 
       <TaskFormDialog
+        // 대상(수정할 Task, 또는 새로 만들 위치)이 바뀔 때마다 새로 마운트되도록
+        // key를 준다. 다이얼로그 내부가 열림을 감지해 값을 다시 계산하는 대신,
+        // 매번 새 인스턴스가 올바른 초기값으로 시작한다.
+        key={
+          formTarget
+            ? formTarget.mode === "edit"
+              ? `edit-${formTarget.task.id}`
+              : formTarget.mode === "create-child"
+                ? `create-child-${formTarget.parent.id}`
+                : "create-root"
+            : "closed"
+        }
         open={!!formTarget}
         mode={formTarget?.mode === "edit" ? "edit" : "create"}
         task={formTarget?.mode === "edit" ? formTarget.task : null}
