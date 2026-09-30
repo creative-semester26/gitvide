@@ -96,4 +96,35 @@ export class GithubLinkService {
 
     return this.prisma.githubLink.findMany({ where: { projectId } });
   }
+
+  /**
+   * 특정 Task에 연결된 Issue/PR 매핑 목록을 돌려준다. createLink()와 같은 기준으로
+   * Project/Task 존재 여부와 소속을 검증한 뒤 DB에 저장된 값만 읽는다.
+   */
+  async findLinksByTask(projectId: string, taskId: string): Promise<GithubLink[]> {
+    const project = await this.prisma.project.findUnique({ where: { id: projectId } });
+    if (!project) {
+      throw new NotFoundException({
+        errorCode: ErrorCode.PROJECT_NOT_FOUND,
+        message: '프로젝트를 찾을 수 없습니다.',
+      });
+    }
+
+    const task = await this.prisma.task.findUnique({ where: { id: taskId } });
+    if (!task) {
+      throw new NotFoundException({
+        errorCode: ErrorCode.TASK_NOT_FOUND,
+        message: 'Task를 찾을 수 없습니다.',
+      });
+    }
+
+    if (task.projectId !== projectId) {
+      throw new BadRequestException({
+        errorCode: ErrorCode.VALIDATION_ERROR,
+        message: '해당 프로젝트에 속한 Task가 아닙니다.',
+      });
+    }
+
+    return this.prisma.githubLink.findMany({ where: { projectId, taskId } });
+  }
 }
