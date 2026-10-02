@@ -177,6 +177,7 @@ export class AuthService {
 
     return {
       githubId: String(user.id),
+      githubLogin: user.login,
       name: user.name ?? user.login, // 이름 미설정 계정이 많아 login으로 대체
       profileUrl: user.avatar_url,
       accessToken: githubToken,

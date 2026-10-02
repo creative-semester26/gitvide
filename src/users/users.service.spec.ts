@@ -8,6 +8,7 @@ const userFixture = (overrides: Partial<User> = {}): User =>
   ({
     id: 'user-1',
     githubId: '12345',
+    githubLogin: 'gayeong',
     name: '구가영',
     profileUrl: 'https://avatars.githubusercontent.com/u/1',
     accessToken: 'gho_secret',
@@ -51,6 +52,7 @@ describe('UsersService', () => {
       await expect(service.getProfile('user-1')).resolves.toMatchObject({
         id: 'user-1',
         githubId: '12345',
+        githubLogin: 'gayeong',
         name: '구가영',
         githubConnected: true,
       });
@@ -76,13 +78,18 @@ describe('UsersService', () => {
 
       await service.upsertFromGithub({
         githubId: '12345',
+        githubLogin: 'gayeong',
         name: '구가영',
         profileUrl: 'https://avatars.githubusercontent.com/u/1',
         accessToken: 'gho_new',
       });
 
       expect(prisma.user.upsert).toHaveBeenCalledWith(
-        expect.objectContaining({ where: { githubId: '12345' } }),
+        expect.objectContaining({
+          where: { githubId: '12345' },
+          create: expect.objectContaining({ githubLogin: 'gayeong' }),
+          update: expect.objectContaining({ githubLogin: 'gayeong' }),
+        }),
       );
     });
 
@@ -91,6 +98,7 @@ describe('UsersService', () => {
 
       await service.upsertFromGithub({
         githubId: '12345',
+        githubLogin: 'gayeong',
         name: '구가영',
         profileUrl: null,
         accessToken: 'gho_new',
@@ -106,6 +114,7 @@ describe('UsersService', () => {
 
       await service.upsertFromGithub({
         githubId: '12345',
+        githubLogin: 'gayeong',
         name: '구가영',
         profileUrl: null,
         accessToken: 'gho_plain',
