@@ -20,6 +20,8 @@ GitHub를 쓰는 소규모 개발팀을 위한 AI Task 분해 + 진행도 자동
 
 프로젝트 CRUD, 멤버 관리, 권한별 호출 방법은 [프로젝트 관리 API 문서](docs/api-projects.md)를 참고합니다.
 
+Task CRUD, 상태 전이 규칙은 [Task 관리 API 문서](docs/api-tasks.md)를 참고합니다.
+
 자세한 엔터티/관계는 [docs/erd.md](docs/erd.md), 모듈 간 흐름은 [docs/architecture.md](docs/architecture.md) 참고.
 
 ## 로컬 실행
