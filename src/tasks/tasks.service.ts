@@ -1,10 +1,15 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
-import { Prisma, Task } from '@prisma/client';
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { Prisma, Task, TaskStatus } from '@prisma/client';
 import { TaskNode } from '../ai/ai.service';
 import { ErrorCode } from '../common/constants/error-code';
 import { PrismaService } from '../prisma/prisma.service';
 import { ProjectAccessService } from '../project-access/project-access.service';
-import { CreateTaskDto, UpdateTaskDto } from './dto/task.dto';
+import { CreateTaskDto, UpdateTaskDto, UpdateTaskStatusDto } from './dto/task.dto';
 
 /**
  * AI가 반환하는 Task Tree는 이론상 무한히 깊어질 수 있다.
@@ -14,6 +19,16 @@ import { CreateTaskDto, UpdateTaskDto } from './dto/task.dto';
 const MAX_TASK_TREE_DEPTH = 5;
 
 const TASK_TITLE_MAX_LENGTH = 200;
+
+/**
+ * 허용하는 상태 전이. 완료된 Task를 다시 열 때는 IN_PROGRESS로만 되돌린다
+ * (DONE → NOT_STARTED로 바로 가면 "한 번도 손대지 않은 일"처럼 보여 진행 이력이 왜곡된다).
+ */
+const ALLOWED_STATUS_TRANSITIONS: Record<TaskStatus, TaskStatus[]> = {
+  [TaskStatus.NOT_STARTED]: [TaskStatus.IN_PROGRESS, TaskStatus.DONE],
+  [TaskStatus.IN_PROGRESS]: [TaskStatus.NOT_STARTED, TaskStatus.DONE],
+  [TaskStatus.DONE]: [TaskStatus.IN_PROGRESS],
+};
 
 const TASK_FIELDS = {
   id: true,
@@ -39,6 +54,17 @@ export type TaskTreeNode = TaskView & { children: TaskTreeNode[] };
 
 /** 트랜잭션 안팎에서 같은 조회 로직을 쓰기 위한 최소 타입. */
 type TaskClient = Pick<Prisma.TransactionClient, 'task'>;
+
+export interface TaskStatusChange {
+  id: string;
+  status: TaskStatus;
+}
+
+export interface TaskStatusUpdateResult {
+  task: TaskView;
+  /** 상태 변경에 따라 자동으로 바뀐 상위 Task들 (가까운 부모부터). 프론트가 트리를 다시 그릴 때 사용한다. */
+  changedAncestors: TaskStatusChange[];
+}
 
 @Injectable()
 export class TasksService {
@@ -125,9 +151,14 @@ export class TasksService {
       if (parentDepth + 1 > MAX_TASK_TREE_DEPTH) throw this.treeTooDeep();
     }
 
-    return this.prisma.task.create({
-      data: { projectId, parentId, assigneeId, title },
-      select: TASK_FIELDS,
+    return this.prisma.$transaction(async (tx) => {
+      const task = await tx.task.create({
+        data: { projectId, parentId, assigneeId, title },
+        select: TASK_FIELDS,
+      });
+      // 완료된 Task 밑에 새 일이 생기면 그 상위 Task들은 더 이상 완료 상태가 아니다.
+      await this.syncAncestorStatuses(tx, parentId, task.status);
+      return task;
     });
   }
 
@@ -141,7 +172,12 @@ export class TasksService {
     if (!input || typeof input !== 'object') {
       throw this.validationError('수정할 Task 정보를 입력해 주세요.');
     }
-    await this.findTaskOrThrow(projectId, taskId);
+    if ('status' in input) {
+      throw this.validationError(
+        '상태는 PATCH /projects/:projectId/tasks/:taskId/status로 변경해 주세요.',
+      );
+    }
+    const current = await this.findTaskOrThrow(projectId, taskId);
 
     const data: Prisma.TaskUncheckedUpdateInput = {};
     if ('title' in input) data.title = this.requireTitle(input.title);
@@ -156,10 +192,68 @@ export class TasksService {
       throw this.validationError('수정할 Task 정보를 입력해 주세요.');
     }
 
-    return this.prisma.task.update({
-      where: { id: taskId },
-      data,
-      select: TASK_FIELDS,
+    return this.prisma.$transaction(async (tx) => {
+      const task = await tx.task.update({
+        where: { id: taskId },
+        data,
+        select: TASK_FIELDS,
+      });
+      if (task.parentId && task.parentId !== current.parentId) {
+        await this.syncAncestorStatuses(tx, task.parentId, task.status);
+      }
+      return task;
+    });
+  }
+
+  /**
+   * Task 상태를 바꾼다.
+   * - ALLOWED_STATUS_TRANSITIONS에 없는 전이는 거부한다.
+   * - 하위 Task가 모두 DONE이어야 DONE으로 바꿀 수 있다.
+   * - 변경 결과를 상위 Task에 반영한다 (syncAncestorStatuses 참고).
+   * 같은 상태로 바꾸는 요청은 아무것도 바꾸지 않고 현재 값을 돌려준다 (재시도에 안전하도록).
+   */
+  async updateStatus(
+    projectId: string,
+    taskId: string,
+    input: UpdateTaskStatusDto,
+    userId: string,
+  ): Promise<TaskStatusUpdateResult> {
+    await this.projectAccess.requireMember(projectId, userId);
+    const status = input?.status;
+    if (!Object.values(TaskStatus).includes(status)) {
+      throw this.validationError('상태는 NOT_STARTED, IN_PROGRESS, DONE 중 하나여야 합니다.');
+    }
+
+    const current = await this.findTaskOrThrow(projectId, taskId);
+    if (current.status === status) return { task: current, changedAncestors: [] };
+
+    if (!ALLOWED_STATUS_TRANSITIONS[current.status].includes(status)) {
+      throw new BadRequestException({
+        errorCode: ErrorCode.TASK_INVALID_STATUS_TRANSITION,
+        message: `${current.status}에서 ${status}(으)로 상태를 바꿀 수 없습니다.`,
+      });
+    }
+
+    if (status === TaskStatus.DONE) {
+      const unfinishedChildren = await this.prisma.task.count({
+        where: { parentId: taskId, status: { not: TaskStatus.DONE } },
+      });
+      if (unfinishedChildren > 0) {
+        throw new ConflictException({
+          errorCode: ErrorCode.TASK_CHILDREN_NOT_DONE,
+          message: `완료되지 않은 하위 Task가 ${unfinishedChildren}개 있습니다.`,
+        });
+      }
+    }
+
+    return this.prisma.$transaction(async (tx) => {
+      const task = await tx.task.update({
+        where: { id: taskId },
+        data: { status },
+        select: TASK_FIELDS,
+      });
+      const changedAncestors = await this.syncAncestorStatuses(tx, task.parentId, status);
+      return { task, changedAncestors };
     });
   }
 
@@ -187,6 +281,44 @@ export class TasksService {
     });
 
     return { id: taskId, deletedCount };
+  }
+
+  /**
+   * 하위 Task의 상태가 정해진 뒤 부모 쪽으로 올라가며 상태를 맞춘다.
+   * - 하위에 시작된 일이 생기면 NOT_STARTED 부모는 IN_PROGRESS가 된다.
+   * - 하위에 완료되지 않은 일이 생기면 DONE 부모는 IN_PROGRESS로 다시 열린다.
+   * 하위가 모두 끝나도 부모를 자동으로 DONE 처리하지는 않는다. 완료 판단은 사람이 하고,
+   * Issue/PR 기반 진행률(progressRate)은 팀원 B의 계산 로직이 따로 반영한다.
+   */
+  private async syncAncestorStatuses(
+    tx: TaskClient,
+    parentId: string | null,
+    childStatus: TaskStatus,
+  ): Promise<TaskStatusChange[]> {
+    const changed: TaskStatusChange[] = [];
+    let currentId = parentId;
+    let status = childStatus;
+
+    while (currentId && changed.length < MAX_TASK_TREE_DEPTH) {
+      const parent: { id: string; parentId: string | null; status: TaskStatus } | null =
+        await tx.task.findUnique({
+          where: { id: currentId },
+          select: { id: true, parentId: true, status: true },
+        });
+      if (!parent) break;
+
+      const shouldStart =
+        parent.status === TaskStatus.NOT_STARTED && status !== TaskStatus.NOT_STARTED;
+      const shouldReopen = parent.status === TaskStatus.DONE && status !== TaskStatus.DONE;
+      if (!shouldStart && !shouldReopen) break;
+
+      await tx.task.update({ where: { id: parent.id }, data: { status: TaskStatus.IN_PROGRESS } });
+      changed.push({ id: parent.id, status: TaskStatus.IN_PROGRESS });
+      currentId = parent.parentId;
+      status = TaskStatus.IN_PROGRESS;
+    }
+
+    return changed;
   }
 
   /**

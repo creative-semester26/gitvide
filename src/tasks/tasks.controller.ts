@@ -2,7 +2,7 @@ import { Body, Controller, Delete, Get, Param, Patch, Post, UseGuards } from '@n
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { AuthenticatedUser } from '../auth/jwt-payload';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
-import { CreateTaskDto, UpdateTaskDto } from './dto/task.dto';
+import { CreateTaskDto, UpdateTaskDto, UpdateTaskStatusDto } from './dto/task.dto';
 import { TasksService } from './tasks.service';
 
 @Controller('projects/:projectId/tasks')
@@ -41,6 +41,16 @@ export class TasksController {
     @CurrentUser() user: AuthenticatedUser,
   ) {
     return this.tasksService.update(projectId, taskId, body, user.userId);
+  }
+
+  @Patch(':taskId/status')
+  updateStatus(
+    @Param('projectId') projectId: string,
+    @Param('taskId') taskId: string,
+    @Body() body: UpdateTaskStatusDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.tasksService.updateStatus(projectId, taskId, body, user.userId);
   }
 
   @Delete(':taskId')
