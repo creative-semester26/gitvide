@@ -2,6 +2,7 @@ import { Task } from '@prisma/client';
 import { TaskNode } from '../ai/ai.service';
 import { ErrorCode } from '../common/constants/error-code';
 import { PrismaService } from '../prisma/prisma.service';
+import { ProjectAccessService } from '../project-access/project-access.service';
 import { TasksService } from './tasks.service';
 
 const taskFixture = (overrides: Partial<Task> = {}): Task =>
@@ -34,7 +35,10 @@ describe('TasksService', () => {
       $transaction: jest.fn((callback: (tx: unknown) => Promise<unknown>) => callback(prisma)),
     };
 
-    service = new TasksService(prisma as unknown as PrismaService);
+    service = new TasksService(
+      prisma as unknown as PrismaService,
+      {} as ProjectAccessService,
+    );
   });
 
   describe('createTaskTree', () => {
