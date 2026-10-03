@@ -12,6 +12,7 @@ import { AvatarFallbackCircle } from "@/components/avatar-fallback-circle";
 import { describeApiError } from "@/lib/api-error-messages";
 import { formatRelativeTime } from "@/lib/format-time";
 import { githubApi } from "@/lib/services/github";
+import { session } from "@/lib/session";
 import type { RepoLink, Repository } from "@/lib/domains/github";
 import { cn } from "@/lib/utils";
 
@@ -23,6 +24,8 @@ export default function GithubConnectPage({
   const [repositories, setRepositories] = useState<Repository[] | null>(null);
   const [repoLink, setRepoLink] = useState<RepoLink | null>(null);
   const [pending, setPending] = useState(false);
+  // session.get()은 sessionStorage를 읽는 동기 함수라 effect 없이 초기값으로 바로 쓸 수 있다.
+  const [userName] = useState(() => session.get()?.name ?? "사용자");
 
   useEffect(() => {
     let cancelled = false;
@@ -79,7 +82,7 @@ export default function GithubConnectPage({
       <div className="mb-6 flex items-center gap-3 rounded-md border border-border bg-card px-4 py-3">
         <AvatarFallbackCircle label="나" className="h-9 w-9" />
         <div>
-          <p className="text-sm font-medium text-foreground">testuser</p>
+          <p className="text-sm font-medium text-foreground">{userName}</p>
           <p className="text-xs text-muted-foreground">GitHub 계정 연동됨</p>
         </div>
       </div>

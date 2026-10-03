@@ -61,6 +61,12 @@ export const handlers = [
     return ok({ accessToken: "mock-access-token" });
   }),
 
+  // 서버 세션/토큰 무효화는 팀원 A 담당. 화면이 로그아웃 흐름을 탈 수 있도록
+  // 항상 성공하는 목업만 둔다.
+  http.post("*/api/auth/logout", async () => {
+    return ok(null);
+  }),
+
   // --- Projects ---
   http.get("*/api/projects", () => {
     return ok(db.projects.list());
@@ -82,6 +88,26 @@ export const handlers = [
     const project = db.projects.get(params.id as string);
     if (!project) return fail("PROJECT_NOT_FOUND", "프로젝트를 찾을 수 없어요", 404);
     return ok(project);
+  }),
+
+  http.patch("*/api/projects/:id", async ({ params, request }) => {
+    const projectId = params.id as string;
+    const body = (await request.json()) as { name?: string; description?: string };
+    if (body.name !== undefined && !body.name.trim()) {
+      return fail("VALIDATION_ERROR", "프로젝트 이름을 입력해주세요");
+    }
+    const patch: { name?: string; description?: string } = {};
+    if (body.name !== undefined) patch.name = body.name.trim();
+    if (body.description !== undefined) patch.description = body.description.trim();
+    const project = db.projects.update(projectId, patch);
+    if (!project) return fail("PROJECT_NOT_FOUND", "프로젝트를 찾을 수 없어요", 404);
+    return ok(project, "프로젝트를 수정했어요");
+  }),
+
+  http.delete("*/api/projects/:id", ({ params }) => {
+    const removed = db.projects.remove(params.id as string);
+    if (!removed) return fail("PROJECT_NOT_FOUND", "프로젝트를 찾을 수 없어요", 404);
+    return ok(null, "프로젝트를 삭제했어요");
   }),
 
   // 진행률 조회 (B 명세 ⑨). Dashboard는 프론트 계산 대신 이 값을 사용한다.
