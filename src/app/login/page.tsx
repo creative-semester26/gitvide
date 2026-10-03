@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { describeApiError } from "@/lib/api-error-messages";
 import { authApi } from "@/lib/services/auth";
+import { session } from "@/lib/session";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -18,7 +19,8 @@ export default function LoginPage() {
     setError(null);
     setIsLoading(true);
     try {
-      await authApi.login();
+      const { user } = await authApi.login();
+      session.set(user);
       router.push("/projects");
     } catch (err) {
       setError(describeApiError(err, "로그인에 실패했습니다. 다시 시도해주세요."));

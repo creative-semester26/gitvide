@@ -37,6 +37,14 @@ export const projectApi = {
     return apiPost<Project>("/api/projects", input);
   },
 
+  update(projectId: string, patch: Partial<{ name: string; description: string }>) {
+    return apiPatch<Project>(`/api/projects/${projectId}`, patch);
+  },
+
+  remove(projectId: string) {
+    return apiDelete<null>(`/api/projects/${projectId}`);
+  },
+
   /** 담당 건수·완료율은 서버가 Task 데이터에서 산출해 내려준다. */
   members(projectId: string) {
     return apiGet<MemberProgress[]>(`/api/projects/${projectId}/members`);

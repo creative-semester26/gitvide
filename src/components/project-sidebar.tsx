@@ -3,18 +3,21 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import {
   LayoutDashboard,
   ListTree,
   GitBranch,
   GitPullRequest,
+  Settings,
   LogOut,
   Menu,
   X,
 } from "lucide-react";
 import { AvatarFallbackCircle } from "@/components/avatar-fallback-circle";
+import { authApi } from "@/lib/services/auth";
 import { projectApi } from "@/lib/services/project";
+import { session } from "@/lib/session";
 import { cn } from "@/lib/utils";
 
 function NavItem({
@@ -52,11 +55,15 @@ function SidebarContent({
   projectName,
   pathname,
   onNavigate,
+  userName,
+  onLogout,
 }: {
   projectId: string;
   projectName: string;
   pathname: string | null;
   onNavigate: () => void;
+  userName: string;
+  onLogout: () => void;
 }) {
   const navItems = [
     {
@@ -78,6 +85,11 @@ function SidebarContent({
       href: `/projects/${projectId}/github/issues`,
       label: "Issue / PR",
       icon: GitPullRequest,
+    },
+    {
+      href: `/projects/${projectId}/settings`,
+      label: "설정",
+      icon: Settings,
     },
   ];
 
@@ -123,11 +135,12 @@ function SidebarContent({
       <div className="flex items-center gap-3 border-t border-border px-4 py-4">
         <AvatarFallbackCircle label="나" className="h-8 w-8" />
         <div className="min-w-0 flex-1">
-          <p className="truncate text-sm text-foreground">testuser</p>
+          <p className="truncate text-sm text-foreground">{userName}</p>
           <p className="truncate text-xs text-muted-foreground">GitHub 연동됨</p>
         </div>
         <button
           type="button"
+          onClick={onLogout}
           className="text-muted-foreground hover:text-foreground"
           aria-label="로그아웃"
         >
@@ -139,9 +152,12 @@ function SidebarContent({
 }
 
 export function ProjectSidebar({ projectId }: { projectId: string }) {
+  const router = useRouter();
   const pathname = usePathname();
   const [isOpen, setIsOpen] = useState(false);
   const [projectName, setProjectName] = useState("프로젝트");
+  // session.get()은 sessionStorage를 읽는 동기 함수라 effect 없이 초기값으로 바로 쓸 수 있다.
+  const [userName] = useState(() => session.get()?.name ?? "사용자");
 
   useEffect(() => {
     let cancelled = false;
@@ -157,6 +173,17 @@ export function ProjectSidebar({ projectId }: { projectId: string }) {
       cancelled = true;
     };
   }, [projectId]);
+
+  async function handleLogout() {
+    try {
+      await authApi.logout();
+    } finally {
+      // 서버 로그아웃이 실패해도 클라이언트 세션은 지워 로그인 화면으로 보낸다.
+      // 토큰이 이미 무효한 상태로 화면만 남는 것보다, 다시 로그인하게 하는 쪽이 안전하다.
+      session.clear();
+      router.push("/login");
+    }
+  }
 
   return (
     <>
@@ -182,6 +209,8 @@ export function ProjectSidebar({ projectId }: { projectId: string }) {
           projectName={projectName}
           pathname={pathname}
           onNavigate={() => {}}
+          userName={userName}
+          onLogout={handleLogout}
         />
       </aside>
 
@@ -210,6 +239,8 @@ export function ProjectSidebar({ projectId }: { projectId: string }) {
                 projectName={projectName}
                 pathname={pathname}
                 onNavigate={() => setIsOpen(false)}
+                userName={userName}
+                onLogout={handleLogout}
               />
             </div>
           </aside>
