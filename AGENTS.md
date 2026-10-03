@@ -44,7 +44,7 @@ C(Frontend·Dashboard 및 핵심 화면), D(Frontend·UI/UX 및 GitHub 연동 �
 - `src/components/` — 프로젝트 공용 컴포넌트 (사이드바, 상태 뱃지, Task Tree 등)
 - `src/components/charts/` — Chart.js 래퍼
 - `src/lib/mock-data.ts` — 화면 목 데이터. `src/lib/task-tree.ts` — Task 트리 변환/집계 순수 함수
-- `docs/` — PRD, 로드맵, 와이어프레임, 주간 보고서, 발표 템플릿
+- `docs/` — PRD, 로드맵, 와이어프레임, 발표 템플릿
 
 ## docs/ 최신화 규칙
 
