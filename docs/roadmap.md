@@ -72,7 +72,7 @@ GitHub를 쓰는 소규모 개발팀을 위한 AI Task 분해 + 진행도 자동
 |---|---|
 | A | Task CRUD API 설계 및 구현<br>Task 상태 관리 로직 구현<br>팀원 B와 GitHub 연동 분담 |
 | B | Task Tree 데이터 구조 설계<br>AI 분해 결과 → Task Tree 파싱<br>Task-Issue 매핑 로직 설계 |
-| C | ✅ Task Tree UI 구현 (트리 렌더링, 접기/펼치기)<br>✅ Task 상태 시각적 구분 표시 |
+| C | ✅ Task Tree UI 구현 (트리 렌더링, 접기/펼치기)<br>✅ Task 상태 시각적 구분 표시<br>🆕 ✅ Task Tree를 팀원 A 실제 Task API 계약으로 전환 (상태 전용 API · 전이 규칙 · 상위 자동 반영)<br>🆕 ✅ 역할(myRole)별 수정·삭제 노출 제어<br>🆕 ✅ 팀원별 현황 데이터 출처 확정 (Task 담당자 기준 프론트 산출) |
 | D | ✅ Issue / PR 조회 화면 구현<br>✅ 상태별 필터 UI 구현<br>✅ Task-Issue 매핑 선택 UI 구현 |
 
 ### 6주차 · 개발 1
@@ -90,7 +90,7 @@ GitHub를 쓰는 소규모 개발팀을 위한 AI Task 분해 + 진행도 자동
 |---|---|
 | A | 백엔드 API 전체 통합 점검<br>프론트 연동 지원<br>API 응답 형식 최종 정리 |
 | B | Task-Issue/PR 매핑 API 완성<br>진행률 계산 알고리즘 구현<br>Dashboard 데이터 제공 API |
-| C | ✅ Task Tree ↔ 백엔드 API 연동 (목업)<br>✅ AI 분해 결과 흐름 전체 연결<br>✅ 진행률 데이터 연동 테스트<br>🆕 ⬜ 실 API 전환 · 재검증: 프로젝트 · Task CRUD · AI 분해 · 진행률 |
+| C | ✅ Task Tree ↔ 백엔드 API 연동 (목업)<br>✅ AI 분해 결과 흐름 전체 연결<br>✅ 진행률 데이터 연동 테스트<br>🆕 🟡 실 API 전환 · 재검증: 프로젝트 · Task CRUD · AI 분해 · 진행률 |
 | D | ✅ GitHub 연동 화면 ↔ API 연동 (목업)<br>✅ 매핑 UI 실제 데이터 연결<br>🟡 전체 화면 인터랙션 QA (클릭·전환·피드백 UI 일관성 점검)<br>🆕 ⬜ 실 API 전환 · 재검증: 로그인 · Repository 연결 · Issue/PR 조회 · 매핑 |
 
 ### 8주차 · 중간점검
@@ -145,6 +145,7 @@ GitHub를 쓰는 소규모 개발팀을 위한 AI Task 분해 + 진행도 자동
 표의 🟡와 (목업), 계획과 순서가 달라진 항목에 대한 설명이다.
 
 - **4주차 인증 분담:** 로그인 이후 토큰 처리(Access 토큰 보관·Bearer 헤더·만료 시 재발급·`/auth/callback`)는 팀원 C의 공통 API 계층에서 구현했다. 팀원 D는 로그인 화면(`/auth/github` 이동, `/login?error=` 표시)을 맡아 중복을 피한다. AI Task 생성은 즉시 저장 방식으로 확정되었다(`docs/api-requirements-frontend.md` 8절).
+- **7주차 C · 실 API 전환 🟡:** 프로젝트·멤버·Task CRUD·상태 변경은 5주차에 로컬 실제 백엔드로 확인했다(`docs/api-requirements-frontend.md` 9-3). AI 분해는 OpenAI 키가 필요해, 진행률은 팀원 B의 API가 아직 없어 남아 있다.
 - **(목업) 항목:** 실제 GitHub OAuth·백엔드 연동이 아니라 MSW 목 API 기준의 완료다. 실제 API가 나오면 서비스 계층(`src/lib/services/*`)만 교체하면 되도록 미리 분리해 뒀다.
 - **실 API 전환 · 재검증 (7·9주차 C·D):** 목업 기준 연동을 팀원 A·B의 실제 API로 바꾸고 다시 확인하는 작업이다. 주차는 해당 백엔드 API가 계획상 완성되는 시점(7주차: 매핑 · 진행률, 9주차: Dashboard · 동기화)에 맞췄고, 실제 제공 시점에 따라 앞뒤로 움직인다. 이 작업을 따로 잡아두지 않으면 C·D의 마무리 작업과 겹친다. 재작업을 줄이려면 그 전에 미확정 계약(명세에 없어 프론트가 요청할 엔드포인트 3건, `docs/api-requirements-frontend.md`의 [확정 필요] 항목, AI 분해 저장 시점)을 정리한다.
 - **6주차 D · 공통 컴포넌트 마무리 🟡:** `Skeleton`은 전 화면에 적용됐고 에러는 토스트로 일관되게 처리한다. 다만 공용 `EmptyState` 컴포넌트는 `/projects` 목록 화면에만 쓰이고, Task Tree·Dashboard의 빈 상태는 각자 임시 문구로 처리 중이다.
@@ -179,3 +180,8 @@ GitHub를 쓰는 소규모 개발팀을 위한 AI Task 분해 + 진행도 자동
   - C의 확인 화면은 목업으로 먼저 만들고(10주차), D의 진입 버튼은 확인 화면이 나온 뒤 붙인다(11주차). A는 기존 API로 충분해 추가 작업이 없다.
   - README와 Issue가 충분한 레포에서 결과가 좋으므로, B의 시연 데이터 준비에 그런 시연용 레포를 포함한다.
 - **채택 후보로 남긴 것:** Task 의존 관계, 마감일 기준 완료 예측은 8주차에 채택 여부를 정한다. 학기 이후로 미룬 아이디어(기여 기록, 여러 Repository 연결, AI 분해 개선)와 백엔드 개선 아이디어는 `docs/future-ideas.md`에 있다.
+
+### 2026-10-03 (5주차 작업 반영)
+
+- **5주차 C 항목 추가 (🆕 ✅):** 계획된 Task Tree UI 항목은 2주차에 끝나 있어, 4주차 보고서의 다음 주 계획대로 팀원 A의 Task API(5주차 완성)에 맞춘 실제 API 전환, 역할별 권한 표시, 팀원별 현황 데이터 출처 확정을 진행했다.
+- **7주차 C 실 API 전환을 🟡로:** 위 작업 중 프로젝트·Task 부분을 로컬 실서버로 먼저 확인했다. 남은 것은 AI 분해·진행률.
