@@ -22,6 +22,7 @@ import { githubApi } from "@/lib/services/github";
 import { projectApi } from "@/lib/services/project";
 import { githubItemKey, type GithubItem, type TaskGithubLink } from "@/lib/domains/github";
 import type { FlatTask } from "@/lib/domains/task";
+import { flattenTaskTree } from "@/lib/task-tree";
 
 const filterTabs = ["전체", "open", "closed", "merged"] as const;
 
@@ -53,7 +54,8 @@ export default function GithubIssuesPage({
         if (cancelled) return;
         setItems([...issues, ...pulls]);
         setLinks(linkData);
-        setAllTasks(taskData);
+        // Task API는 트리로 응답하므로 하위 Task까지 매핑 대상에 넣으려면 펼쳐야 한다.
+        setAllTasks(flattenTaskTree(taskData));
       })
       .catch((err) => {
         if (cancelled) return;

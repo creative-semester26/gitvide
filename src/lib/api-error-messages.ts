@@ -28,10 +28,15 @@ export const API_ERROR_MESSAGES: Record<string, string> = {
   PROJECT_MEMBER_NOT_FOUND: "프로젝트 멤버를 찾을 수 없어요",
   PROJECT_MEMBER_ALREADY_EXISTS: "이미 프로젝트에 참여 중인 사용자예요",
   INVALID_MEMBER_ROLE: "멤버 역할은 관리자 또는 멤버만 지정할 수 있어요",
+  // Task (팀원 A 5주차 docs/api-tasks.md). AI 생성과 직접 추가·이동 모두 같은 깊이 제한을 쓴다.
   TASK_NOT_FOUND: "Task를 찾을 수 없어요",
+  TASK_TREE_TOO_DEEP: "Task는 최대 5단계까지만 만들 수 있어요",
+  TASK_PARENT_INVALID: "그 위치로는 Task를 옮길 수 없어요",
+  TASK_ASSIGNEE_NOT_MEMBER: "프로젝트 멤버만 담당자로 지정할 수 있어요",
+  TASK_INVALID_STATUS_TRANSITION: "완료된 Task는 미시작으로 되돌릴 수 없어요. 진행 중으로 다시 열어주세요",
+  TASK_CHILDREN_NOT_DONE: "하위 Task가 모두 완료되어야 완료로 바꿀 수 있어요",
   // AI Task 생성 (팀원 B)
   AI_RATE_LIMIT_EXCEEDED: "AI 호출 한도를 초과했어요. 1분 정도 뒤에 다시 시도해주세요",
-  TASK_TREE_TOO_DEEP: "AI가 너무 깊은 Task 구조를 만들었어요. 다시 시도해주세요",
   // GitHub 연동 (팀원 B 3주차 명세 — 백엔드 구현 전이라 코드명이 바뀔 수 있음)
   GITHUB_API_ERROR: "GitHub 요청에 실패했어요. 잠시 후 다시 시도해주세요",
   GITHUB_TOKEN_INVALID: "GitHub 연동이 만료되었어요. 다시 연결해주세요",

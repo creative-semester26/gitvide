@@ -9,6 +9,7 @@ import { Progress } from "@/components/ui/progress";
 import { Skeleton } from "@/components/ui/skeleton";
 import { EmptyState } from "@/components/empty-state";
 import { projectApi } from "@/lib/services/project";
+import { MEMBER_ROLE_LABEL } from "@/lib/domains/member";
 import type { Project } from "@/lib/domains/project";
 
 export default function ProjectsPage() {
@@ -67,18 +68,22 @@ export default function ProjectsPage() {
               <CardContent className="flex flex-1 flex-col gap-4">
                 <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
                   <Users className="h-3.5 w-3.5" />
-                  팀원 {project.memberCount}명
+                  팀원 {project.memberCount}명 · 내 역할{" "}
+                  {MEMBER_ROLE_LABEL[project.myRole]}
                 </div>
 
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="text-muted-foreground">전체 진행률</span>
-                    <span className="font-medium text-primary">
-                      {project.progress}%
-                    </span>
+                {/* 실제 프로젝트 응답에는 진행률이 없다. 팀원 B의 진행률 API 연동 전까지는 값이 있을 때만 그린다. */}
+                {project.progress !== undefined && (
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="text-muted-foreground">전체 진행률</span>
+                      <span className="font-medium text-primary">
+                        {project.progress}%
+                      </span>
+                    </div>
+                    <Progress value={project.progress} />
                   </div>
-                  <Progress value={project.progress} />
-                </div>
+                )}
 
                 <Button
                   render={<Link href={`/projects/${project.id}/dashboard`} />}

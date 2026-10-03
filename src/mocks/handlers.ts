@@ -1,7 +1,9 @@
 import { http } from "msw";
-import { db } from "@/mocks/db";
+import { db, MockApiError } from "@/mocks/db";
 import { ok, fail } from "@/mocks/response";
 import type { GithubItem, GithubItemType } from "@/lib/domains/github";
+import type { MemberRole } from "@/lib/domains/member";
+import type { Project } from "@/lib/domains/project";
 import type { GeneratedTaskNode, TaskStatus } from "@/lib/domains/task";
 
 /**
@@ -45,6 +47,32 @@ function filterItems(
   });
 }
 
+/** db가 던진 서버 규칙 위반을 공통 실패 응답으로 바꾼다. */
+function handle(run: () => Response): Response {
+  try {
+    return run();
+  } catch (error) {
+    if (error instanceof MockApiError) return fail(error.code, error.message, error.status);
+    throw error;
+  }
+}
+
+/**
+ * 프로젝트 존재와 내 역할을 확인한다(서버 ProjectAccessService). 목업에서는 프로젝트마다
+ * 정해 둔 myRole이 곧 내 역할이다. 역할이 모자라면 서버와 같은 코드로 거부한다.
+ */
+function requireRole(projectId: string, allowed?: MemberRole[]): Project {
+  const project = db.projects.get(projectId);
+  if (!project) throw new MockApiError("PROJECT_NOT_FOUND", "프로젝트를 찾을 수 없습니다.", 404);
+  if (allowed && !allowed.includes(project.myRole)) {
+    if (allowed.length === 1 && allowed[0] === "OWNER") {
+      throw new MockApiError("PROJECT_OWNER_REQUIRED", "프로젝트 소유자만 할 수 있습니다.", 403);
+    }
+    throw new MockApiError("PROJECT_ACCESS_DENIED", "프로젝트 관리자 권한이 필요합니다.", 403);
+  }
+  return project;
+}
+
 export const handlers = [
   // --- Auth ---
   // 실제 GitHub OAuth 연동은 팀원 A 담당. 화면이 로그인 이후 흐름으로 넘어갈 수 있도록
@@ -65,6 +93,19 @@ export const handlers = [
   // 항상 성공하는 목업만 둔다.
   http.post("*/api/auth/logout", async () => {
     return ok(null);
+  }),
+
+  // GET /users/me (팀원 A). 목업 로그인 사용자와 같은 이름을 준다.
+  http.get("*/api/users/me", () => {
+    return ok({
+      id: "u0",
+      githubId: "1000",
+      githubLogin: "testuser",
+      name: "testuser",
+      profileUrl: null as string | null,
+      githubConnected: true,
+      createdAt: "2026-09-28T00:00:00.000Z",
+    });
   }),
 
   // --- Projects ---
@@ -90,24 +131,33 @@ export const handlers = [
     return ok(project);
   }),
 
+  // 수정은 OWNER·ADMIN. 서버처럼 응답에 myRole·memberCount가 없다(화면이 기존 값에 덮어쓴다).
   http.patch("*/api/projects/:id", async ({ params, request }) => {
     const projectId = params.id as string;
     const body = (await request.json()) as { name?: string; description?: string };
-    if (body.name !== undefined && !body.name.trim()) {
-      return fail("VALIDATION_ERROR", "프로젝트 이름을 입력해주세요");
-    }
-    const patch: { name?: string; description?: string } = {};
-    if (body.name !== undefined) patch.name = body.name.trim();
-    if (body.description !== undefined) patch.description = body.description.trim();
-    const project = db.projects.update(projectId, patch);
-    if (!project) return fail("PROJECT_NOT_FOUND", "프로젝트를 찾을 수 없어요", 404);
-    return ok(project, "프로젝트를 수정했어요");
+    return handle(() => {
+      requireRole(projectId, ["OWNER", "ADMIN"]);
+      if (body.name !== undefined && !body.name.trim()) {
+        return fail("VALIDATION_ERROR", "프로젝트 이름을 입력해주세요");
+      }
+      const patch: { name?: string; description?: string } = {};
+      if (body.name !== undefined) patch.name = body.name.trim();
+      if (body.description !== undefined) patch.description = body.description.trim();
+      const project = db.projects.update(projectId, patch)!;
+      // eslint-disable-next-line @typescript-eslint/no-unused-vars
+      const { myRole, memberCount, taskCount, progress, ...fields } = project;
+      return ok(fields, "프로젝트를 수정했어요");
+    });
   }),
 
+  // 삭제는 OWNER만.
   http.delete("*/api/projects/:id", ({ params }) => {
-    const removed = db.projects.remove(params.id as string);
-    if (!removed) return fail("PROJECT_NOT_FOUND", "프로젝트를 찾을 수 없어요", 404);
-    return ok(null, "프로젝트를 삭제했어요");
+    const projectId = params.id as string;
+    return handle(() => {
+      requireRole(projectId, ["OWNER"]);
+      db.projects.remove(projectId);
+      return ok({ id: projectId }, "프로젝트를 삭제했어요");
+    });
   }),
 
   // 진행률 조회 (B 명세 ⑨). Dashboard는 프론트 계산 대신 이 값을 사용한다.
@@ -119,48 +169,78 @@ export const handlers = [
     return ok(db.projects.progress(projectId));
   }),
 
-  // --- Tasks ---
-  // Task CRUD 경로는 팀원 A 담당이며 아직 확정 전이라 기존 경로를 유지한다.
+  // --- Tasks (팀원 A docs/api-tasks.md, 5주차) ---
+  // 규칙(전이 표·하위 완료·깊이·순환·상위 자동 반영)은 db.tasks가 서버와 같게 검사한다.
   http.get("*/api/projects/:id/tasks", ({ params }) => {
-    return ok(db.tasks.listFlat(params.id as string));
+    const projectId = params.id as string;
+    return handle(() => {
+      requireRole(projectId);
+      return ok(db.tasks.tree(projectId));
+    });
   }),
 
   http.post("*/api/projects/:id/tasks", async ({ params, request }) => {
     const projectId = params.id as string;
     const body = (await request.json()) as {
       title?: string;
-      assignee?: string;
-      status?: TaskStatus;
       parentId?: string | null;
-      linkedIssue?: string;
+      assigneeId?: string | null;
     };
-    if (!body.title?.trim()) {
-      return fail("VALIDATION_ERROR", "Task 제목을 입력해주세요");
-    }
-    const task = db.tasks.create(projectId, {
-      title: body.title.trim(),
-      assignee: body.assignee ?? "",
-      status: body.status,
-      parentId: body.parentId ?? null,
-      linkedIssue: body.linkedIssue,
+    return handle(() => {
+      requireRole(projectId);
+      const task = db.tasks.create(projectId, {
+        title: body.title ?? "",
+        parentId: body.parentId,
+        assigneeId: body.assigneeId,
+      });
+      return ok(task, "Task를 추가했어요");
     });
-    return ok(task, "Task를 추가했어요");
+  }),
+
+  http.get("*/api/projects/:id/tasks/:taskId", ({ params }) => {
+    const projectId = params.id as string;
+    const taskId = params.taskId as string;
+    return handle(() => {
+      requireRole(projectId);
+      const task = db.tasks.get(projectId, taskId);
+      if (!task) return fail("TASK_NOT_FOUND", "Task를 찾을 수 없습니다.", 404);
+      return ok(task);
+    });
   }),
 
   http.patch("*/api/projects/:id/tasks/:taskId", async ({ params, request }) => {
     const projectId = params.id as string;
     const taskId = params.taskId as string;
-    const patch = (await request.json()) as Record<string, unknown>;
-    const task = db.tasks.update(projectId, taskId, patch);
-    if (!task) return fail("TASK_NOT_FOUND", "Task를 찾을 수 없어요", 404);
-    return ok(task, "Task를 수정했어요");
+    const patch = (await request.json()) as {
+      title?: string;
+      parentId?: string | null;
+      assigneeId?: string | null;
+    };
+    return handle(() => {
+      requireRole(projectId);
+      return ok(db.tasks.update(projectId, taskId, patch), "Task를 수정했어요");
+    });
   }),
 
+  http.patch("*/api/projects/:id/tasks/:taskId/status", async ({ params, request }) => {
+    const projectId = params.id as string;
+    const taskId = params.taskId as string;
+    const body = (await request.json()) as { status?: TaskStatus };
+    return handle(() => {
+      requireRole(projectId);
+      return ok(db.tasks.updateStatus(projectId, taskId, body.status as TaskStatus));
+    });
+  }),
+
+  // 삭제는 OWNER·ADMIN만(MEMBER는 403 PROJECT_ACCESS_DENIED).
   http.delete("*/api/projects/:id/tasks/:taskId", ({ params }) => {
     const projectId = params.id as string;
     const taskId = params.taskId as string;
-    db.tasks.remove(projectId, taskId);
-    return ok(null, "Task를 삭제했어요");
+    return handle(() => {
+      requireRole(projectId, ["OWNER", "ADMIN"]);
+      const deletedCount = db.tasks.remove(projectId, taskId);
+      return ok({ id: taskId, deletedCount }, "Task를 삭제했어요");
+    });
   }),
 
   // AI Task 생성 (팀원 B 구현 기준, 4주차 확정). 호출 즉시 트리 전체를 저장하고
@@ -175,25 +255,21 @@ export const handlers = [
       return fail("PROJECT_NOT_FOUND", "프로젝트를 찾을 수 없어요", 404);
     }
     const save = (node: GeneratedTaskNode, parentId: string | null) => {
-      const task = db.tasks.create(projectId, { title: node.title, assignee: "", parentId });
+      const task = db.tasks.create(projectId, { title: node.title, parentId });
       node.children.forEach((child) => save(child, task.id));
     };
     mockGeneratedTasks.forEach((node) => save(node, null));
     return ok({ tasks: mockGeneratedTasks });
   }),
 
-  // --- Members ---
-  // 현재 팀 구성은 프로젝트와 무관하게 고정 4인이므로 프로젝트 비종속 경로로도 제공한다.
-  http.get("*/api/members", () => {
-    return ok(db.members.list());
-  }),
-
+  // --- Members (팀원 A) ---
+  // 역할·공개 프로필만 준다. 담당 건수·완료율은 화면이 Task에서 산출한다(5주차 확정).
   http.get("*/api/projects/:id/members", ({ params }) => {
     const projectId = params.id as string;
-    if (!db.projects.get(projectId)) {
-      return fail("PROJECT_NOT_FOUND", "프로젝트를 찾을 수 없어요", 404);
-    }
-    return ok(db.members.listByProject(projectId));
+    return handle(() => {
+      requireRole(projectId);
+      return ok(db.members.list());
+    });
   }),
 
   // --- GitHub (B 명세 ①~⑧, ⑥은 명세 문서에서 확인 불가 — 팀원 B에게 확인 필요) ---

@@ -269,8 +269,8 @@ describe("Access 토큰 재발급", () => {
 });
 
 /**
- * 백엔드 ErrorCode enum(backend/src/common/constants/error-code.ts, 4주차 main +
- * feat/project-management 기준). 백엔드에 코드가 추가되면 이 목록도 함께 갱신한다.
+ * 백엔드 ErrorCode enum(backend/src/common/constants/error-code.ts, 5주차 main 33fe1de 기준 —
+ * 팀원 A의 Task CRUD·상태 전이 PR #3 병합 후). 백엔드에 코드가 추가되면 이 목록도 함께 갱신한다.
  */
 const BACKEND_ERROR_CODES = [
   "VALIDATION_ERROR",
@@ -294,6 +294,10 @@ const BACKEND_ERROR_CODES = [
   "INVALID_MEMBER_ROLE",
   "TASK_NOT_FOUND",
   "TASK_TREE_TOO_DEEP",
+  "TASK_PARENT_INVALID",
+  "TASK_ASSIGNEE_NOT_MEMBER",
+  "TASK_INVALID_STATUS_TRANSITION",
+  "TASK_CHILDREN_NOT_DONE",
   "AI_RATE_LIMIT_EXCEEDED",
   "INTERNAL_SERVER_ERROR",
 ];

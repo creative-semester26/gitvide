@@ -32,9 +32,9 @@ function readChartTokens(): ChartTokens {
     strongText: token(styles, "--foreground", "#ffffff"),
     surface: token(styles, "--card", "#0f0f0f"),
     status: {
-      미시작: token(styles, "--muted-foreground", "#6b7280"),
-      "진행 중": token(styles, "--warning", "#facc15"),
-      완료: token(styles, "--chart-1", "#4ade80"),
+      NOT_STARTED: token(styles, "--muted-foreground", "#6b7280"),
+      IN_PROGRESS: token(styles, "--warning", "#facc15"),
+      DONE: token(styles, "--chart-1", "#4ade80"),
     },
   };
 }

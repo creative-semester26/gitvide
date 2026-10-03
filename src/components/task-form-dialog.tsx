@@ -20,44 +20,37 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { memberApi } from "@/lib/services/member";
-import type { Task, TaskStatus } from "@/lib/domains/task";
+import { projectApi } from "@/lib/services/project";
+import type { Task } from "@/lib/domains/task";
 import type { Member } from "@/lib/domains/member";
 
-const statusOptions: TaskStatus[] = ["미시작", "진행 중", "완료"];
+/** Select는 null 값을 고를 수 없어 "담당자 없음"을 이 값으로 표현한다. */
+const NO_ASSIGNEE = "__none__";
 
+/**
+ * 제목과 담당자만 받는다. 상태는 서버가 생성 시 항상 NOT_STARTED로 두고, 바꿀 때는 전용
+ * 상태 API를 써야 해서(팀원 A docs/api-tasks.md) Task Tree 상세 패널에서 따로 바꾼다.
+ * Issue/PR 연결도 Task API의 필드가 아니라 매핑 API라 GitHub Issue/PR 화면에서 한다.
+ */
 export type TaskFormValues = {
   title: string;
-  assignee: string;
-  status: TaskStatus;
-  linkedIssue: string;
+  /** 담당자 사용자 id(Member.user.id). null이면 담당자 없음 */
+  assigneeId: string | null;
 };
 
-function emptyValues(firstMemberName: string): TaskFormValues {
-  return {
-    title: "",
-    assignee: firstMemberName,
-    status: "미시작",
-    linkedIssue: "",
-  };
-}
-
 function taskToValues(task: Task): TaskFormValues {
-  return {
-    title: task.title,
-    assignee: task.assignee,
-    status: task.status,
-    linkedIssue: task.linkedIssue ?? "",
-  };
+  return { title: task.title, assigneeId: task.assignee?.id ?? null };
 }
 
 export function TaskFormDialog({
+  projectId,
   open,
   mode,
   task,
   onOpenChange,
   onSubmit,
 }: {
+  projectId: string;
   open: boolean;
   mode: "create" | "edit";
   task: Task | null;
@@ -70,7 +63,7 @@ export function TaskFormDialog({
   // 새 인스턴스가 새 초기값으로 시작한다 — effect로 열림을 감지해 setValues를
   // 호출하지 않아도 된다(react-hooks/set-state-in-effect 회피).
   const [values, setValues] = useState<TaskFormValues>(() =>
-    mode === "edit" && task ? taskToValues(task) : emptyValues("")
+    mode === "edit" && task ? taskToValues(task) : { title: "", assigneeId: null }
   );
   const [members, setMembers] = useState<Member[]>([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -78,21 +71,27 @@ export function TaskFormDialog({
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
-    memberApi.list().then((data) => {
-      if (cancelled) return;
-      setMembers(data);
-      // 담당자 목록이 도착하기 전에 마운트되면 assignee가 비어 있을 수 있다.
-      // 아직 사용자가 값을 만지지 않은 "새 Task" 케이스에 한해 첫 멤버로 채운다.
-      setValues((prev) =>
-        mode === "create" && !prev.assignee && !prev.title
-          ? { ...prev, assignee: data[0]?.name ?? "" }
-          : prev
-      );
-    });
+    // 담당자는 이 프로젝트의 멤버만 지정할 수 있다(아니면 400 TASK_ASSIGNEE_NOT_MEMBER).
+    projectApi
+      .members(projectId)
+      .then((data) => {
+        if (!cancelled) setMembers(data);
+      })
+      .catch(() => {
+        // 목록을 못 받아도 "담당자 없음"으로 저장할 수 있게 둔다.
+      });
     return () => {
       cancelled = true;
     };
-  }, [open, mode]);
+  }, [open, projectId]);
+
+  function memberName(userId: string) {
+    return (
+      members.find((member) => member.user.id === userId)?.user.name ??
+      // 목록이 오기 전이거나 이미 프로젝트를 나간 담당자면 Task에 들어 있는 이름을 쓴다.
+      (task?.assignee?.id === userId ? task.assignee.name : "담당자")
+    );
+  }
 
   async function handleSubmit() {
     if (!values.title.trim() || isSubmitting) return;
@@ -140,63 +139,34 @@ export function TaskFormDialog({
             />
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
-            <div className="space-y-2">
-              <Label>담당자</Label>
-              <Select
-                value={values.assignee}
-                onValueChange={(value: string | null) =>
-                  setValues((prev) => ({ ...prev, assignee: value ?? "" }))
-                }
-              >
-                <SelectTrigger className="w-full">
-                  <SelectValue placeholder="담당자" />
-                </SelectTrigger>
-                <SelectContent>
-                  {members.map((member) => (
-                    <SelectItem key={member.id} value={member.name}>
-                      {member.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-
-            <div className="space-y-2">
-              <Label>상태</Label>
-              <Select
-                value={values.status}
-                onValueChange={(value: string | null) =>
-                  setValues((prev) => ({
-                    ...prev,
-                    status: (value ?? "미시작") as TaskStatus,
-                  }))
-                }
-              >
-                <SelectTrigger className="w-full">
-                  <SelectValue placeholder="상태" />
-                </SelectTrigger>
-                <SelectContent>
-                  {statusOptions.map((status) => (
-                    <SelectItem key={status} value={status}>
-                      {status}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-          </div>
-
           <div className="space-y-2">
-            <Label htmlFor="task-issue">연결된 Issue/PR (선택)</Label>
-            <Input
-              id="task-issue"
-              value={values.linkedIssue}
-              onChange={(e) =>
-                setValues((prev) => ({ ...prev, linkedIssue: e.target.value }))
+            <Label>담당자</Label>
+            <Select
+              value={values.assigneeId ?? NO_ASSIGNEE}
+              onValueChange={(value: string | null) =>
+                setValues((prev) => ({
+                  ...prev,
+                  assigneeId: !value || value === NO_ASSIGNEE ? null : value,
+                }))
               }
-              placeholder="예: #24"
-            />
+            >
+              <SelectTrigger className="w-full">
+                {/* 값은 사용자 id라 그대로 보이면 안 된다 — 이름으로 바꿔 보여준다. */}
+                <SelectValue>
+                  {(value: string | null) =>
+                    !value || value === NO_ASSIGNEE ? "담당자 없음" : memberName(value)
+                  }
+                </SelectValue>
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={NO_ASSIGNEE}>담당자 없음</SelectItem>
+                {members.map((member) => (
+                  <SelectItem key={member.id} value={member.user.id}>
+                    {member.user.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
           </div>
         </div>
 

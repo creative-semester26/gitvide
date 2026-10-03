@@ -24,18 +24,53 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import {
   TaskFormDialog,
   type TaskFormValues,
 } from "@/components/task-form-dialog";
 import { AiDecomposeDialog } from "@/components/ai-decompose-dialog";
 import { describeApiError } from "@/lib/api-error-messages";
 import { projectApi } from "@/lib/services/project";
-import type { FlatTask, Task } from "@/lib/domains/task";
-import { buildTaskTree, collectParentIds } from "@/lib/task-tree";
+import type { TaskGithubLink } from "@/lib/domains/github";
+import type { MemberRole } from "@/lib/domains/member";
+import {
+  TASK_STATUS_LABEL,
+  type FlatTask,
+  type Task,
+  type TaskAssignee,
+  type TaskStatus,
+} from "@/lib/domains/task";
+import { permissions } from "@/lib/permissions";
+import {
+  applyStatusChanges,
+  buildTaskTree,
+  collectParentIds,
+  flattenTaskTree,
+  statusOptionsFor,
+} from "@/lib/task-tree";
 import { cn } from "@/lib/utils";
 
-function initial(name: string) {
-  return name.slice(0, 1);
+function assigneeInitial(assignee: TaskAssignee | null) {
+  return assignee ? assignee.name.slice(0, 1) : "-";
+}
+
+function linkLabel(link: TaskGithubLink) {
+  return `${link.itemType === "pr" ? "PR " : ""}#${link.githubItemNumber}`;
+}
+
+function findNode(tasks: Task[], id: string): Task | undefined {
+  for (const task of tasks) {
+    if (task.id === id) return task;
+    const found = findNode(task.children, id);
+    if (found) return found;
+  }
+  return undefined;
 }
 
 function TaskNode({
@@ -45,6 +80,8 @@ function TaskNode({
   onToggle,
   selectedId,
   onSelect,
+  canDelete,
+  linksByTask,
   onRequestDelete,
   onRequestEdit,
   onRequestAddChild,
@@ -54,13 +91,16 @@ function TaskNode({
   expandedIds: Set<string>;
   onToggle: (id: string) => void;
   selectedId: string | null;
-  onSelect: (task: Task) => void;
+  onSelect: (id: string) => void;
+  canDelete: boolean;
+  linksByTask: Map<string, TaskGithubLink[]>;
   onRequestDelete: (task: Task) => void;
   onRequestEdit: (task: Task) => void;
   onRequestAddChild: (task: Task) => void;
 }) {
-  const hasChildren = !!task.children?.length;
+  const hasChildren = task.children.length > 0;
   const expanded = expandedIds.has(task.id);
+  const links = linksByTask.get(task.id) ?? [];
 
   return (
     <div>
@@ -90,20 +130,28 @@ function TaskNode({
 
         <button
           type="button"
-          onClick={() => onSelect(task)}
+          onClick={() => onSelect(task.id)}
           className="flex flex-1 items-center gap-3 text-left"
         >
           <span className="text-sm text-foreground">{task.title}</span>
           <TaskStatusBadge status={task.status} />
-          {task.linkedIssue && (
-            <span className="flex items-center gap-1 rounded border border-border bg-secondary px-1.5 py-0.5 text-xs text-muted-foreground">
+          {links.map((link) => (
+            <span
+              key={link.id}
+              className="flex items-center gap-1 rounded border border-border bg-secondary px-1.5 py-0.5 text-xs text-muted-foreground"
+            >
               <Link2 className="h-3 w-3" />
-              {task.linkedIssue}
+              {linkLabel(link)}
             </span>
-          )}
+          ))}
         </button>
 
-        <AvatarFallbackCircle label={initial(task.assignee)} className="h-6 w-6 text-xs" />
+        <span title={task.assignee?.name ?? "담당자 없음"}>
+          <AvatarFallbackCircle
+            label={assigneeInitial(task.assignee)}
+            className="h-6 w-6 text-xs"
+          />
+        </span>
 
         <div className="hidden items-center gap-1 group-hover:flex">
           <button
@@ -122,20 +170,23 @@ function TaskNode({
           >
             <Pencil className="h-3.5 w-3.5" />
           </button>
-          <button
-            type="button"
-            onClick={() => onRequestDelete(task)}
-            className="text-muted-foreground hover:text-red-400"
-            aria-label="삭제"
-          >
-            <Trash2 className="h-3.5 w-3.5" />
-          </button>
+          {/* 삭제는 OWNER·ADMIN만 가능하다(서버 403). 눌러도 거부될 버튼은 보여주지 않는다. */}
+          {canDelete && (
+            <button
+              type="button"
+              onClick={() => onRequestDelete(task)}
+              className="text-muted-foreground hover:text-destructive"
+              aria-label="삭제"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+            </button>
+          )}
         </div>
       </div>
 
       {hasChildren && expanded && (
         <div>
-          {task.children!.map((child) => (
+          {task.children.map((child) => (
             <TaskNode
               key={child.id}
               task={child}
@@ -144,12 +195,84 @@ function TaskNode({
               onToggle={onToggle}
               selectedId={selectedId}
               onSelect={onSelect}
+              canDelete={canDelete}
+              linksByTask={linksByTask}
               onRequestDelete={onRequestDelete}
               onRequestEdit={onRequestEdit}
               onRequestAddChild={onRequestAddChild}
             />
           ))}
         </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * 상세 패널의 상태 선택. 서버 전이 표에 있는 상태만 보여주고, 하위가 남아 DONE이 거부될
+ * 상황은 이유를 붙여 비활성화한다. 그래도 서버가 거부하면(다른 사람이 먼저 바꾼 경우 등)
+ * 호출부가 토스트로 알린다.
+ */
+function StatusSelect({
+  task,
+  disabled,
+  onChange,
+}: {
+  task: Task;
+  disabled: boolean;
+  onChange: (status: TaskStatus) => void;
+}) {
+  const options = statusOptionsFor(task);
+  const blocked = options.find((option) => option.disabledReason);
+
+  return (
+    <div className="space-y-1.5">
+      <Select
+        value={task.status}
+        disabled={disabled}
+        onValueChange={(value: string | null) => {
+          if (value && value !== task.status) onChange(value as TaskStatus);
+        }}
+      >
+        <SelectTrigger className="w-full" aria-label="상태 변경">
+          <SelectValue>
+            {(value: TaskStatus) => (
+              <span className="flex items-center gap-2">
+                {disabled && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                <TaskStatusBadge status={value} />
+              </span>
+            )}
+          </SelectValue>
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value={task.status}>
+            {TASK_STATUS_LABEL[task.status]} (현재)
+          </SelectItem>
+          {options.map((option) => (
+            <SelectItem
+              key={option.status}
+              value={option.status}
+              disabled={!!option.disabledReason}
+            >
+              {TASK_STATUS_LABEL[option.status]}
+              {option.disabledReason && (
+                <span className="text-xs text-muted-foreground">
+                  · {option.disabledReason}
+                </span>
+              )}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+      {task.status === "DONE" && (
+        <p className="text-xs text-muted-foreground">
+          완료된 Task는 미시작으로 되돌릴 수 없고, 진행 중으로 다시 열 수 있어요.
+        </p>
+      )}
+      {blocked && (
+        <p className="text-xs text-muted-foreground">
+          하위 Task를 모두 완료해야 완료로 바꿀 수 있어요.
+        </p>
       )}
     </div>
   );
@@ -162,23 +285,41 @@ type FormTarget =
 
 export function TaskTree({
   projectId,
-  initialFlatTasks,
+  myRole,
+  initialTasks,
+  links,
 }: {
   projectId: string;
-  initialFlatTasks: FlatTask[];
+  /** 내 역할. 삭제 버튼 노출에 쓴다. */
+  myRole: MemberRole;
+  /** GET /projects/:projectId/tasks 트리 응답 */
+  initialTasks: Task[];
+  /** Task별 연결된 Issue/PR 뱃지. 매핑 등록·해제는 GitHub Issue/PR 화면에서 한다. */
+  links: TaskGithubLink[];
 }) {
-  const [flatTasks, setFlatTasks] = useState(initialFlatTasks);
+  // 화면 상태는 평탄 배열로 들고 있다. 수정·상태 변경 응답을 id 하나로 바로 반영할 수 있고,
+  // 그릴 때마다 parentId로 트리를 다시 만든다.
+  const [flatTasks, setFlatTasks] = useState(() => flattenTaskTree(initialTasks));
   const tasks = buildTaskTree(flatTasks);
-  const [selected, setSelected] = useState<Task | null>(null);
+  // 선택은 id로만 기억한다. Task 객체를 들고 있으면 상태가 바뀐 뒤에도 옛 값을 보여준다.
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const selected = selectedId ? findNode(tasks, selectedId) : undefined;
   const [deleteTarget, setDeleteTarget] = useState<Task | null>(null);
   const [formTarget, setFormTarget] = useState<FormTarget | null>(null);
   const [isAiDialogOpen, setIsAiDialogOpen] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [statusPendingId, setStatusPendingId] = useState<string | null>(null);
   // 접기/펼치기는 서버가 보유한 Task 데이터가 아니라 화면 전용 상태이므로
   // 열린 노드의 id만 Set으로 분리해 관리한다. 초기 상태는 전체 펼침.
   const [expandedIds, setExpandedIds] = useState(
-    () => new Set(collectParentIds(buildTaskTree(initialFlatTasks)))
+    () => new Set(collectParentIds(initialTasks))
   );
+
+  const canDelete = permissions.canDeleteTask(myRole);
+  const linksByTask = new Map<string, TaskGithubLink[]>();
+  for (const link of links) {
+    linksByTask.set(link.taskId, [...(linksByTask.get(link.taskId) ?? []), link]);
+  }
 
   function toggleExpanded(id: string) {
     setExpandedIds((prev) => {
@@ -188,28 +329,62 @@ export function TaskTree({
     });
   }
 
+  function replaceTask(updated: FlatTask) {
+    setFlatTasks((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
+  }
+
+  /** 서버가 응답에 담지 않은 변화(상위 Task 자동 재오픈 등)를 반영하려고 트리를 다시 받는다. */
+  async function reloadTasks() {
+    const latest = flattenTaskTree(await projectApi.tasks(projectId));
+    setFlatTasks(latest);
+    return latest;
+  }
+
+  async function handleStatusChange(task: Task, status: TaskStatus) {
+    setStatusPendingId(task.id);
+    try {
+      const { task: updated, changedAncestors } = await projectApi.updateTaskStatus(
+        projectId,
+        task.id,
+        status
+      );
+      // 바뀐 Task와, 서버가 함께 바꾼 상위 Task들(changedAncestors)만 다시 그린다.
+      setFlatTasks((prev) =>
+        applyStatusChanges(
+          prev.map((t) => (t.id === updated.id ? updated : t)),
+          changedAncestors
+        )
+      );
+      toast.success(
+        changedAncestors.length > 0
+          ? `"${task.title}"을(를) ${TASK_STATUS_LABEL[status]}(으)로 바꿨어요. 상위 Task ${changedAncestors.length}개도 진행 중이 되었어요`
+          : `"${task.title}"을(를) ${TASK_STATUS_LABEL[status]}(으)로 바꿨어요`
+      );
+    } catch (err) {
+      toast.error(describeApiError(err, "상태를 바꾸지 못했어요"));
+    } finally {
+      setStatusPendingId(null);
+    }
+  }
+
   async function confirmDelete() {
     if (!deleteTarget || isDeleting) return;
     const target = deleteTarget;
     // 서버 응답을 받기 전에 닫으면 실패했을 때 사용자가 무엇이 남았는지 알 수 없다.
     setIsDeleting(true);
     try {
-      await projectApi.deleteTask(projectId, target.id);
-      // 삭제된 Task와 그 하위를 모두 화면에서도 제거한다.
-      const idsToRemove = new Set([target.id]);
-      let changed = true;
-      while (changed) {
-        changed = false;
-        for (const t of flatTasks) {
-          if (t.parentId && idsToRemove.has(t.parentId) && !idsToRemove.has(t.id)) {
-            idsToRemove.add(t.id);
-            changed = true;
-          }
-        }
-      }
-      setFlatTasks((prev) => prev.filter((t) => !idsToRemove.has(t.id)));
-      if (selected && idsToRemove.has(selected.id)) setSelected(null);
-      toast.success(`"${target.title}" Task를 삭제했어요`);
+      const { deletedCount } = await projectApi.deleteTask(projectId, target.id);
+      // 서버가 하위 Task까지 지웠으므로 화면에서도 서브트리 전체를 뺀다.
+      const removedIds = new Set(
+        flattenTaskTree([findNode(tasks, target.id) ?? target]).map((t) => t.id)
+      );
+      setFlatTasks((prev) => prev.filter((t) => !removedIds.has(t.id)));
+      if (selectedId && removedIds.has(selectedId)) setSelectedId(null);
+      toast.success(
+        deletedCount > 1
+          ? `"${target.title}" 및 하위 Task ${deletedCount - 1}개를 삭제했어요`
+          : `"${target.title}" Task를 삭제했어요`
+      );
       setDeleteTarget(null);
     } catch (err) {
       toast.error(describeApiError(err, "삭제에 실패했어요"));
@@ -222,20 +397,12 @@ export function TaskTree({
     if (!formTarget) return;
 
     if (formTarget.mode === "edit") {
-      const patch = {
-        title: values.title,
-        assignee: values.assignee,
-        status: values.status,
-        linkedIssue: values.linkedIssue || undefined,
-      };
       try {
-        await projectApi.updateTask(projectId, formTarget.task.id, patch);
-        setFlatTasks((prev) =>
-          prev.map((t) => (t.id === formTarget.task.id ? { ...t, ...patch } : t))
-        );
-        setSelected((prev) =>
-          prev?.id === formTarget.task.id ? { ...prev, ...patch } : prev
-        );
+        const updated = await projectApi.updateTask(projectId, formTarget.task.id, {
+          title: values.title,
+          assigneeId: values.assigneeId,
+        });
+        replaceTask(updated);
         toast.success(`"${values.title}" Task를 수정했어요`);
       } catch (err) {
         toast.error(describeApiError(err, "수정에 실패했어요"));
@@ -244,20 +411,23 @@ export function TaskTree({
       return;
     }
 
-    const parentId =
-      formTarget.mode === "create-child" ? formTarget.parent.id : null;
+    const parent = formTarget.mode === "create-child" ? formTarget.parent : null;
 
     try {
       const created = await projectApi.createTask(projectId, {
         title: values.title,
-        assignee: values.assignee,
-        status: values.status,
-        parentId,
-        linkedIssue: values.linkedIssue || undefined,
+        parentId: parent?.id ?? null,
+        assigneeId: values.assigneeId,
       });
-      setFlatTasks((prev) => [...prev, created]);
-      if (parentId) {
-        setExpandedIds((prev) => new Set(prev).add(parentId));
+      if (parent) {
+        // 완료된 Task 밑에 추가하면 서버가 상위 Task를 다시 진행 중으로 연다. 생성 응답에는
+        // 바뀐 상위 목록이 없으므로(상태 변경 API와 다름) 트리를 다시 받아 맞춘다.
+        await reloadTasks().catch(() =>
+          setFlatTasks((prev) => [...prev, created])
+        );
+        setExpandedIds((prev) => new Set(prev).add(parent.id));
+      } else {
+        setFlatTasks((prev) => [...prev, created]);
       }
       toast.success(`"${values.title}" Task를 추가했어요`);
     } catch (err) {
@@ -269,8 +439,7 @@ export function TaskTree({
   async function handleAiGenerated() {
     // 생성 응답에는 id가 없으므로 저장된 Task를 다시 불러와 트리를 갱신한다.
     try {
-      const latest = await projectApi.tasks(projectId);
-      setFlatTasks(latest);
+      const latest = await reloadTasks();
       setExpandedIds(new Set(collectParentIds(buildTaskTree(latest))));
     } catch (err) {
       toast.error(describeApiError(err, "Task 목록을 새로 불러오지 못했어요"));
@@ -299,8 +468,10 @@ export function TaskTree({
                 depth={0}
                 expandedIds={expandedIds}
                 onToggle={toggleExpanded}
-                selectedId={selected?.id ?? null}
-                onSelect={setSelected}
+                selectedId={selectedId}
+                onSelect={setSelectedId}
+                canDelete={canDelete}
+                linksByTask={linksByTask}
                 onRequestDelete={setDeleteTarget}
                 onRequestEdit={(t) => setFormTarget({ mode: "edit", task: t })}
                 onRequestAddChild={(t) =>
@@ -341,6 +512,7 @@ export function TaskTree({
                 : "create-root"
             : "closed"
         }
+        projectId={projectId}
         open={!!formTarget}
         mode={formTarget?.mode === "edit" ? "edit" : "create"}
         task={formTarget?.mode === "edit" ? formTarget.task : null}
@@ -360,7 +532,7 @@ export function TaskTree({
             <DialogTitle>Task를 삭제할까요?</DialogTitle>
             <DialogDescription>
               {deleteTarget && `"${deleteTarget.title}"`} 및 하위 Task가 모두
-              삭제되며 되돌릴 수 없어요.
+              삭제되며 되돌릴 수 없어요. 연결된 Issue/PR 매핑은 프로젝트에 남아요.
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
@@ -399,27 +571,41 @@ export function TaskTree({
                 {selected.title}
               </p>
             </div>
-            <div>
-              <p className="mb-1 text-xs text-muted-foreground">설명</p>
-              <p className="text-sm text-muted-foreground">
-                AI가 분해한 세부 작업입니다. 필요에 따라 설명을 추가하세요.
-              </p>
-            </div>
             <div className="flex items-center justify-between">
               <p className="text-xs text-muted-foreground">담당자</p>
               <div className="flex items-center gap-2">
-                <AvatarFallbackCircle label={initial(selected.assignee)} className="h-5 w-5 text-xs" />
-                <span className="text-sm text-foreground">{selected.assignee}</span>
+                <AvatarFallbackCircle
+                  label={assigneeInitial(selected.assignee)}
+                  className="h-5 w-5 text-xs"
+                />
+                <span className="text-sm text-foreground">
+                  {selected.assignee?.name ?? "담당자 없음"}
+                </span>
               </div>
             </div>
-            <div className="flex items-center justify-between">
+            <div className="space-y-1.5">
               <p className="text-xs text-muted-foreground">상태</p>
-              <TaskStatusBadge status={selected.status} />
+              <StatusSelect
+                // 다른 Task를 고르면 선택 UI를 새로 시작한다.
+                key={selected.id}
+                task={selected}
+                disabled={statusPendingId === selected.id}
+                onChange={(status) => handleStatusChange(selected, status)}
+              />
+            </div>
+            <div className="flex items-center justify-between">
+              <p className="text-xs text-muted-foreground">하위 Task</p>
+              <span className="text-sm text-foreground">
+                {selected.children.length > 0
+                  ? `${selected.children.filter((c) => c.status === "DONE").length} / ${selected.children.length} 완료`
+                  : "없음"}
+              </span>
             </div>
             <div className="flex items-center justify-between">
               <p className="text-xs text-muted-foreground">연결된 Issue/PR</p>
               <span className="text-sm text-foreground">
-                {selected.linkedIssue ?? "없음"}
+                {(linksByTask.get(selected.id) ?? []).map(linkLabel).join(", ") ||
+                  "없음"}
               </span>
             </div>
           </div>

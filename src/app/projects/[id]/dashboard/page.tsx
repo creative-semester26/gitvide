@@ -14,18 +14,25 @@ import { formatRelativeTime } from "@/lib/format-time";
 import { githubApi } from "@/lib/services/github";
 import { projectApi } from "@/lib/services/project";
 import type { GithubItem } from "@/lib/domains/github";
-import type { MemberProgress } from "@/lib/domains/member";
+import { MEMBER_ROLE_LABEL, type MemberProgress } from "@/lib/domains/member";
 import type { Project } from "@/lib/domains/project";
 import type { TaskStatus } from "@/lib/domains/task";
-import { buildTaskTree, calcFeatureProgress, countLeafStatuses } from "@/lib/task-tree";
+import { calcMemberStats } from "@/lib/member-stats";
+import {
+  calcFeatureProgress,
+  calcProgress,
+  countLeafStatuses,
+  flattenTaskTree,
+} from "@/lib/task-tree";
 
 type DashboardData = {
   project: Project;
   members: MemberProgress[];
-  /** Issue·PR을 합친 최근 활동. Repository 미연결이면 빈 배열이다. */
+  /** Issue·PR을 합친 최근 활동. Repository 미연결이거나 불러오지 못했으면 빈 배열이다. */
   activity: GithubItem[];
   repoLinked: boolean;
-  /** 서버가 계산한 전체 진행률(0~100 정수). */
+  activityFailed: boolean;
+  /** 전체 진행률(0~100 정수). 서버 값이 없으면 Task 상태로 산출한 값이다. */
   projectProgress: number;
   featureProgress: ReturnType<typeof calcFeatureProgress>;
   statusCounts: Record<TaskStatus, number>;
@@ -37,36 +44,40 @@ type DashboardData = {
  */
 async function loadActivity(
   projectId: string
-): Promise<{ activity: GithubItem[]; repoLinked: boolean }> {
+): Promise<{ activity: GithubItem[]; repoLinked: boolean; activityFailed: boolean }> {
   try {
     const activity = await githubApi.listRecentActivity(projectId);
-    return { activity, repoLinked: true };
+    return { activity, repoLinked: true, activityFailed: false };
   } catch (err) {
     if (err instanceof ApiError && err.is("REPO_NOT_LINKED")) {
-      return { activity: [], repoLinked: false };
+      return { activity: [], repoLinked: false, activityFailed: false };
     }
-    throw err;
+    // 활동 목록은 보조 정보다. Issue/PR 조회 API(팀원 B, 6주차)가 아직 없는 실제 서버에서도
+    // 진행률·팀원 현황은 보여야 하므로, 이 영역만 실패 상태로 둔다.
+    return { activity: [], repoLinked: true, activityFailed: true };
   }
 }
 
 async function loadDashboard(projectId: string): Promise<DashboardData> {
-  const [project, members, flatTasks, progress, activityResult] = await Promise.all([
+  const [project, members, tree, progress, activityResult] = await Promise.all([
     projectApi.get(projectId),
     projectApi.members(projectId),
     projectApi.tasks(projectId),
-    projectApi.progress(projectId),
+    // 진행률 API(팀원 B, 7주차 예정)가 아직 없는 서버에서는 null로 받아 아래에서 대체한다.
+    projectApi.progress(projectId).catch(() => null),
     loadActivity(projectId),
   ]);
 
-  const tree = buildTaskTree(flatTasks);
-
   return {
     project,
-    members,
+    // 멤버 응답에는 진행 지표가 없다(팀원 A). 담당자(assignee.id)로 Task에서 산출한다.
+    members: calcMemberStats(members, flattenTaskTree(tree)),
     activity: activityResult.activity,
     repoLinked: activityResult.repoLinked,
-    // 전체 진행률은 서버(팀원 B의 진행률 API)가 계산한 정수를 그대로 쓴다.
-    projectProgress: progress.projectProgress,
+    activityFailed: activityResult.activityFailed,
+    // 전체 진행률은 서버(팀원 B의 진행률 API)가 계산한 정수를 쓰고, 없으면 같은 규칙
+    // (완료 리프 비율)으로 Task에서 산출한다.
+    projectProgress: progress?.projectProgress ?? calcProgress(tree),
     // 기능별 진행도는 '기능'의 단위가 아직 확정되지 않아 최상위 Task 기준으로 프론트가 집계한다.
     featureProgress: calcFeatureProgress(tree),
     statusCounts: countLeafStatuses(tree),
@@ -112,6 +123,7 @@ export default function DashboardPage({
     members,
     activity,
     repoLinked,
+    activityFailed,
     projectProgress,
     featureProgress,
     statusCounts,
@@ -138,12 +150,17 @@ export default function DashboardPage({
         {members.map((member) => (
           <Card key={member.id} className="border-border bg-card">
             <CardContent className="flex flex-col items-center gap-3 pt-6 text-center">
-              <AvatarFallbackCircle label={member.avatarFallback} className="h-12 w-12" />
+              <AvatarFallbackCircle
+                label={member.user.name.slice(0, 1)}
+                className="h-12 w-12"
+              />
               <div>
                 <p className="text-sm font-medium text-foreground">
-                  {member.name}
+                  {member.user.name}
                 </p>
-                <p className="text-xs text-muted-foreground">{member.role}</p>
+                <p className="text-xs text-muted-foreground">
+                  {MEMBER_ROLE_LABEL[member.role]}
+                </p>
               </div>
               <div className="w-full space-y-1 text-xs">
                 <div className="flex justify-between text-muted-foreground">
@@ -196,9 +213,11 @@ export default function DashboardPage({
         <CardContent className="space-y-3">
           {activity.length === 0 && (
             <p className="rounded-md border border-dashed border-border px-3 py-6 text-center text-sm text-muted-foreground">
-              {repoLinked
-                ? "아직 표시할 GitHub 활동이 없어요"
-                : "연결된 Repository가 없어요. GitHub 연동에서 Repository를 먼저 연결해주세요"}
+              {activityFailed
+                ? "GitHub 활동을 불러오지 못했어요"
+                : repoLinked
+                  ? "아직 표시할 GitHub 활동이 없어요"
+                  : "연결된 Repository가 없어요. GitHub 연동에서 Repository를 먼저 연결해주세요"}
             </p>
           )}
           {activity.map((item) => (

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  applyStatusChanges,
   countTaskNodes,
   buildTaskTree,
   calcFeatureProgress,
@@ -7,6 +8,8 @@ import {
   calcTaskProgressRates,
   collectParentIds,
   countLeafStatuses,
+  flattenTaskTree,
+  statusOptionsFor,
 } from "@/lib/task-tree";
 import type { FlatTask } from "@/lib/domains/task";
 
@@ -15,9 +18,19 @@ import type { FlatTask } from "@/lib/domains/task";
 function task(
   id: string,
   parentId: string | null,
-  status: FlatTask["status"] = "미시작"
+  status: FlatTask["status"] = "NOT_STARTED"
 ): FlatTask {
-  return { id, parentId, title: id, status, assignee: "테스터" };
+  return {
+    id,
+    projectId: "p1",
+    parentId,
+    title: id,
+    status,
+    progressRate: 0,
+    assignee: null,
+    createdAt: "2026-10-01T00:00:00.000Z",
+    updatedAt: "2026-10-01T00:00:00.000Z",
+  };
 }
 
 describe("buildTaskTree", () => {
@@ -55,9 +68,9 @@ describe("buildTaskTree", () => {
     expect(tree[0].children?.map((t) => t.id)).toEqual(["c3", "c1", "c2"]);
   });
 
-  it("리프 노드에는 children 키를 만들지 않는다", () => {
+  it("서버 트리 응답처럼 리프에도 빈 children 배열을 둔다", () => {
     const tree = buildTaskTree([task("solo", null)]);
-    expect("children" in tree[0]).toBe(false);
+    expect(tree[0].children).toEqual([]);
   });
 
   it("부모가 응답에 없는 Task는 유실시키지 않고 루트로 올린다", () => {
@@ -72,20 +85,20 @@ describe("buildTaskTree", () => {
 
 describe("집계", () => {
   const flat = [
-    task("t1", null, "완료"),
-    task("t1-1", "t1", "완료"),
-    task("t1-2", "t1", "미시작"),
-    task("t2", null, "진행 중"),
-    task("t2-1", "t2", "완료"),
+    task("t1", null, "DONE"),
+    task("t1-1", "t1", "DONE"),
+    task("t1-2", "t1", "NOT_STARTED"),
+    task("t2", null, "IN_PROGRESS"),
+    task("t2-1", "t2", "DONE"),
   ];
   const tree = buildTaskTree(flat);
 
   it("상위 Task는 세지 않고 리프만 센다", () => {
-    // 리프는 t1-1(완료) · t1-2(미시작) · t2-1(완료) 세 건이다.
+    // 리프는 t1-1(DONE) · t1-2(NOT_STARTED) · t2-1(DONE) 세 건이다.
     expect(countLeafStatuses(tree)).toEqual({
-      미시작: 1,
-      "진행 중": 0,
-      완료: 2,
+      NOT_STARTED: 1,
+      IN_PROGRESS: 0,
+      DONE: 2,
     });
   });
 
@@ -95,7 +108,7 @@ describe("집계", () => {
 
   it("Task가 없으면 0을 반환한다 (차트가 NaN으로 깨지지 않도록)", () => {
     expect(calcProgress([])).toBe(0);
-    expect(countLeafStatuses([])).toEqual({ 미시작: 0, "진행 중": 0, 완료: 0 });
+    expect(countLeafStatuses([])).toEqual({ NOT_STARTED: 0, IN_PROGRESS: 0, DONE: 0 });
   });
 
   it("기능별 진행도는 최상위 Task 단위로 산출한다", () => {
@@ -112,10 +125,10 @@ describe("집계", () => {
 
 describe("calcTaskProgressRates", () => {
   const tree = buildTaskTree([
-    task("t1", null, "진행 중"),
-    task("t1-1", "t1", "완료"),
-    task("t1-2", "t1", "미시작"),
-    task("t2", null, "완료"),
+    task("t1", null, "IN_PROGRESS"),
+    task("t1-1", "t1", "DONE"),
+    task("t1-2", "t1", "NOT_STARTED"),
+    task("t2", null, "DONE"),
   ]);
 
   it("모든 Task에 대해 진행률을 만든다 (서버 progress 응답과 같은 형태)", () => {
@@ -129,7 +142,7 @@ describe("calcTaskProgressRates", () => {
 
   it("상위 Task의 진행률은 자기 상태가 아니라 하위 리프에서 나온다", () => {
     const rates = calcTaskProgressRates(tree);
-    // t1의 상태는 '진행 중'이지만 하위 리프 2건 중 1건만 완료이므로 50이다.
+    // t1의 상태는 IN_PROGRESS지만 하위 리프 2건 중 1건만 완료이므로 50이다.
     expect(rates.find((r) => r.taskId === "t1")?.progressRate).toBe(50);
   });
 });
@@ -146,5 +159,86 @@ describe("countTaskNodes", () => {
 
   it("빈 트리는 0", () => {
     expect(countTaskNodes([])).toBe(0);
+  });
+});
+
+describe("flattenTaskTree", () => {
+  it("서버 트리 응답을 부모 → 자식 순서의 평탄 배열로 편다", () => {
+    const tree = buildTaskTree([
+      task("t1", null),
+      task("t2", null),
+      task("t1-1", "t1"),
+      task("t1-1-a", "t1-1"),
+    ]);
+
+    expect(flattenTaskTree(tree).map((t) => t.id)).toEqual(["t1", "t1-1", "t1-1-a", "t2"]);
+  });
+
+  it("평탄 배열에는 children을 남기지 않는다", () => {
+    const [flat] = flattenTaskTree(buildTaskTree([task("solo", null)]));
+    expect("children" in flat).toBe(false);
+  });
+
+  it("buildTaskTree와 왕복하면 같은 트리가 된다", () => {
+    const tree = buildTaskTree([task("a", null), task("b", "a"), task("c", "a")]);
+    expect(buildTaskTree(flattenTaskTree(tree))).toEqual(tree);
+  });
+});
+
+describe("applyStatusChanges", () => {
+  it("상태 변경 응답의 changedAncestors를 id로 찾아 반영한다", () => {
+    const tasks = [task("root", null), task("parent", "root"), task("leaf", "parent")];
+    const next = applyStatusChanges(tasks, [
+      { id: "parent", status: "IN_PROGRESS" },
+      { id: "root", status: "IN_PROGRESS" },
+    ]);
+
+    expect(next.map((t) => t.status)).toEqual(["IN_PROGRESS", "IN_PROGRESS", "NOT_STARTED"]);
+    // 원본은 그대로 둔다(React 상태 갱신).
+    expect(tasks[0].status).toBe("NOT_STARTED");
+  });
+
+  it("바뀐 상위 Task가 없으면 같은 배열을 돌려준다", () => {
+    const tasks = [task("a", null)];
+    expect(applyStatusChanges(tasks, [])).toBe(tasks);
+  });
+});
+
+describe("statusOptionsFor (서버 상태 전이 표)", () => {
+  function nodeOf(flat: FlatTask[], id: string) {
+    function find(nodes: ReturnType<typeof buildTaskTree>): ReturnType<typeof buildTaskTree>[number] | undefined {
+      for (const node of nodes) {
+        if (node.id === id) return node;
+        const found = find(node.children);
+        if (found) return found;
+      }
+    }
+    return find(buildTaskTree(flat))!;
+  }
+
+  it("DONE에서는 NOT_STARTED로 되돌릴 수 없고 IN_PROGRESS(재오픈)만 고를 수 있다", () => {
+    const options = statusOptionsFor(nodeOf([task("a", null, "DONE")], "a"));
+    expect(options).toEqual([{ status: "IN_PROGRESS" }]);
+  });
+
+  it("NOT_STARTED에서는 IN_PROGRESS와 DONE을 고를 수 있다", () => {
+    const options = statusOptionsFor(nodeOf([task("a", null)], "a"));
+    expect(options.map((o) => o.status)).toEqual(["IN_PROGRESS", "DONE"]);
+  });
+
+  it("완료되지 않은 하위 Task가 있으면 DONE을 이유와 함께 막는다 (409 TASK_CHILDREN_NOT_DONE 예방)", () => {
+    const flat = [
+      task("p", null, "IN_PROGRESS"),
+      task("c1", "p", "DONE"),
+      task("c2", "p", "IN_PROGRESS"),
+    ];
+    const done = statusOptionsFor(nodeOf(flat, "p")).find((o) => o.status === "DONE");
+    expect(done?.disabledReason).toBe("완료되지 않은 하위 Task 1개");
+  });
+
+  it("하위 Task가 모두 DONE이면 DONE을 고를 수 있다", () => {
+    const flat = [task("p", null, "IN_PROGRESS"), task("c1", "p", "DONE")];
+    const done = statusOptionsFor(nodeOf(flat, "p")).find((o) => o.status === "DONE");
+    expect(done?.disabledReason).toBeUndefined();
   });
 });
