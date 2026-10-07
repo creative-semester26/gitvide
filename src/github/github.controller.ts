@@ -14,4 +14,9 @@ export class GithubController {
   listIssues(@Param('projectId') projectId: string, @CurrentUser() user: AuthenticatedUser) {
     return this.githubService.listIssues(projectId, user.userId);
   }
+
+  @Get('pulls')
+  listPulls(@Param('projectId') projectId: string, @CurrentUser() user: AuthenticatedUser) {
+    return this.githubService.listPulls(projectId, user.userId);
+  }
 }

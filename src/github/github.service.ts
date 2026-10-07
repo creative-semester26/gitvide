@@ -11,10 +11,11 @@ import { PrismaService } from '../prisma/prisma.service';
 import { ProjectAccessService } from '../project-access/project-access.service';
 import { UsersService } from '../users/users.service';
 import { GithubIssueDto, GithubIssueResponse, toGithubIssueDto } from './dto/github-issue.dto';
+import { GithubPullDto, GithubPullResponse, toGithubPullDto } from './dto/github-pull.dto';
 
 const GITHUB_API_BASE_URL = 'https://api.github.com';
-// GitHub REST API의 페이지당 최대값
-const ISSUES_PER_PAGE = 100;
+// GitHub REST API의 페이지당 최대값. Issue/PR 목록은 현재 이 크기의 첫 페이지까지만 조회한다.
+const GITHUB_LIST_PER_PAGE = 100;
 const GITHUB_API_VERSION = '2022-11-28';
 // GitHub REST API는 User-Agent가 없는 요청을 거부하므로 auth 모듈과 같은 값을 보낸다
 const GITHUB_USER_AGENT = 'creative-semester26-dashboard';
@@ -79,10 +80,24 @@ export class GithubService {
     const context = await this.getRepositoryContext(projectId, userId);
     const items = await this.requestRepository<GithubIssueResponse[]>(context, '/issues', {
       state: 'all',
-      per_page: ISSUES_PER_PAGE,
+      per_page: GITHUB_LIST_PER_PAGE,
     });
 
     return items.filter((item) => !item.pull_request).map(toGithubIssueDto);
+  }
+
+  /**
+   * 연동 저장소의 PR 목록(OPEN/CLOSED/MERGED 모두)을 조회한다.
+   * Issue와 마찬가지로 현재는 최근 생성순 첫 페이지(최대 100개)만 가져온다.
+   */
+  async listPulls(projectId: string, userId: string): Promise<GithubPullDto[]> {
+    const context = await this.getRepositoryContext(projectId, userId);
+    const pulls = await this.requestRepository<GithubPullResponse[]>(context, '/pulls', {
+      state: 'all',
+      per_page: GITHUB_LIST_PER_PAGE,
+    });
+
+    return pulls.map(toGithubPullDto);
   }
 
   /** 연동 저장소 하위 경로(예: '/issues')로 GET 요청한다. */
