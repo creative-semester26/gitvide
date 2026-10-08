@@ -1,5 +1,6 @@
 import {
   BadGatewayException,
+  BadRequestException,
   ForbiddenException,
   HttpException,
   HttpStatus,
@@ -13,6 +14,8 @@ import { UsersService } from '../users/users.service';
 import { GithubIssueDto, GithubIssueResponse, toGithubIssueDto } from './dto/github-issue.dto';
 import { GithubPullDto, GithubPullResponse, toGithubPullDto } from './dto/github-pull.dto';
 import {
+  ConnectedGithubRepositoryDto,
+  ConnectGithubRepositoryDto,
   GithubRepositoryDto,
   GithubRepositoryResponse,
   toGithubRepositoryDto,
@@ -24,6 +27,8 @@ const GITHUB_LIST_PER_PAGE = 100;
 const GITHUB_API_VERSION = '2022-11-28';
 // GitHub REST API는 User-Agent가 없는 요청을 거부하므로 auth 모듈과 같은 값을 보낸다
 const GITHUB_USER_AGENT = 'creative-semester26-dashboard';
+// ProjectsService.validateRepositoryFullName과 같은 규칙
+const REPOSITORY_FULL_NAME_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 
 export type GithubQuery = Record<string, string | number | boolean | undefined>;
 
@@ -125,18 +130,93 @@ export class GithubService {
     return repos.map(toGithubRepositoryDto);
   }
 
+  /**
+   * 요청자의 GitHub 토큰으로 저장소 접근을 검증한 뒤 프로젝트에 연결한다.
+   * - 프로젝트 권한(OWNER/ADMIN)과 GitHub 저장소 권한(pull)을 각각 확인한다. 둘은 별개다.
+   * - 입력값이 아니라 GitHub가 돌려준 정식 full_name을 저장한다(대소문자, 이름 변경 반영).
+   * - 검증이 하나라도 실패하면 DB를 수정하지 않는다.
+   * - 기존 연결 여부와 무관하게 동작한다(getRepositoryContext 미사용).
+   */
+  async connectRepository(
+    projectId: string,
+    input: ConnectGithubRepositoryDto | undefined,
+    userId: string,
+  ): Promise<ConnectedGithubRepositoryDto> {
+    await this.projectAccess.requireAdmin(projectId, userId);
+    const [owner, repo] = this.parseRepositoryFullName(input?.repositoryFullName);
+    const accessToken = await this.users.getGithubAccessToken(userId);
+
+    const response = await this.fetchGithub(accessToken, this.repositoryPath(owner, repo));
+    if (!response.ok) {
+      throw await this.toRepositoryConnectException(response);
+    }
+
+    const repository = toGithubRepositoryDto((await response.json()) as GithubRepositoryResponse);
+    // 프로젝트 ADMIN이어도 GitHub에서 읽기 권한이 없으면 Issue/PR을 조회할 수 없다
+    if (!repository.permissions.pull) {
+      throw new ForbiddenException({
+        errorCode: ErrorCode.GITHUB_REPOSITORY_NOT_ACCESSIBLE,
+        message: 'GitHub 저장소의 읽기 권한이 없습니다.',
+      });
+    }
+
+    const project = await this.prisma.project.update({
+      where: { id: projectId },
+      data: { repositoryFullName: repository.fullName },
+      select: { id: true, repositoryFullName: true },
+    });
+
+    return {
+      projectId: project.id,
+      repositoryFullName: repository.fullName,
+      repository,
+    };
+  }
+
   /** 연동 저장소 하위 경로(예: '/issues')로 GET 요청한다. */
   async requestRepository<T>(
     context: GithubRepositoryContext,
     path: string,
     query?: GithubQuery,
   ): Promise<T> {
-    const repoPath = `/repos/${encodeURIComponent(context.owner)}/${encodeURIComponent(context.repo)}`;
+    const repoPath = this.repositoryPath(context.owner, context.repo);
     return this.request<T>(context.accessToken, `${repoPath}${path}`, query);
   }
 
   /** GitHub REST API 공통 GET 호출. 실패 응답은 프로젝트 예외 체계(GITHUB_API_ERROR)로 변환한다. */
   async request<T>(accessToken: string, path: string, query?: GithubQuery): Promise<T> {
+    const response = await this.fetchGithub(accessToken, path, query);
+    if (!response.ok) {
+      throw this.toGithubApiException(response);
+    }
+
+    return (await response.json()) as T;
+  }
+
+  private repositoryPath(owner: string, repo: string): string {
+    return `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`;
+  }
+
+  /** ProjectsService의 저장소 이름 규칙(owner/repository)과 같은 기준으로 검증한다 */
+  private parseRepositoryFullName(value: unknown): [string, string] {
+    const fullName = typeof value === 'string' ? value.trim() : '';
+    if (!REPOSITORY_FULL_NAME_PATTERN.test(fullName)) {
+      throw new BadRequestException({
+        errorCode: ErrorCode.VALIDATION_ERROR,
+        message: '저장소 이름은 owner/repository 형식이어야 합니다.',
+      });
+    }
+
+    const [owner, repo] = fullName.split('/');
+    return [owner, repo];
+  }
+
+  /** 인증 헤더를 붙여 GitHub에 GET 요청한다. 응답 상태 처리는 호출하는 쪽에서 한다. */
+  private async fetchGithub(
+    accessToken: string,
+    path: string,
+    query?: GithubQuery,
+  ): Promise<Response> {
     const url = new URL(path, GITHUB_API_BASE_URL);
     for (const [key, value] of Object.entries(query ?? {})) {
       if (value !== undefined) url.searchParams.set(key, String(value));
@@ -160,11 +240,60 @@ export class GithubService {
       });
     }
 
-    if (!response.ok) {
-      throw this.toGithubApiException(response);
+    return response;
+  }
+
+  /**
+   * 저장소 연결 실패를 프론트가 errorCode로 구분할 수 있게 세분화한다.
+   * 기존 repos/issues/pulls 응답 계약을 바꾸지 않도록 저장소 연결에서만 사용하고,
+   * 구분 대상이 아닌 실패(rate limit, 5xx 등)는 기존 toGithubApiException 규칙을 따른다.
+   * 특정 Organization에 의존하지 않도록 GitHub 응답 헤더와 메시지만으로 판단한다.
+   */
+  private async toRepositoryConnectException(response: Response): Promise<HttpException> {
+    const { status } = response;
+    const rateLimited = response.headers.get('x-ratelimit-remaining') === '0';
+
+    // 토큰 문제를 401로 내리면 프론트가 우리 서비스 토큰 재발급을 반복하므로 403으로 내린다
+    if (status === HttpStatus.UNAUTHORIZED) {
+      return new ForbiddenException({
+        errorCode: ErrorCode.GITHUB_TOKEN_INVALID,
+        message: 'GitHub 인증 정보가 유효하지 않습니다(만료 또는 권한 철회). 다시 로그인해 주세요.',
+      });
     }
 
-    return (await response.json()) as T;
+    if (status === HttpStatus.FORBIDDEN && !rateLimited) {
+      // SAML SSO가 필요한 Organization은 X-GitHub-SSO: required; url=... 헤더를 붙인다
+      if (response.headers.get('x-github-sso')?.startsWith('required')) {
+        return new ForbiddenException({
+          errorCode: ErrorCode.GITHUB_SSO_REQUIRED,
+          message: '이 저장소의 Organization은 SSO 인증이 필요합니다. GitHub에서 SSO 인증 후 다시 시도해 주세요.',
+        });
+      }
+
+      const body = (await response.json().catch(() => null)) as { message?: string } | null;
+      if (body?.message?.includes('OAuth App access restrictions')) {
+        return new ForbiddenException({
+          errorCode: ErrorCode.GITHUB_OAUTH_APP_RESTRICTED,
+          message:
+            '이 저장소의 Organization이 앱 접근을 제한하고 있습니다. Organization 관리자의 앱 승인이 필요합니다.',
+        });
+      }
+
+      return new ForbiddenException({
+        errorCode: ErrorCode.GITHUB_REPOSITORY_NOT_ACCESSIBLE,
+        message: 'GitHub 저장소에 접근할 권한이 없습니다.',
+      });
+    }
+
+    // GitHub은 권한 없는 비공개 저장소도 존재를 숨기기 위해 404로 응답한다
+    if (status === HttpStatus.NOT_FOUND) {
+      return new NotFoundException({
+        errorCode: ErrorCode.GITHUB_REPOSITORY_NOT_ACCESSIBLE,
+        message: 'GitHub 저장소를 찾을 수 없거나 접근 권한이 없습니다.',
+      });
+    }
+
+    return this.toGithubApiException(response);
   }
 
   /**

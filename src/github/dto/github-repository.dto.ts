@@ -30,6 +30,18 @@ export interface GithubRepositoryDto {
   permissions: GithubRepositoryPermissions;
 }
 
+/** PUT /projects/:projectId/github/repository 요청 본문 */
+export interface ConnectGithubRepositoryDto {
+  repositoryFullName: string;
+}
+
+export interface ConnectedGithubRepositoryDto {
+  projectId: string;
+  /** GitHub가 돌려준 정식 full_name (입력값과 대소문자·이름이 다를 수 있다) */
+  repositoryFullName: string;
+  repository: GithubRepositoryDto;
+}
+
 export const toGithubRepositoryDto = (repo: GithubRepositoryResponse): GithubRepositoryDto => ({
   githubId: String(repo.id),
   name: repo.name,
