@@ -12,9 +12,14 @@ import { ProjectAccessService } from '../project-access/project-access.service';
 import { UsersService } from '../users/users.service';
 import { GithubIssueDto, GithubIssueResponse, toGithubIssueDto } from './dto/github-issue.dto';
 import { GithubPullDto, GithubPullResponse, toGithubPullDto } from './dto/github-pull.dto';
+import {
+  GithubRepositoryDto,
+  GithubRepositoryResponse,
+  toGithubRepositoryDto,
+} from './dto/github-repository.dto';
 
 const GITHUB_API_BASE_URL = 'https://api.github.com';
-// GitHub REST API의 페이지당 최대값. Issue/PR 목록은 현재 이 크기의 첫 페이지까지만 조회한다.
+// GitHub REST API의 페이지당 최대값. Issue/PR/Repository 목록은 현재 이 크기의 첫 페이지까지만 조회한다.
 const GITHUB_LIST_PER_PAGE = 100;
 const GITHUB_API_VERSION = '2022-11-28';
 // GitHub REST API는 User-Agent가 없는 요청을 거부하므로 auth 모듈과 같은 값을 보낸다
@@ -98,6 +103,26 @@ export class GithubService {
     });
 
     return pulls.map(toGithubPullDto);
+  }
+
+  /**
+   * 로그인 사용자가 프로젝트에 연결할 수 있는 GitHub 저장소 목록을 조회한다.
+   * 개인/협업/Organization 저장소(접근 가능한 private 포함)를 대상으로 하며,
+   * 연결할 저장소를 고르는 용도라 프로젝트의 기존 연동 여부와 무관하게 동작한다(getRepositoryContext 미사용).
+   * 실제 연결(PATCH /projects/:projectId)과 같은 권한 기준을 쓰기 위해 ADMIN 이상만 허용한다.
+   * 현재는 최근 갱신순 첫 페이지(최대 100개)만 가져온다.
+   */
+  async listRepositories(projectId: string, userId: string): Promise<GithubRepositoryDto[]> {
+    await this.projectAccess.requireAdmin(projectId, userId);
+    const accessToken = await this.users.getGithubAccessToken(userId);
+
+    const repos = await this.request<GithubRepositoryResponse[]>(accessToken, '/user/repos', {
+      affiliation: 'owner,collaborator,organization_member',
+      sort: 'updated',
+      per_page: GITHUB_LIST_PER_PAGE,
+    });
+
+    return repos.map(toGithubRepositoryDto);
   }
 
   /** 연동 저장소 하위 경로(예: '/issues')로 GET 요청한다. */
