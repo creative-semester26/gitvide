@@ -65,7 +65,13 @@ export function TaskFormDialog({
   /** 저장이 끝날 때까지 기다린다. 실패해 예외가 올라오면 다이얼로그를 닫지 않는다. */
   onSubmit: (values: TaskFormValues) => void | Promise<void>;
 }) {
-  const [values, setValues] = useState<TaskFormValues>(() => emptyValues(""));
+  // 초기값은 마운트 시 한 번만 계산한다. 호출부가 다이얼로그가 열릴 때마다
+  // key를 바꿔 이 컴포넌트를 다시 마운트시키므로, 대상(mode·task)이 바뀌면
+  // 새 인스턴스가 새 초기값으로 시작한다 — effect로 열림을 감지해 setValues를
+  // 호출하지 않아도 된다(react-hooks/set-state-in-effect 회피).
+  const [values, setValues] = useState<TaskFormValues>(() =>
+    mode === "edit" && task ? taskToValues(task) : emptyValues("")
+  );
   const [members, setMembers] = useState<Member[]>([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -73,22 +79,20 @@ export function TaskFormDialog({
     if (!open) return;
     let cancelled = false;
     memberApi.list().then((data) => {
-      if (!cancelled) setMembers(data);
+      if (cancelled) return;
+      setMembers(data);
+      // 담당자 목록이 도착하기 전에 마운트되면 assignee가 비어 있을 수 있다.
+      // 아직 사용자가 값을 만지지 않은 "새 Task" 케이스에 한해 첫 멤버로 채운다.
+      setValues((prev) =>
+        mode === "create" && !prev.assignee && !prev.title
+          ? { ...prev, assignee: data[0]?.name ?? "" }
+          : prev
+      );
     });
     return () => {
       cancelled = true;
     };
-  }, [open]);
-
-  useEffect(() => {
-    if (!open) return;
-    setValues(
-      mode === "edit" && task ? taskToValues(task) : emptyValues(members[0]?.name ?? "")
-    );
-    // members는 open 시점에 한 번 불러오면 충분하고, 여기서 의존성에 넣으면
-    // fetch 완료 후 재실행되며 사용자가 이미 고친 값을 덮어쓸 수 있어 제외한다.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, mode, task]);
+  }, [open, mode]);
 
   async function handleSubmit() {
     if (!values.title.trim() || isSubmitting) return;

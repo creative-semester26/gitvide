@@ -118,6 +118,27 @@ export const db = {
       ensureProjectTasks(project.id);
       return project;
     },
+    update(
+      id: string,
+      patch: Partial<Pick<Project, "name" | "description">>
+    ): Project | undefined {
+      const project = projects.find((p) => p.id === id);
+      if (!project) return undefined;
+      Object.assign(project, patch);
+      return project;
+    },
+    /** 프로젝트와 그에 딸린 Task·GitHub 연동 데이터를 함께 지운다. */
+    remove(id: string): boolean {
+      const index = projects.findIndex((p) => p.id === id);
+      if (index === -1) return false;
+      projects.splice(index, 1);
+      tasksByProject.delete(id);
+      repoLinkByProject.delete(id);
+      issuesByProject.delete(id);
+      pullsByProject.delete(id);
+      linksByProject.delete(id);
+      return true;
+    },
     /**
      * GET /api/projects/{id}/progress 응답.
      * 전체 진행률은 완료된 리프 Task 비율이고, Task별 진행률은 리프는 0/100,
