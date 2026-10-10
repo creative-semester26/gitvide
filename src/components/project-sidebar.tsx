@@ -202,8 +202,9 @@ export function ProjectSidebar({ projectId }: { projectId: string }) {
         </span>
       </div>
 
-      {/* 데스크탑 고정 사이드바 */}
-      <aside className="hidden h-full w-60 shrink-0 border-r border-border lg:block">
+      {/* 데스크탑 고정 사이드바: 부모가 min-h-screen이라 h-full은 내용 높이로 줄어든다.
+          화면 높이에 고정해 본문이 길어도 배경이 끊기지 않고 스크롤 중에도 메뉴가 보이게 한다. */}
+      <aside className="hidden w-60 shrink-0 border-r border-border lg:sticky lg:top-0 lg:block lg:h-screen lg:overflow-y-auto">
         <SidebarContent
           projectId={projectId}
           projectName={projectName}
