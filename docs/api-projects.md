@@ -9,10 +9,17 @@
 | 프로젝트 및 멤버 조회 | 가능 | 가능 | 가능 |
 | AI Task 생성 | 가능 | 가능 | 가능 |
 | 프로젝트 설정 수정 | 가능 | 가능 | 불가 |
-| 멤버 추가·역할 변경·제거 | 가능 | 가능 | 불가 |
+| MEMBER로 멤버 추가 | 가능 | 가능 | 불가 |
+| ADMIN으로 멤버 추가 | 가능 | 불가 | 불가 |
+| 멤버 역할 변경 | 가능 | 불가 | 불가 |
+| MEMBER 제거 | 가능 | 가능 | 불가 |
+| ADMIN 제거 | 가능 | 불가 | 불가 |
+| 본인 탈퇴 (스스로 나가기) | 불가 | 가능 | 가능 |
 | 프로젝트 삭제 | 가능 | 불가 | 불가 |
 
 `Project.ownerId`가 최종 소유권 기준입니다. 프로젝트 생성 시 같은 사용자의 `Member(role=OWNER)`도 원자적으로 생성됩니다. OWNER 멤버는 역할을 바꾸거나 제거할 수 없습니다.
+
+관리자 권한의 부여·변경·회수(ADMIN 초대, 역할 변경, ADMIN 제거)는 OWNER만 할 수 있습니다. ADMIN끼리 서로 강등·제거해 소유자 모르게 관리 구조가 바뀌는 것을 막기 위해서입니다. 권한이 부족하면 `403 PROJECT_OWNER_REQUIRED`를 반환합니다.
 
 ## 프로젝트
 
@@ -95,6 +102,10 @@ OWNER만 호출할 수 있습니다. `GithubLink`, `Task`, `Member`, `Project`�
 
 OWNER 멤버는 역할 변경과 제거가 모두 금지됩니다.
 
+- 본인의 `memberId`로 호출하면 역할과 상관없이 프로젝트에서 나갑니다(OWNER 제외).
+- 다른 멤버는 OWNER·ADMIN이 MEMBER를, OWNER가 ADMIN을 제거할 수 있습니다.
+- 제거된 멤버가 담당하던 Task는 같은 트랜잭션에서 담당자가 비워집니다(`assignee: null`).
+
 ## AI Task 생성
 
 `POST /projects/:projectId/task-generations`
@@ -111,10 +122,10 @@ OWNER 멤버는 역할 변경과 제거가 모두 금지됩니다.
 |---:|---|---|
 | 400 | `VALIDATION_ERROR` | 요청 필드 또는 저장소 형식 오류 |
 | 400 | `INVALID_MEMBER_ROLE` | ADMIN/MEMBER 이외의 역할 지정 |
-| 400 | `PROJECT_OWNER_IMMUTABLE` | OWNER 역할 변경 또는 제거 시도 |
+| 400 | `PROJECT_OWNER_IMMUTABLE` | OWNER 역할 변경 또는 제거·탈퇴 시도 |
 | 401 | `UNAUTHORIZED` | 로그인 필요 |
 | 403 | `PROJECT_ACCESS_DENIED` | 멤버 또는 관리자 권한 부족 |
-| 403 | `PROJECT_OWNER_REQUIRED` | 소유자 전용 작업 요청 |
+| 403 | `PROJECT_OWNER_REQUIRED` | 소유자 전용 작업 요청 (프로젝트 삭제, 역할 변경, ADMIN 초대·제거) |
 | 404 | `PROJECT_NOT_FOUND` | 프로젝트 없음 |
 | 404 | `PROJECT_MEMBER_NOT_FOUND` | 프로젝트 멤버 없음 |
 | 404 | `USER_NOT_FOUND` | 해당 GitHub 로그인으로 가입한 사용자 없음 |
