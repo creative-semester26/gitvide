@@ -55,6 +55,8 @@ model User {
   // NULL로 비우면 즉시 로그아웃/세션 무효화가 되므로 6주차 작업의 토대이기도 하다.
   refreshTokenHash      String?   @unique
   refreshTokenExpiresAt DateTime?
+  // 로그아웃 시 1 증가한다. Access 토큰의 ver 클레임과 다르면 만료 전이라도 거부한다.
+  tokenVersion          Int       @default(0)
 
   ownedProjects Project[] @relation("ProjectOwner")
   memberships   Member[]

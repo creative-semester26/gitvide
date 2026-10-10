@@ -81,7 +81,7 @@ export class AuthService {
    * Refresh 토큰은 원문을 반환하되 DB에는 해시만 저장하므로, 원문을 아는 쪽은 클라이언트뿐이다.
    */
   async issueTokens(user: User): Promise<TokenPair> {
-    const payload: JwtPayload = { sub: user.id, githubId: user.githubId };
+    const payload: JwtPayload = { sub: user.id, githubId: user.githubId, ver: user.tokenVersion };
     const refreshToken = this.tokens.createRefreshToken();
     const refreshTokenExpiresAt = this.tokens.nextRefreshTokenExpiry();
 
@@ -122,6 +122,19 @@ export class AuthService {
     }
 
     return this.issueTokens(user);
+  }
+
+  /**
+   * 로그아웃. Refresh 토큰을 지우고 세션 버전을 올려, 이미 발급된 Access 토큰도 만료 전에 거부되게 한다.
+   * 쿠키가 없거나 이미 무효인 토큰이어도 실패로 보지 않는다 (프론트는 결과와 상관없이 로그아웃 상태로 전환한다).
+   */
+  async logout(refreshToken: string | undefined): Promise<void> {
+    if (!refreshToken) return;
+
+    const user = await this.users.findByRefreshTokenHash(this.tokens.hashToken(refreshToken));
+    if (!user) return;
+
+    await this.users.revokeSessions(user.id);
   }
 
   /** 없는 토큰과 위조된 토큰을 같은 응답으로 처리해 토큰 존재 여부를 흘리지 않는다. */

@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -146,9 +147,11 @@ export class ProjectsService {
   }
 
   async addMember(projectId: string, input: AddProjectMemberDto, userId: string) {
-    await this.projectAccess.requireAdmin(projectId, userId);
+    const myRole = await this.projectAccess.requireAdmin(projectId, userId);
     const githubLogin = this.requireText(input?.githubLogin, 'GitHub 로그인 아이디', 39);
     const role = this.validateAssignableRole(input?.role ?? MemberRole.MEMBER);
+    // ADMIN이 다른 사람을 ADMIN으로 들이면 소유자 모르게 관리자가 늘어나므로 소유자만 허용한다.
+    if (role === MemberRole.ADMIN) this.assertOwner(myRole);
 
     const user = await this.prisma.user.findFirst({
       where: { githubLogin: { equals: githubLogin, mode: 'insensitive' } },
@@ -186,10 +189,12 @@ export class ProjectsService {
     input: UpdateProjectMemberDto,
     userId: string,
   ) {
-    await this.projectAccess.requireAdmin(projectId, userId);
+    const myRole = await this.projectAccess.requireAdmin(projectId, userId);
     const role = this.validateAssignableRole(input?.role);
     const member = await this.findMemberOrThrow(projectId, memberId);
     this.assertNotOwner(member.role);
+    // 역할 변경은 관리자 권한의 부여·회수이므로 소유자만 할 수 있다.
+    this.assertOwner(myRole);
 
     return this.prisma.member.update({
       where: { id: memberId },
@@ -198,12 +203,28 @@ export class ProjectsService {
     });
   }
 
+  /**
+   * 멤버 제거. 본인은 역할과 상관없이 스스로 나갈 수 있고(OWNER 제외),
+   * 다른 멤버는 ADMIN 이상이 MEMBER를, OWNER가 ADMIN을 제거할 수 있다.
+   * 제거된 멤버가 맡던 Task는 담당자를 비워, 프로젝트 밖 사용자가 담당자로 남지 않게 한다.
+   */
   async removeMember(projectId: string, memberId: string, userId: string): Promise<{ id: string }> {
-    await this.projectAccess.requireAdmin(projectId, userId);
+    const myRole = await this.projectAccess.requireMember(projectId, userId);
     const member = await this.findMemberOrThrow(projectId, memberId);
     this.assertNotOwner(member.role);
 
-    await this.prisma.member.delete({ where: { id: memberId } });
+    if (member.userId !== userId) {
+      this.assertAdmin(myRole);
+      if (member.role === MemberRole.ADMIN) this.assertOwner(myRole);
+    }
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.task.updateMany({
+        where: { projectId, assigneeId: member.userId },
+        data: { assigneeId: null },
+      });
+      await tx.member.delete({ where: { id: memberId } });
+    });
     return { id: memberId };
   }
 
@@ -256,7 +277,7 @@ export class ProjectsService {
   private async findMemberOrThrow(projectId: string, memberId: string) {
     const member = await this.prisma.member.findFirst({
       where: { id: memberId, projectId },
-      select: { id: true, role: true },
+      select: { id: true, role: true, userId: true },
     });
     if (!member) {
       throw new NotFoundException({
@@ -272,6 +293,24 @@ export class ProjectsService {
       throw new BadRequestException({
         errorCode: ErrorCode.PROJECT_OWNER_IMMUTABLE,
         message: '프로젝트 소유자의 역할을 변경하거나 소유자를 제거할 수 없습니다.',
+      });
+    }
+  }
+
+  private assertAdmin(role: MemberRole): void {
+    if (role !== MemberRole.OWNER && role !== MemberRole.ADMIN) {
+      throw new ForbiddenException({
+        errorCode: ErrorCode.PROJECT_ACCESS_DENIED,
+        message: '프로젝트 관리자 권한이 필요합니다.',
+      });
+    }
+  }
+
+  private assertOwner(role: MemberRole): void {
+    if (role !== MemberRole.OWNER) {
+      throw new ForbiddenException({
+        errorCode: ErrorCode.PROJECT_OWNER_REQUIRED,
+        message: '관리자 권한의 부여·변경·회수는 프로젝트 소유자만 할 수 있습니다.',
       });
     }
   }

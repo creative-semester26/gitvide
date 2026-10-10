@@ -47,7 +47,7 @@ describe('ProjectsService - 프로젝트 및 멤버 관리', () => {
       },
       user: { findFirst: jest.fn() },
       githubLink: { deleteMany: jest.fn() },
-      task: { deleteMany: jest.fn() },
+      task: { deleteMany: jest.fn(), updateMany: jest.fn() },
     };
     prisma.$transaction = jest.fn((callback: (tx: typeof prisma) => Promise<unknown>) =>
       callback(prisma),
@@ -182,12 +182,130 @@ describe('ProjectsService - 프로젝트 및 멤버 관리', () => {
     expect(prisma.member.update).not.toHaveBeenCalled();
   });
 
-  it('일반 멤버 제거 후 삭제된 memberId를 반환한다', async () => {
-    prisma.member.findFirst.mockResolvedValue({ id: 'member-1', role: MemberRole.MEMBER });
+  it('ADMIN은 다른 사람을 ADMIN으로 초대할 수 없다', async () => {
+    access.requireAdmin.mockResolvedValue(MemberRole.ADMIN);
+
+    await expect(
+      service.addMember('project-1', { githubLogin: 'member', role: MemberRole.ADMIN }, 'admin-1'),
+    ).rejects.toMatchObject({
+      status: 403,
+      response: { errorCode: ErrorCode.PROJECT_OWNER_REQUIRED },
+    });
+    expect(prisma.user.findFirst).not.toHaveBeenCalled();
+  });
+
+  it('OWNER는 ADMIN으로 초대할 수 있다', async () => {
+    access.requireAdmin.mockResolvedValue(MemberRole.OWNER);
+    prisma.user.findFirst.mockResolvedValue({ id: 'member-user-1' });
+    prisma.member.findUnique.mockResolvedValue(null);
+    prisma.member.create.mockResolvedValue({ id: 'member-1', role: MemberRole.ADMIN });
+
+    await service.addMember('project-1', { githubLogin: 'member', role: MemberRole.ADMIN }, 'owner-1');
+
+    expect(prisma.member.create).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ role: MemberRole.ADMIN }) }),
+    );
+  });
+
+  it('역할 변경은 OWNER만 할 수 있다', async () => {
+    access.requireAdmin.mockResolvedValue(MemberRole.ADMIN);
+    prisma.member.findFirst.mockResolvedValue({
+      id: 'member-1',
+      role: MemberRole.MEMBER,
+      userId: 'member-user-1',
+    });
+
+    await expect(
+      service.updateMember('project-1', 'member-1', { role: MemberRole.ADMIN }, 'admin-1'),
+    ).rejects.toMatchObject({ response: { errorCode: ErrorCode.PROJECT_OWNER_REQUIRED } });
+    expect(prisma.member.update).not.toHaveBeenCalled();
+  });
+
+  it('OWNER는 멤버 역할을 변경할 수 있다', async () => {
+    access.requireAdmin.mockResolvedValue(MemberRole.OWNER);
+    prisma.member.findFirst.mockResolvedValue({
+      id: 'member-1',
+      role: MemberRole.MEMBER,
+      userId: 'member-user-1',
+    });
+
+    await service.updateMember('project-1', 'member-1', { role: MemberRole.ADMIN }, 'owner-1');
+
+    expect(prisma.member.update).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: 'member-1' }, data: { role: MemberRole.ADMIN } }),
+    );
+  });
+
+  it('ADMIN이 일반 멤버를 제거하면 담당 Task의 담당자를 비우고 memberId를 반환한다', async () => {
+    access.requireMember.mockResolvedValue(MemberRole.ADMIN);
+    prisma.member.findFirst.mockResolvedValue({
+      id: 'member-1',
+      role: MemberRole.MEMBER,
+      userId: 'member-user-1',
+    });
 
     await expect(service.removeMember('project-1', 'member-1', 'admin-1')).resolves.toEqual({
       id: 'member-1',
     });
+    expect(prisma.task.updateMany).toHaveBeenCalledWith({
+      where: { projectId: 'project-1', assigneeId: 'member-user-1' },
+      data: { assigneeId: null },
+    });
     expect(prisma.member.delete).toHaveBeenCalledWith({ where: { id: 'member-1' } });
+  });
+
+  it('일반 멤버는 다른 멤버를 제거할 수 없다', async () => {
+    access.requireMember.mockResolvedValue(MemberRole.MEMBER);
+    prisma.member.findFirst.mockResolvedValue({
+      id: 'member-2',
+      role: MemberRole.MEMBER,
+      userId: 'other-user',
+    });
+
+    await expect(
+      service.removeMember('project-1', 'member-2', 'member-user-1'),
+    ).rejects.toMatchObject({ response: { errorCode: ErrorCode.PROJECT_ACCESS_DENIED } });
+    expect(prisma.member.delete).not.toHaveBeenCalled();
+  });
+
+  it('일반 멤버는 스스로 프로젝트에서 나갈 수 있다', async () => {
+    access.requireMember.mockResolvedValue(MemberRole.MEMBER);
+    prisma.member.findFirst.mockResolvedValue({
+      id: 'member-1',
+      role: MemberRole.MEMBER,
+      userId: 'member-user-1',
+    });
+
+    await expect(
+      service.removeMember('project-1', 'member-1', 'member-user-1'),
+    ).resolves.toEqual({ id: 'member-1' });
+    expect(prisma.member.delete).toHaveBeenCalledWith({ where: { id: 'member-1' } });
+  });
+
+  it('ADMIN은 다른 ADMIN을 제거할 수 없다', async () => {
+    access.requireMember.mockResolvedValue(MemberRole.ADMIN);
+    prisma.member.findFirst.mockResolvedValue({
+      id: 'admin-member-2',
+      role: MemberRole.ADMIN,
+      userId: 'admin-2',
+    });
+
+    await expect(
+      service.removeMember('project-1', 'admin-member-2', 'admin-1'),
+    ).rejects.toMatchObject({ response: { errorCode: ErrorCode.PROJECT_OWNER_REQUIRED } });
+    expect(prisma.member.delete).not.toHaveBeenCalled();
+  });
+
+  it('OWNER는 스스로 나갈 수 없다', async () => {
+    access.requireMember.mockResolvedValue(MemberRole.OWNER);
+    prisma.member.findFirst.mockResolvedValue({
+      id: 'owner-member',
+      role: MemberRole.OWNER,
+      userId: 'owner-1',
+    });
+
+    await expect(
+      service.removeMember('project-1', 'owner-member', 'owner-1'),
+    ).rejects.toMatchObject({ response: { errorCode: ErrorCode.PROJECT_OWNER_IMMUTABLE } });
   });
 });

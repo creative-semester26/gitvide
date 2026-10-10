@@ -133,7 +133,7 @@ Task와 모든 하위 Task를 한 트랜잭션에서 삭제합니다. 연결돼 
 | 400 | `TASK_TREE_TOO_DEEP` | 트리 깊이 5단계 초과 |
 | 400 | `TASK_ASSIGNEE_NOT_MEMBER` | 프로젝트 멤버가 아닌 담당자 지정 |
 | 400 | `TASK_INVALID_STATUS_TRANSITION` | 허용하지 않는 상태 전이 (예: DONE → NOT_STARTED) |
-| 401 | `UNAUTHORIZED` | 로그인 필요 |
+| 401 | `TOKEN_MISSING` · `TOKEN_EXPIRED` · `TOKEN_INVALID` | 로그인 필요 또는 토큰 만료·무효 ([error-codes.md](error-codes.md)) |
 | 403 | `PROJECT_ACCESS_DENIED` | 프로젝트 멤버 아님, 또는 삭제 시 관리자 권한 부족 |
 | 404 | `PROJECT_NOT_FOUND` | 프로젝트 없음 |
 | 404 | `TASK_NOT_FOUND` | Task 없음 (다른 프로젝트의 Task 포함) |

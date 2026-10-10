@@ -27,6 +27,7 @@ const userFixture = (overrides: Partial<User> = {}): User =>
     createdAt: new Date(),
     refreshTokenHash: null,
     refreshTokenExpiresAt: null,
+    tokenVersion: 0,
     ...overrides,
   }) as User;
 
@@ -43,7 +44,9 @@ const errorCodeOf = async (promise: Promise<unknown>): Promise<string> => {
 describe('AuthService', () => {
   let service: AuthService;
   let jwt: JwtService;
-  let users: jest.Mocked<Pick<UsersService, 'setRefreshToken' | 'findByRefreshTokenHash'>>;
+  let users: jest.Mocked<
+    Pick<UsersService, 'setRefreshToken' | 'findByRefreshTokenHash' | 'revokeSessions'>
+  >;
 
   beforeEach(() => {
     const config = { get: (key: string) => ENV[key] } as ConfigService;
@@ -51,6 +54,7 @@ describe('AuthService', () => {
     users = {
       setRefreshToken: jest.fn().mockResolvedValue(undefined),
       findByRefreshTokenHash: jest.fn().mockResolvedValue(null),
+      revokeSessions: jest.fn().mockResolvedValue(undefined),
     };
 
     service = new AuthService(
@@ -77,6 +81,12 @@ describe('AuthService', () => {
       const { accessToken } = await service.issueTokens(userFixture());
 
       expect(jwt.verify(accessToken)).toMatchObject({ sub: 'user-1', githubId: '12345' });
+    });
+
+    it('Access 토큰에 현재 세션 버전을 담는다', async () => {
+      const { accessToken } = await service.issueTokens(userFixture({ tokenVersion: 2 }));
+
+      expect(jwt.verify(accessToken)).toMatchObject({ ver: 2 });
     });
 
     it('설정한 일수만큼 Refresh 만료 시각을 잡는다', async () => {
@@ -132,6 +142,31 @@ describe('AuthService', () => {
         sha256(tokens.refreshToken),
         expect.any(Date),
       );
+    });
+  });
+
+  describe('logout', () => {
+    it('Refresh 토큰의 주인 세션을 모두 끊는다', async () => {
+      users.findByRefreshTokenHash.mockResolvedValue(userFixture());
+
+      await service.logout('current');
+
+      expect(users.findByRefreshTokenHash).toHaveBeenCalledWith(sha256('current'));
+      expect(users.revokeSessions).toHaveBeenCalledWith('user-1');
+    });
+
+    it('쿠키가 없으면 조회 없이 성공으로 끝낸다', async () => {
+      await expect(service.logout(undefined)).resolves.toBeUndefined();
+
+      expect(users.findByRefreshTokenHash).not.toHaveBeenCalled();
+      expect(users.revokeSessions).not.toHaveBeenCalled();
+    });
+
+    it('이미 무효인 토큰이어도 실패로 보지 않는다', async () => {
+      users.findByRefreshTokenHash.mockResolvedValue(null);
+
+      await expect(service.logout('stale')).resolves.toBeUndefined();
+      expect(users.revokeSessions).not.toHaveBeenCalled();
     });
   });
 

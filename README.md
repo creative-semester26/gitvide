@@ -22,6 +22,8 @@ GitHub를 쓰는 소규모 개발팀을 위한 AI Task 분해 + 진행도 자동
 
 Task CRUD, 상태 전이 규칙은 [Task 관리 API 문서](docs/api-tasks.md)를 참고합니다.
 
+전체 에러 코드와 프론트 처리 방법은 [공통 에러 코드 문서](docs/error-codes.md)를 참고합니다.
+
 자세한 엔터티/관계는 [docs/erd.md](docs/erd.md), 모듈 간 흐름은 [docs/architecture.md](docs/architecture.md) 참고.
 
 ## 로컬 실행

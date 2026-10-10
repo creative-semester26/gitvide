@@ -17,7 +17,17 @@ describe('TokenService', () => {
     it('유효한 토큰에서 사용자 정보를 복원한다', () => {
       const token = service.signAccessToken({ sub: 'user-1', githubId: '12345' });
 
-      expect(service.verifyAccessToken(token)).toEqual({ userId: 'user-1', githubId: '12345' });
+      expect(service.verifyAccessToken(token)).toEqual({
+        userId: 'user-1',
+        githubId: '12345',
+        tokenVersion: 0,
+      });
+    });
+
+    it('세션 버전(ver)을 함께 복원한다', () => {
+      const token = service.signAccessToken({ sub: 'user-1', githubId: '12345', ver: 3 });
+
+      expect(service.verifyAccessToken(token)).toMatchObject({ tokenVersion: 3 });
     });
 
     it('만료된 토큰은 TOKEN_EXPIRED로 구분한다', () => {

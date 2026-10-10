@@ -85,6 +85,24 @@ export class AuthController {
     return { accessToken: tokens.accessToken };
   }
 
+  /**
+   * 로그아웃. 인증 가드를 두지 않는다: Access 토큰이 이미 만료됐어도 로그아웃은 성공해야 하기 때문이다.
+   * 대상 사용자는 Refresh 쿠키로 찾고, 결과와 상관없이 쿠키를 지운다.
+   */
+  @Post('logout')
+  @HttpCode(HttpStatus.OK)
+  async logout(@Req() req: Request, @Res({ passthrough: true }) res: Response): Promise<null> {
+    await this.authService.logout(req.cookies?.[REFRESH_COOKIE]);
+    res.clearCookie(REFRESH_COOKIE, {
+      httpOnly: true,
+      sameSite: 'lax',
+      secure: this.isProduction(),
+      path: COOKIE_PATH,
+    });
+
+    return null;
+  }
+
   private setRefreshCookie(res: Response, tokens: TokenPair): void {
     res.cookie(REFRESH_COOKIE, tokens.refreshToken, {
       httpOnly: true,

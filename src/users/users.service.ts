@@ -99,4 +99,16 @@ export class UsersService {
       data: { refreshTokenHash, refreshTokenExpiresAt },
     });
   }
+
+  /** 모든 세션을 끊는다. Refresh 토큰을 지우고 tokenVersion을 올려 기존 Access 토큰도 무효화한다. */
+  async revokeSessions(userId: string): Promise<void> {
+    await this.prisma.user.update({
+      where: { id: userId },
+      data: {
+        refreshTokenHash: null,
+        refreshTokenExpiresAt: null,
+        tokenVersion: { increment: 1 },
+      },
+    });
+  }
 }
