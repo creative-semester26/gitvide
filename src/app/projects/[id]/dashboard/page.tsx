@@ -1,12 +1,17 @@
 "use client";
 
 import { use, useCallback, useEffect, useState } from "react";
+import Link from "next/link";
+import { Activity, ListTree } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
 import { Skeleton } from "@/components/ui/skeleton";
 import { AvatarFallbackCircle } from "@/components/avatar-fallback-circle";
 import { GithubStatusBadge } from "@/components/status-badge";
 import { GithubSyncButton } from "@/components/github-sync-button";
+import { EmptyState } from "@/components/empty-state";
+import { RepoNotLinkedState } from "@/components/repo-not-linked-state";
 import { FeatureProgressChart } from "@/components/charts/feature-progress-chart";
 import { TaskStatusChart } from "@/components/charts/task-status-chart";
 import { ApiError } from "@/lib/api";
@@ -117,6 +122,19 @@ export default function DashboardPage({
     statusCounts,
   } = data;
 
+  // 차트 두 개가 모두 Task가 없을 때 같은 곳(Task Tree)으로 안내한다.
+  const goToTasks = (
+    <Button
+      render={<Link href={`/projects/${id}/tasks`} />}
+      nativeButton={false}
+      variant="outline"
+      className="gap-2 border-border text-foreground"
+    >
+      <ListTree className="h-4 w-4" />
+      Task 추가하러 가기
+    </Button>
+  );
+
   return (
     <div className="mx-auto w-full max-w-5xl space-y-8 px-4 py-6 sm:px-6 sm:py-10">
       <div className="flex flex-col items-start gap-4 sm:flex-row sm:items-start sm:justify-between">
@@ -171,7 +189,7 @@ export default function DashboardPage({
             </h2>
           </CardHeader>
           <CardContent>
-            <FeatureProgressChart features={featureProgress} />
+            <FeatureProgressChart features={featureProgress} emptyAction={goToTasks} />
           </CardContent>
         </Card>
 
@@ -182,7 +200,7 @@ export default function DashboardPage({
             </h2>
           </CardHeader>
           <CardContent>
-            <TaskStatusChart counts={statusCounts} />
+            <TaskStatusChart counts={statusCounts} emptyAction={goToTasks} />
           </CardContent>
         </Card>
       </div>
@@ -194,13 +212,17 @@ export default function DashboardPage({
           </h2>
         </CardHeader>
         <CardContent className="space-y-3">
-          {activity.length === 0 && (
-            <p className="rounded-md border border-dashed border-border px-3 py-6 text-center text-sm text-muted-foreground">
-              {repoLinked
-                ? "아직 표시할 GitHub 활동이 없어요"
-                : "연결된 Repository가 없어요. GitHub 연동에서 Repository를 먼저 연결해주세요"}
-            </p>
-          )}
+          {activity.length === 0 &&
+            (repoLinked ? (
+              <EmptyState
+                icon={Activity}
+                size="compact"
+                title="아직 표시할 GitHub 활동이 없어요"
+                description="Issue나 PR이 생기면 동기화 후 여기에 표시돼요"
+              />
+            ) : (
+              <RepoNotLinkedState projectId={id} size="compact" />
+            ))}
           {activity.map((item) => (
             <div
               key={`${item.itemType}-${item.number}`}

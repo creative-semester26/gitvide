@@ -2,13 +2,14 @@
 
 import { use, useEffect, useState } from "react";
 import { toast } from "sonner";
-import { Search, Star, Check, Lock } from "lucide-react";
+import { Search, SearchX, Star, Check, Lock } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { AvatarFallbackCircle } from "@/components/avatar-fallback-circle";
+import { EmptyState } from "@/components/empty-state";
 import { describeApiError } from "@/lib/api-error-messages";
 import { formatRelativeTime } from "@/lib/format-time";
 import { githubApi } from "@/lib/services/github";
@@ -111,6 +112,29 @@ export default function GithubConnectPage({
               </CardContent>
             </Card>
           ))}
+        {repositories !== null && filtered.length === 0 && (
+          <EmptyState
+            icon={SearchX}
+            size="compact"
+            title={
+              query
+                ? `'${query}'와 일치하는 Repository가 없어요`
+                : "불러올 Repository가 없어요"
+            }
+            description={
+              query
+                ? "이름의 일부만 입력해도 검색돼요"
+                : "GitHub 계정에 Repository를 만든 뒤 다시 시도해주세요"
+            }
+            action={
+              query ? (
+                <Button variant="outline" onClick={() => setQuery("")}>
+                  검색어 지우기
+                </Button>
+              ) : undefined
+            }
+          />
+        )}
         {repositories !== null &&
           filtered.map((repo) => {
           const connected = repoLink?.githubRepoId === repo.id;

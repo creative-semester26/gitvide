@@ -2,6 +2,7 @@
 
 import { use, useEffect, useState } from "react";
 import { toast } from "sonner";
+import { Inbox } from "lucide-react";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -15,6 +16,9 @@ import {
 } from "@/components/ui/select";
 import { AvatarFallbackCircle } from "@/components/avatar-fallback-circle";
 import { GithubStatusBadge } from "@/components/status-badge";
+import { EmptyState } from "@/components/empty-state";
+import { RepoNotLinkedState } from "@/components/repo-not-linked-state";
+import { Button } from "@/components/ui/button";
 import { ApiError } from "@/lib/api";
 import { describeApiError } from "@/lib/api-error-messages";
 import { formatDate } from "@/lib/format-time";
@@ -145,10 +149,30 @@ export default function GithubIssuesPage({
             <Skeleton key={i} className="h-24 w-full" />
           ))}
 
-        {items !== null && !repoLinked && (
-          <p className="rounded-md border border-dashed border-border px-3 py-6 text-center text-sm text-muted-foreground">
-            연결된 Repository가 없어요. GitHub 연동에서 Repository를 먼저 연결해주세요
-          </p>
+        {items !== null && !repoLinked && <RepoNotLinkedState projectId={id} />}
+
+        {items !== null && repoLinked && filtered.length === 0 && (
+          <EmptyState
+            icon={Inbox}
+            size="compact"
+            title={
+              filter === "전체"
+                ? "아직 Issue나 PR이 없어요"
+                : `${filter} 상태인 Issue / PR이 없어요`
+            }
+            description={
+              filter === "전체"
+                ? "GitHub에서 Issue나 PR을 만들면 여기에 표시돼요"
+                : undefined
+            }
+            action={
+              filter === "전체" ? undefined : (
+                <Button variant="outline" onClick={() => setFilter("전체")}>
+                  전체 보기
+                </Button>
+              )
+            }
+          />
         )}
 
         {items !== null &&

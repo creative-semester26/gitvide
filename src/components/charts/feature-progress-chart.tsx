@@ -21,8 +21,11 @@ const CHART_HEIGHT = "h-64";
 
 export function FeatureProgressChart({
   features,
+  emptyAction,
 }: {
   features: FeatureProgress[];
+  /** 집계할 기능이 없을 때 빈 상태 안내에 함께 보여줄 다음 행동 버튼. */
+  emptyAction?: React.ReactNode;
 }) {
   const tokens = useChartTokens();
 
@@ -30,8 +33,10 @@ export function FeatureProgressChart({
     return (
       <EmptyState
         icon={ChartNoAxesColumn}
+        size="compact"
         title="표시할 기능이 없어요"
-        description="Task를 추가하면 기능별 진행도가 집계됩니다"
+        description="Task를 추가하면 기능별 진행도가 집계돼요"
+        action={emptyAction}
       />
     );
   }
