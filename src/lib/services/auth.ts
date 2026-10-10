@@ -1,4 +1,12 @@
-import { apiPost, refreshAccessToken, resolveApiUrl } from "@/lib/api";
+import {
+  apiPost,
+  hasAccessToken,
+  refreshAccessToken,
+  resolveApiUrl,
+  setAccessToken,
+  usesMockApi,
+} from "@/lib/api";
+import { session } from "@/lib/session";
 
 /**
  * 로그인 호출을 모아 둔다. 실제 GitHub OAuth 흐름은 팀원 A 구현 기준이다.
@@ -27,8 +35,34 @@ export const authApi = {
     return refreshAccessToken();
   },
 
-  /** 서버 세션/토큰 무효화 자리. 실제 구현 전까지는 항상 성공하는 목업이다. */
-  logout() {
-    return apiPost<null>("/api/auth/logout");
+  /**
+   * 보호된 화면에 들어올 때 로그인 상태인지 확인한다.
+   * - 목 API 모드: 목업 로그인이 저장한 세션 정보가 있는지 본다.
+   * - 실제 API 모드: 메모리에 Access 토큰이 있는지 보고, 없으면(새로고침 등) Refresh 쿠키로
+   *   재발급을 시도한다. 재발급이 실패하면 로그인되지 않은 것으로 본다.
+   */
+  async ensureSignedIn(): Promise<boolean> {
+    if (usesMockApi) return session.get() !== null;
+    if (hasAccessToken()) return true;
+    try {
+      await refreshAccessToken();
+      return true;
+    } catch {
+      return false;
+    }
+  },
+
+  /**
+   * 서버 로그아웃(토큰 무효화)을 요청하고, 결과와 상관없이 브라우저에 남은 로그인 정보
+   * (세션 사용자 정보, 메모리의 Access 토큰)를 지운다. 서버 호출이 실패해도 화면은
+   * 로그아웃된 상태여야 다시 로그인하게 할 수 있다.
+   */
+  async logout() {
+    try {
+      await apiPost<null>("/api/auth/logout");
+    } finally {
+      session.clear();
+      setAccessToken(null);
+    }
   },
 };

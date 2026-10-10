@@ -41,6 +41,9 @@ export class ApiError extends Error {
  */
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL ?? "";
 
+/** MSW 목 API로 동작하는지. 로그인 여부 판단처럼 모드마다 기준이 다른 곳에서 쓴다. */
+export const usesMockApi = !API_BASE_URL;
+
 /**
  * 서비스 계층은 목 API 기준 경로(`/api/projects/...`)를 쓴다. 실제 백엔드(NestJS)에는
  * `/api` 접두사가 없으므로 떼어 내고 base URL을 붙인다. 화면·서비스 코드는 모드를 몰라도 된다.
@@ -58,6 +61,10 @@ let accessToken: string | null = null;
 
 export function setAccessToken(token: string | null) {
   accessToken = token;
+}
+
+export function hasAccessToken(): boolean {
+  return accessToken !== null;
 }
 
 const REFRESH_PATH = "/api/auth/refresh";

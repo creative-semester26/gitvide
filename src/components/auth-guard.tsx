@@ -2,27 +2,33 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { session } from "@/lib/session";
+import { authApi } from "@/lib/services/auth";
 
 /**
  * 로그인하지 않은 상태로 보호된 화면에 들어오면 /login으로 돌려보낸다.
- * 실제 인증(토큰 검증)은 팀원 A 담당이며, 지금은 세션 스토리지에 로그인
- * 사용자 정보가 있는지만 클라이언트에서 확인하는 목업 수준의 가드다.
+ * 로그인 여부의 기준은 모드마다 다르다(authApi.ensureSignedIn 참고).
  *
- * 로그인 여부는 렌더링 중에 한 번만 읽어 초기 상태로 쓴다(세션은 이 컴포넌트가
- * 바꾸지 않는 외부 값이라 effect로 동기화할 대상이 아니다). 리다이렉트는
- * 렌더 이후 effect에서 수행하고, 그동안은 자식을 렌더링하지 않아 로그인 안 된
- * 화면이 잠깐이라도 깜빡여 보이지 않게 한다.
+ * 서버 렌더와 하이드레이션 첫 렌더는 항상 "확인 중"(아무것도 그리지 않음)으로 시작한다.
+ * 첫 렌더에서 sessionStorage나 메모리 토큰을 바로 읽으면 서버와 브라우저의 결과가 달라
+ * 하이드레이션 오류가 난다. 확인이 끝나면 화면을 보여주거나 /login으로 보낸다.
  */
 export function AuthGuard({ children }: { children: React.ReactNode }) {
   const router = useRouter();
-  const [isLoggedIn] = useState(() => !!session.get());
+  const [signedIn, setSignedIn] = useState<boolean | null>(null);
 
   useEffect(() => {
-    if (!isLoggedIn) router.replace("/login");
-  }, [isLoggedIn, router]);
+    let cancelled = false;
+    authApi.ensureSignedIn().then((ok) => {
+      if (cancelled) return;
+      if (ok) setSignedIn(true);
+      else router.replace("/login");
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [router]);
 
-  if (!isLoggedIn) return null;
+  if (!signedIn) return null;
 
   return <>{children}</>;
 }

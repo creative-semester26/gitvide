@@ -12,7 +12,7 @@ import { AvatarFallbackCircle } from "@/components/avatar-fallback-circle";
 import { describeApiError } from "@/lib/api-error-messages";
 import { formatRelativeTime } from "@/lib/format-time";
 import { githubApi } from "@/lib/services/github";
-import { session } from "@/lib/session";
+import { useSessionUser } from "@/lib/session";
 import type { RepoLink, Repository } from "@/lib/domains/github";
 import { cn } from "@/lib/utils";
 
@@ -24,8 +24,8 @@ export default function GithubConnectPage({
   const [repositories, setRepositories] = useState<Repository[] | null>(null);
   const [repoLink, setRepoLink] = useState<RepoLink | null>(null);
   const [pending, setPending] = useState(false);
-  // session.get()은 sessionStorage를 읽는 동기 함수라 effect 없이 초기값으로 바로 쓸 수 있다.
-  const [userName] = useState(() => session.get()?.name ?? "사용자");
+  // 실제 API 모드에는 아직 사용자 정보 조회 API가 없어 목업 로그인 때만 이름이 채워진다.
+  const userName = useSessionUser()?.name ?? "사용자";
 
   useEffect(() => {
     let cancelled = false;
