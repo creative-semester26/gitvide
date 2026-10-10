@@ -277,3 +277,66 @@ describe("팀원 현황", () => {
     expect(body.success === false && body.errorCode).toBe("PROJECT_NOT_FOUND");
   });
 });
+
+describe("AI Task 생성 (4주차 확정 계약)", () => {
+  it("호출 즉시 저장하고 { tasks: [{ title, children }] }를 돌려준다", async () => {
+    const before = await call<Array<{ id: string }>>("/api/projects/1/tasks");
+    const { status, body } = await call<{
+      tasks: Array<{ title: string; children: unknown[] }>;
+    }>("/api/projects/1/task-generations", {
+      method: "POST",
+      body: JSON.stringify({ description: "팀 프로젝트 관리 도구" }),
+    });
+
+    expect(status).toBe(200);
+    if (!body.success) throw new Error("실패 응답");
+    expect(body.data.tasks[0]).toHaveProperty("title");
+    expect(body.data.tasks[0]).toHaveProperty("children");
+
+    const after = await call<Array<{ id: string }>>("/api/projects/1/tasks");
+    if (!before.body.success || !after.body.success) throw new Error("실패 응답");
+    expect(after.body.data.length).toBeGreaterThan(before.body.data.length);
+  });
+
+  it("하위 Task는 부모 Task의 id를 parentId로 갖는다", async () => {
+    await call("/api/projects/2/task-generations", {
+      method: "POST",
+      body: JSON.stringify({ description: "설명" }),
+    });
+    const { body } = await call<Array<{ id: string; parentId: string | null; title: string }>>(
+      "/api/projects/2/tasks"
+    );
+    if (!body.success) throw new Error("실패 응답");
+    const parent = body.data.find((t) => t.title === "회원 인증");
+    const child = body.data.find((t) => t.title === "GitHub OAuth 로그인");
+    expect(parent).toBeDefined();
+    expect(child?.parentId).toBe(parent?.id);
+  });
+
+  it("설명이 비어 있으면 VALIDATION_ERROR", async () => {
+    const { status, body } = await call("/api/projects/1/task-generations", {
+      method: "POST",
+      body: JSON.stringify({ description: "  " }),
+    });
+    expect(status).toBe(400);
+    expect(body.success === false && body.errorCode).toBe("VALIDATION_ERROR");
+  });
+
+  it("없는 프로젝트면 PROJECT_NOT_FOUND 404", async () => {
+    const { status, body } = await call("/api/projects/nope/task-generations", {
+      method: "POST",
+      body: JSON.stringify({ description: "설명" }),
+    });
+    expect(status).toBe(404);
+    expect(body.success === false && body.errorCode).toBe("PROJECT_NOT_FOUND");
+  });
+});
+
+describe("Access 토큰 재발급 (목)", () => {
+  it("accessToken을 돌려준다", async () => {
+    const { body } = await call<{ accessToken: string }>("/api/auth/refresh", {
+      method: "POST",
+    });
+    expect(body.success && body.data.accessToken).toBeTruthy();
+  });
+});

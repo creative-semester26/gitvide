@@ -2,14 +2,14 @@ import { http } from "msw";
 import { db } from "@/mocks/db";
 import { ok, fail } from "@/mocks/response";
 import type { GithubItem, GithubItemType } from "@/lib/domains/github";
-import type { TaskStatus } from "@/lib/domains/task";
+import type { GeneratedTaskNode, TaskStatus } from "@/lib/domains/task";
 
 /**
  * 목 API 경로와 응답 형태는 팀원 B가 3주차에 확정한 명세를 따른다.
  * 실제 API로 교체할 때 화면 코드를 고치지 않아도 되도록 여기서 미리 맞춰 둔다.
  *
  * 명세에 없어 프론트에서 추가로 요청할 엔드포인트는 [요청 예정] 주석으로 표시했다.
- * AI 기능 분해(POST /api/tasks/decompose)는 저장 시점이 아직 협의 중이라 현행 유지한다.
+ * AI Task 생성은 4주차에 팀원 B 구현(즉시 저장)으로 확정되어 그 계약을 따른다.
  */
 
 const DEFAULT_PER_PAGE = 30;
@@ -53,6 +53,12 @@ export const handlers = [
     return ok({
       user: { name: "testuser", avatarUrl: null as string | null },
     });
+  }),
+
+  // 실제 백엔드는 Refresh 쿠키를 검증·회전하고 새 Access 토큰을 준다(팀원 A).
+  // 목 API는 인증을 검사하지 않으므로 항상 발급만 해 /auth/callback 흐름을 확인할 수 있게 한다.
+  http.post("*/api/auth/refresh", () => {
+    return ok({ accessToken: "mock-access-token" });
   }),
 
   // 서버 세션/토큰 무효화는 팀원 A 담당. 화면이 로그아웃 흐름을 탈 수 있도록
@@ -157,14 +163,23 @@ export const handlers = [
     return ok(null, "Task를 삭제했어요");
   }),
 
-  // AI 기능 분해: 설명 텍스트를 받아 Task 초안 목록을 만들어 준다(실제 저장은 하지 않음 —
-  // 확인 다이얼로그에서 사용자가 선택/수정 후 별도로 POST .../tasks 로 저장한다).
-  // B의 명세(POST /api/projects/{id}/task-generations)는 서버가 즉시 저장하는 방식이라
-  // 저장 시점을 협의한 뒤 교체할 예정이다. 그전까지 현행 계약을 유지한다.
-  http.post("*/api/tasks/decompose", async () => {
-    return ok(
-      mockDecomposeResult.map((task, i) => ({ ...task, id: `draft-${i}` }))
-    );
+  // AI Task 생성 (팀원 B 구현 기준, 4주차 확정). 호출 즉시 트리 전체를 저장하고
+  // 제목·하위 구조만 돌려준다. 실제 서버는 트리를 한 트랜잭션으로 저장해 부분 저장이 없다.
+  http.post("*/api/projects/:id/task-generations", async ({ params, request }) => {
+    const projectId = params.id as string;
+    const body = (await request.json()) as { description?: string };
+    if (!body.description?.trim()) {
+      return fail("VALIDATION_ERROR", "프로젝트 설명을 입력해 주세요.");
+    }
+    if (!db.projects.get(projectId)) {
+      return fail("PROJECT_NOT_FOUND", "프로젝트를 찾을 수 없어요", 404);
+    }
+    const save = (node: GeneratedTaskNode, parentId: string | null) => {
+      const task = db.tasks.create(projectId, { title: node.title, assignee: "", parentId });
+      node.children.forEach((child) => save(child, task.id));
+    };
+    mockGeneratedTasks.forEach((node) => save(node, null));
+    return ok({ tasks: mockGeneratedTasks });
   }),
 
   // --- Members ---
@@ -317,18 +332,36 @@ export const handlers = [
 ];
 
 /**
- * 시연용 목업 AI 분해 결과. 실제 LLM 연동 전까지 고정된 응답을 준다.
- * 원본은 팀원 B 담당 API로 대체될 예정.
+ * 시연용 목업 AI 생성 결과. 실제 서버는 OpenAI Structured Outputs로
+ * { title, children } 재귀 구조를 만든다(팀원 B 구현).
  */
-const mockDecomposeResult: Array<{
-  title: string;
-  assignee: string;
-  status: TaskStatus;
-}> = [
-  { title: "회원가입 / GitHub OAuth 로그인", assignee: "김도현", status: "미시작" },
-  { title: "프로젝트 생성 및 관리 API", assignee: "김도현", status: "미시작" },
-  { title: "GitHub Repository 연동", assignee: "이서연", status: "미시작" },
-  { title: "AI 기능 자동 분해 모듈", assignee: "이서연", status: "미시작" },
-  { title: "Task Tree UI 구현", assignee: "박지민", status: "미시작" },
-  { title: "Dashboard 시각화", assignee: "박지민", status: "미시작" },
+const mockGeneratedTasks: GeneratedTaskNode[] = [
+  {
+    title: "회원 인증",
+    children: [
+      { title: "GitHub OAuth 로그인", children: [] },
+      { title: "JWT 토큰 발급/갱신", children: [] },
+    ],
+  },
+  {
+    title: "프로젝트 관리",
+    children: [
+      { title: "프로젝트 생성/수정/삭제", children: [] },
+      { title: "팀원 초대 및 권한 관리", children: [] },
+    ],
+  },
+  {
+    title: "GitHub 연동",
+    children: [
+      { title: "Repository 연결", children: [] },
+      { title: "Issue/PR 조회", children: [] },
+    ],
+  },
+  {
+    title: "Dashboard",
+    children: [
+      { title: "진행률 차트", children: [] },
+      { title: "팀원별 현황 카드", children: [] },
+    ],
+  },
 ];

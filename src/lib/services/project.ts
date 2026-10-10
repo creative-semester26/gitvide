@@ -1,7 +1,7 @@
 import { apiDelete, apiGet, apiPatch, apiPost } from "@/lib/api";
 import type { MemberProgress } from "@/lib/domains/member";
 import type { Project } from "@/lib/domains/project";
-import type { FlatTask, TaskStatus } from "@/lib/domains/task";
+import type { FlatTask, GeneratedTaskNode, TaskStatus } from "@/lib/domains/task";
 
 /**
  * 프로젝트·Task 호출을 모아 둔다. 화면이 경로 문자열을 직접 쓰지 않도록 하는 것이 목적이며,
@@ -22,6 +22,11 @@ export type ProjectProgress = {
   /** 0~100 정수 */
   projectProgress: number;
   tasks: Array<{ taskId: string; progressRate: number }>;
+};
+
+/** POST /api/projects/{id}/task-generations 응답. */
+export type TaskGenerationResult = {
+  tasks: GeneratedTaskNode[];
 };
 
 export const projectApi = {
@@ -77,5 +82,17 @@ export const projectApi = {
 
   deleteTask(projectId: string, taskId: string) {
     return apiDelete<null>(`/api/projects/${projectId}/tasks/${taskId}`);
+  },
+
+  /**
+   * AI Task 생성(4주차 확정 계약). 서버가 트리 전체를 한 트랜잭션으로 즉시 저장하므로
+   * 프로젝트가 먼저 있어야 하고, 부분 저장은 없다(전부 저장되거나 전부 실패).
+   * 사용자별 호출 제한을 넘으면 429 AI_RATE_LIMIT_EXCEEDED.
+   */
+  generateTasks(projectId: string, description: string) {
+    return apiPost<TaskGenerationResult>(
+      `/api/projects/${projectId}/task-generations`,
+      { description }
+    );
   },
 };

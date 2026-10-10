@@ -80,10 +80,9 @@ Global sidebar navigation with:
 ### 3. /projects/new — Create Project + AI Task Decomposition (C+D)
 - Step 1: Project name + description textarea input
 - "AI로 기능 분해하기" button (green gradient)
-- Step 2: AI result displayed as editable Task list
-  - Each task: checkbox, title, assignee dropdown, status badge
-  - "Task 추가" button at bottom
-- Step 3: Confirm & create project button
+- Step 2: AI result (already saved by the server) displayed as a read-only task tree
+  - "Task Tree에서 편집하기" / "Dashboard로 이동" buttons (editing happens in Task Tree)
+  - (4주차 변경: AI Task 생성이 즉시 저장으로 확정되어 체크박스·담당자 선택 단계를 제거 — docs/api-requirements-frontend.md 8-1)
 
 ### 4. /projects/[id]/dashboard — Dashboard (C)
 - Top: overall progress bar with percentage
