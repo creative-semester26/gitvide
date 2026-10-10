@@ -3,7 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { JwtService, TokenExpiredError } from '@nestjs/jwt';
 import { createHash, randomBytes } from 'crypto';
 import { ErrorCode } from '../common/constants/error-code';
-import { AuthenticatedUser, JwtPayload } from './jwt-payload';
+import { JwtPayload, VerifiedAccessToken } from './jwt-payload';
 
 /**
  * 토큰의 생성·검증만 담당한다. DB를 모르기 때문에 UsersModule에 의존하지 않고,
@@ -25,10 +25,10 @@ export class TokenService {
   }
 
   /** 만료와 위조를 구분해 알려준다. 프론트는 만료일 때만 재발급을 시도한다. */
-  verifyAccessToken(token: string): AuthenticatedUser {
+  verifyAccessToken(token: string): VerifiedAccessToken {
     try {
       const payload = this.jwt.verify<JwtPayload>(token);
-      return { userId: payload.sub, githubId: payload.githubId };
+      return { userId: payload.sub, githubId: payload.githubId, tokenVersion: payload.ver ?? 0 };
     } catch (error) {
       if (error instanceof TokenExpiredError) {
         throw new UnauthorizedException({

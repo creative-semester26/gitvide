@@ -15,6 +15,7 @@ const userFixture = (overrides: Partial<User> = {}): User =>
     createdAt: new Date('2026-09-17T00:00:00Z'),
     refreshTokenHash: 'hashed-refresh-token',
     refreshTokenExpiresAt: new Date('2026-10-01T00:00:00Z'),
+    tokenVersion: 0,
     ...overrides,
   }) as User;
 
@@ -139,6 +140,21 @@ describe('UsersService', () => {
 
       await expect(service.getGithubAccessToken('user-1')).rejects.toMatchObject({
         response: { errorCode: ErrorCode.USER_NOT_FOUND, message: expect.any(String) },
+      });
+    });
+  });
+
+  describe('revokeSessions', () => {
+    it('Refresh 토큰을 지우고 세션 버전을 올린다', async () => {
+      await service.revokeSessions('user-1');
+
+      expect(prisma.user.update).toHaveBeenCalledWith({
+        where: { id: 'user-1' },
+        data: {
+          refreshTokenHash: null,
+          refreshTokenExpiresAt: null,
+          tokenVersion: { increment: 1 },
+        },
       });
     });
   });

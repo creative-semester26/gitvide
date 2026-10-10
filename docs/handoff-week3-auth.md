@@ -31,11 +31,13 @@ GitHub OAuth 로그인 + JWT 발급/갱신까지 백엔드 구현이 끝났습�
 | errorCode | 상황 | 프론트 처리 |
 |---|---|---|
 | `TOKEN_MISSING` | Authorization 헤더 없음 | 로그인 화면으로 |
-| `TOKEN_EXPIRED` | Access 토큰 만료 | **`/auth/refresh` 호출 후 재시도** |
+| `TOKEN_EXPIRED` | Access 토큰 만료 또는 로그아웃된 세션 (6주차) | **`/auth/refresh` 호출 후 재시도** |
 | `TOKEN_INVALID` | 토큰 위조/손상 | 로그인 화면으로 |
 | `REFRESH_TOKEN_INVALID` | Refresh 쿠키 없음/무효 | 로그인 화면으로 |
 | `OAUTH_STATE_MISMATCH` | 비정상 로그인 요청 | "다시 시도해 주세요" 안내 |
 | `OAUTH_EXCHANGE_FAILED` | GitHub 인증 실패, 사용자가 동의 취소 | "로그인이 취소되었습니다" 안내 |
+
+전체 에러 코드 목록은 [error-codes.md](error-codes.md)에 있습니다.
 
 ---
 
@@ -129,6 +131,7 @@ api.interceptors.response.use(null, async (error) => {
 | GET | `/auth/github` | - | GitHub 인가 페이지로 리다이렉트 (302) |
 | GET | `/auth/github/callback` | - | GitHub 콜백 전용. 프론트가 직접 부를 일 없음 |
 | POST | `/auth/refresh` | 쿠키 | Access 토큰 재발급 |
+| POST | `/auth/logout` | 쿠키 | 로그아웃 (세션 무효화, 6주차) |
 | GET | `/users/me` | Bearer | 내 프로필 + GitHub 연동 상태 |
 
 ### POST /auth/refresh
@@ -141,6 +144,18 @@ api.interceptors.response.use(null, async (error) => {
   ```
 
 - 실패 `401` — `REFRESH_TOKEN_INVALID` 또는 `TOKEN_EXPIRED` → 로그인 화면으로
+
+### POST /auth/logout (6주차)
+
+- 요청 본문 없음. Refresh 쿠키만 필요 (`credentials: 'include'`). Access 토큰이 만료됐어도 호출할 수 있도록 인증 헤더는 요구하지 않습니다.
+- 서버는 Refresh 토큰을 DB에서 지우고 세션 버전(`User.tokenVersion`)을 올립니다.
+  - 이미 발급된 Access 토큰도 **만료 전에** `401 TOKEN_EXPIRED`로 거부됩니다. 재발급을 시도해도 Refresh 토큰이 지워졌으므로 `REFRESH_TOKEN_INVALID`가 나와 로그인 화면으로 가게 됩니다.
+  - 한 사용자의 세션은 하나이므로, 다른 기기의 세션도 함께 끊깁니다.
+- 쿠키가 없거나 이미 무효여도 실패로 보지 않습니다. 항상 `200`이고 Refresh 쿠키를 지웁니다.
+
+  ```json
+  { "success": true, "data": null, "message": "요청 성공" }
+  ```
 
 ### GET /users/me
 
@@ -156,6 +171,7 @@ api.interceptors.response.use(null, async (error) => {
     "data": {
       "id": "clxxxx...",
       "githubId": "12345",
+      "githubLogin": "9ga0",
       "name": "구가영",
       "profileUrl": "https://avatars.githubusercontent.com/u/12345",
       "githubConnected": true,
@@ -252,7 +268,7 @@ node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
 
 ## 8. 아직 안 된 것
 
-- 로그아웃 / 세션 무효화 — 로드맵상 6주차 (`refreshTokenHash`를 비우면 끝나도록 준비해뒀습니다)
+- ~~로그아웃 / 세션 무효화~~ — 6주차에 `POST /auth/logout`으로 구현 (4절 참고)
 - 프로필 수정 API — 필요하면 말씀해주세요. GitHub 정보를 그대로 쓰는 구조라 당장은 안 넣었습니다
 - 배포 환경 쿠키 설정 — 지금은 로컬(localhost) 기준입니다. 프론트/백엔드 도메인이 달라지면
   쿠키를 `SameSite=None; Secure`로 바꿔야 합니다
