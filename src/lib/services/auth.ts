@@ -1,4 +1,5 @@
 import {
+  apiFetch,
   apiGet,
   apiPost,
   hasAccessToken,
@@ -73,10 +74,14 @@ export const authApi = {
    * 서버 로그아웃(토큰 무효화)을 요청하고, 결과와 상관없이 브라우저에 남은 로그인 정보
    * (세션 사용자 정보, 메모리의 Access 토큰)를 지운다. 서버 호출이 실패해도 화면은
    * 로그아웃된 상태여야 다시 로그인하게 할 수 있다.
+   *
+   * 서버는 Refresh 쿠키로 사용자를 찾아 세션을 끊으므로(팀원 A 6주차), 재발급과 같이 쿠키를
+   * 실어 보내야 한다. 프론트와 백엔드는 출처가 달라 기본값으로는 쿠키가 빠지고, 서버는 그래도
+   * 200을 주기 때문에 화면만 로그아웃되고 세션은 남는다(6주차 실서버 확인에서 발견).
    */
   async logout() {
     try {
-      await apiPost<null>("/api/auth/logout");
+      await apiFetch<null>("/api/auth/logout", { method: "POST", credentials: "include" });
     } finally {
       session.clear();
       setAccessToken(null);

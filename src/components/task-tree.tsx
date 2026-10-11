@@ -334,15 +334,19 @@ function ParentSelect({
             value={option.parentId ?? ROOT_PARENT}
             disabled={!!option.disabledReason}
           >
-            <span style={{ paddingLeft: `${Math.max(0, option.depth - 1) * 12}px` }}>
-              {option.title}
-              {option.current && " (현재)"}
-            </span>
-            {option.disabledReason && (
-              <span className="text-xs text-muted-foreground">
-                · {option.disabledReason}
+            {/* 이유는 다음 줄에 둔다. 같은 줄이면 깊은 Task에서 선택 창 너비를 넘어 잘린다. */}
+            <span
+              className="flex min-w-0 flex-col"
+              style={{ paddingLeft: `${Math.max(0, option.depth - 1) * 12}px` }}
+            >
+              <span className="truncate">
+                {option.title}
+                {option.current && " (현재)"}
               </span>
-            )}
+              {option.disabledReason && (
+                <span className="text-xs text-muted-foreground">{option.disabledReason}</span>
+              )}
+            </span>
           </SelectItem>
         ))}
       </SelectContent>
