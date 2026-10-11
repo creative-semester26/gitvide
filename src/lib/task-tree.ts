@@ -82,6 +82,66 @@ export function statusOptionsFor(task: Task): StatusOption[] {
   );
 }
 
+/** 팀원 A 서버의 최대 트리 깊이(최상위 = 1단계). 넘으면 400 TASK_TREE_TOO_DEEP. */
+export const MAX_TASK_TREE_DEPTH = 5;
+
+/** depth단계 Task 밑에 하위 Task를 더 만들 수 있는지. */
+export function canAddChild(depth: number): boolean {
+  return depth < MAX_TASK_TREE_DEPTH;
+}
+
+/** 서브트리 높이. 리프면 1. */
+function subtreeHeight(task: Task): number {
+  return 1 + Math.max(0, ...task.children.map(subtreeHeight));
+}
+
+export type MoveOption = {
+  /** 새 상위 Task id. null이면 최상위로 이동. */
+  parentId: string | null;
+  title: string;
+  /** 새 상위 Task의 단계(최상위 선택지는 0). 선택지를 들여 쓸 때 쓴다. */
+  depth: number;
+  /** 지금 상위 Task인지 */
+  current: boolean;
+  /** 고를 수 없는 이유. 고를 수 있으면 undefined. */
+  disabledReason?: string;
+};
+
+/**
+ * Task를 옮길 수 있는 상위 Task 선택지(PATCH .../tasks/:taskId { parentId }).
+ * statusOptionsFor와 같은 원칙으로 서버가 거부할 선택은 미리 막는다.
+ * - 자기 자신·자기 하위 Task 밑(400 TASK_PARENT_INVALID, 순환)은 선택지에서 뺀다.
+ * - 옮긴 뒤 서브트리의 가장 깊은 Task가 5단계를 넘는 곳(400 TASK_TREE_TOO_DEEP)은 이유와 함께 막는다.
+ * 트리 순서(부모 → 자식)로 나열하며, 맨 앞은 최상위 선택지다.
+ */
+export function moveOptionsFor(tree: Task[], task: Task): MoveOption[] {
+  const height = subtreeHeight(task);
+  const options: MoveOption[] = [
+    { parentId: null, title: "최상위", depth: 0, current: task.parentId === null },
+  ];
+
+  function visit(nodes: Task[], depth: number) {
+    for (const node of nodes) {
+      // 자기 자신부터는 하위 전체를 건너뛴다.
+      if (node.id === task.id) continue;
+      const resultDepth = depth + height;
+      options.push({
+        parentId: node.id,
+        title: node.title,
+        depth,
+        current: node.id === task.parentId,
+        disabledReason:
+          resultDepth > MAX_TASK_TREE_DEPTH
+            ? `옮기면 ${resultDepth}단계가 돼요 (최대 ${MAX_TASK_TREE_DEPTH}단계)`
+            : undefined,
+      });
+      visit(node.children, depth + 1);
+    }
+  }
+  visit(tree, 1);
+  return options;
+}
+
 /** 하위 Task를 가진 노드의 id 목록. 트리를 모두 펼친 초기 상태를 만들 때 사용한다. */
 export function collectParentIds(tasks: Task[]): string[] {
   const ids: string[] = [];

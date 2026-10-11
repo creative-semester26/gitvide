@@ -21,7 +21,12 @@ import {
   type Repository,
   type TaskGithubLink,
 } from "@/lib/domains/github";
-import { buildTaskTree, calcProgress, calcTaskProgressRates } from "@/lib/task-tree";
+import {
+  buildTaskTree,
+  calcProgress,
+  calcTaskProgressRates,
+  MAX_TASK_TREE_DEPTH,
+} from "@/lib/task-tree";
 
 /**
  * MSW 핸들러가 읽고 쓰는 인메모리 "DB". 페이지를 이동해도 핸들러는 항상 이 모듈을
@@ -73,9 +78,6 @@ function recalcProjectProgress(projectId: string) {
   const tree = buildTaskTree(ensureProjectTasks(projectId));
   project.progress = calcProgress(tree);
 }
-
-/** 팀원 A 서버와 같은 최대 트리 깊이(최상위 = 1단계). */
-const MAX_TASK_TREE_DEPTH = 5;
 
 /**
  * 서버 규칙 위반을 핸들러까지 올려 보내는 예외. 핸들러가 fail(code, message, status)로 바꾼다.

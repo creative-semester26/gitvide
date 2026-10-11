@@ -52,8 +52,10 @@ import { permissions } from "@/lib/permissions";
 import {
   applyStatusChanges,
   buildTaskTree,
+  canAddChild,
   collectParentIds,
   flattenTaskTree,
+  moveOptionsFor,
   statusOptionsFor,
 } from "@/lib/task-tree";
 import { cn } from "@/lib/utils";
@@ -156,14 +158,17 @@ function TaskNode({
         </span>
 
         <div className="hidden items-center gap-1 group-hover:flex">
-          <button
-            type="button"
-            onClick={() => onRequestAddChild(task)}
-            className="text-muted-foreground hover:text-foreground"
-            aria-label="하위 Task 추가"
-          >
-            <Plus className="h-3.5 w-3.5" />
-          </button>
+          {/* 5단계 Task 밑에는 서버가 TASK_TREE_TOO_DEEP으로 거부하므로 추가 버튼을 숨긴다. */}
+          {canAddChild(depth + 1) && (
+            <button
+              type="button"
+              onClick={() => onRequestAddChild(task)}
+              className="text-muted-foreground hover:text-foreground"
+              aria-label="하위 Task 추가"
+            >
+              <Plus className="h-3.5 w-3.5" />
+            </button>
+          )}
           <button
             type="button"
             onClick={() => onRequestEdit(task)}
@@ -280,6 +285,71 @@ function StatusSelect({
   );
 }
 
+/** Select는 null 값을 고를 수 없어 "최상위"를 이 값으로 표현한다. */
+const ROOT_PARENT = "__root__";
+
+/**
+ * 상세 패널의 상위 Task 변경(이동). 순환이 되는 위치는 선택지에서 빼고, 5단계를 넘는 위치는
+ * 이유를 붙여 막는다(moveOptionsFor). 들여쓰기로 트리 안의 위치를 보여준다.
+ */
+function ParentSelect({
+  task,
+  tree,
+  disabled,
+  onChange,
+}: {
+  task: Task;
+  tree: Task[];
+  disabled: boolean;
+  onChange: (parentId: string | null) => void;
+}) {
+  const options = moveOptionsFor(tree, task);
+  const titleOf = (value: string) =>
+    options.find((option) => (option.parentId ?? ROOT_PARENT) === value)?.title ?? "";
+
+  return (
+    <Select
+      value={task.parentId ?? ROOT_PARENT}
+      disabled={disabled}
+      onValueChange={(value: string | null) => {
+        if (!value) return;
+        const parentId = value === ROOT_PARENT ? null : value;
+        if (parentId !== task.parentId) onChange(parentId);
+      }}
+    >
+      <SelectTrigger className="w-full" aria-label="상위 Task 변경">
+        <SelectValue>
+          {(value: string) => (
+            <span className="flex min-w-0 items-center gap-2">
+              {disabled && <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />}
+              <span className="truncate">{titleOf(value)}</span>
+            </span>
+          )}
+        </SelectValue>
+      </SelectTrigger>
+      <SelectContent>
+        {options.map((option) => (
+          <SelectItem
+            key={option.parentId ?? ROOT_PARENT}
+            value={option.parentId ?? ROOT_PARENT}
+            disabled={!!option.disabledReason}
+          >
+            <span style={{ paddingLeft: `${Math.max(0, option.depth - 1) * 12}px` }}>
+              {option.title}
+              {option.current && " (현재)"}
+            </span>
+            {option.disabledReason && (
+              <span className="text-xs text-muted-foreground">
+                · {option.disabledReason}
+              </span>
+            )}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+}
+
 type FormTarget =
   | { mode: "create-root" }
   | { mode: "create-child"; parent: Task }
@@ -311,6 +381,7 @@ export function TaskTree({
   const [isAiDialogOpen, setIsAiDialogOpen] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
   const [statusPendingId, setStatusPendingId] = useState<string | null>(null);
+  const [movePendingId, setMovePendingId] = useState<string | null>(null);
   // 접기/펼치기는 서버가 보유한 Task 데이터가 아니라 화면 전용 상태이므로
   // 열린 노드의 id만 Set으로 분리해 관리한다. 초기 상태는 전체 펼침.
   const [expandedIds, setExpandedIds] = useState(
@@ -366,6 +437,36 @@ export function TaskTree({
       toast.error(describeApiError(err, "상태를 바꾸지 못했어요"));
     } finally {
       setStatusPendingId(null);
+    }
+  }
+
+  async function handleMove(task: Task, parentId: string | null) {
+    setMovePendingId(task.id);
+    try {
+      const updated = await projectApi.updateTask(projectId, task.id, { parentId });
+      // 새 상위 Task 쪽은 서버가 상태를 맞추지만(시작된 하위가 오면 진행 중, 완료된 상위는 재오픈)
+      // 이동 응답에는 옮긴 Task 한 건만 있다. 생성과 같은 이유로 트리를 다시 받는다.
+      const latest = await reloadTasks().catch(() => {
+        replaceTask(updated);
+        return null;
+      });
+      // 옮긴 위치가 접혀 있으면 이동 결과가 안 보이므로 새 상위 Task까지의 경로를 펼친다.
+      setExpandedIds((prev) => {
+        const next = new Set(prev);
+        const byId = new Map((latest ?? flatTasks).map((t) => [t.id, t]));
+        for (let id = parentId; id; id = byId.get(id)?.parentId ?? null) next.add(id);
+        return next;
+      });
+      const parentTitle = parentId ? findNode(tasks, parentId)?.title : null;
+      toast.success(
+        parentTitle
+          ? `"${task.title}"을(를) "${parentTitle}" 아래로 옮겼어요`
+          : `"${task.title}"을(를) 최상위로 옮겼어요`
+      );
+    } catch (err) {
+      toast.error(describeApiError(err, "Task를 옮기지 못했어요"));
+    } finally {
+      setMovePendingId(null);
     }
   }
 
@@ -625,6 +726,16 @@ export function TaskTree({
                 task={selected}
                 disabled={statusPendingId === selected.id}
                 onChange={(status) => handleStatusChange(selected, status)}
+              />
+            </div>
+            <div className="space-y-1.5">
+              <p className="text-xs text-muted-foreground">상위 Task</p>
+              <ParentSelect
+                key={selected.id}
+                task={selected}
+                tree={tasks}
+                disabled={movePendingId === selected.id}
+                onChange={(parentId) => handleMove(selected, parentId)}
               />
             </div>
             <div className="flex items-center justify-between">

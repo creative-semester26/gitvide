@@ -9,6 +9,8 @@ import {
   collectParentIds,
   countLeafStatuses,
   flattenTaskTree,
+  canAddChild,
+  moveOptionsFor,
   statusOptionsFor,
 } from "@/lib/task-tree";
 import type { FlatTask } from "@/lib/domains/task";
@@ -240,5 +242,77 @@ describe("statusOptionsFor (서버 상태 전이 표)", () => {
     const flat = [task("p", null, "IN_PROGRESS"), task("c1", "p", "DONE")];
     const done = statusOptionsFor(nodeOf(flat, "p")).find((o) => o.status === "DONE");
     expect(done?.disabledReason).toBeUndefined();
+  });
+});
+
+describe("moveOptionsFor (상위 Task 변경 선택지)", () => {
+  // a ─ a1 ─ a1x
+  // b ─ b1 ─ b2 ─ b3 ─ b4   (b4가 5단계)
+  const tree = buildTaskTree([
+    task("a", null),
+    task("a1", "a"),
+    task("a1x", "a1"),
+    task("b", null),
+    task("b1", "b"),
+    task("b2", "b1"),
+    task("b3", "b2"),
+    task("b4", "b3"),
+  ]);
+  const find = (id: string) => flattenTaskTree(tree).find((t) => t.id === id)!;
+  const node = (id: string) => {
+    const visit = (nodes: typeof tree): (typeof tree)[number] | undefined => {
+      for (const n of nodes) {
+        if (n.id === id) return n;
+        const found = visit(n.children);
+        if (found) return found;
+      }
+    };
+    return visit(tree)!;
+  };
+
+  it("자기 자신과 자기 하위 Task는 선택지에 없다 (순환 이동 방지)", () => {
+    const ids = moveOptionsFor(tree, node("a")).map((o) => o.parentId);
+    expect(ids).not.toContain("a");
+    expect(ids).not.toContain("a1");
+    expect(ids).not.toContain("a1x");
+  });
+
+  it("맨 앞에 최상위 선택지가 있고, 현재 상위 Task를 표시한다", () => {
+    const options = moveOptionsFor(tree, node("a1"));
+    expect(options[0]).toMatchObject({ parentId: null, depth: 0 });
+    expect(options.find((o) => o.current)?.parentId).toBe("a");
+    expect(find("a1").parentId).toBe("a");
+  });
+
+  it("옮기면 5단계를 넘는 위치는 이유와 함께 막는다", () => {
+    // a1(높이 2)을 b3(4단계) 밑에 두면 a1x가 6단계가 된다. b2(3단계) 밑은 5단계라 가능.
+    const options = moveOptionsFor(tree, node("a1"));
+    expect(options.find((o) => o.parentId === "b3")?.disabledReason).toBe(
+      "옮기면 6단계가 돼요 (최대 5단계)"
+    );
+    expect(options.find((o) => o.parentId === "b2")?.disabledReason).toBeUndefined();
+  });
+
+  it("트리 순서대로 깊이와 함께 나열한다", () => {
+    const options = moveOptionsFor(tree, node("a1x"));
+    expect(options.map((o) => `${o.parentId}:${o.depth}`)).toEqual([
+      "null:0",
+      "a:1",
+      "a1:2",
+      "b:1",
+      "b1:2",
+      "b2:3",
+      "b3:4",
+      "b4:5",
+    ]);
+    // 리프(높이 1)도 5단계 Task 밑에 두면 6단계라 막힌다.
+    expect(options.find((o) => o.parentId === "b4")?.disabledReason).toBeDefined();
+  });
+});
+
+describe("canAddChild (하위 Task 추가 가능 깊이)", () => {
+  it("5단계 Task 밑에는 더 추가할 수 없다", () => {
+    expect(canAddChild(4)).toBe(true); // 4단계 → 하위는 5단계
+    expect(canAddChild(5)).toBe(false);
   });
 });

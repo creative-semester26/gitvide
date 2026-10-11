@@ -1,8 +1,10 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { setupServer } from "msw/node";
 import { handlers } from "@/mocks/handlers";
+import { resetDb } from "@/mocks/db";
+import { mockTaskTree } from "@/lib/domains/task";
 import { TaskTree } from "@/components/task-tree";
 
 /**
@@ -37,5 +39,44 @@ describe("Task Tree 빈 상태", () => {
     render(<TaskTree projectId="p1" myRole="OWNER" initialTasks={[]} links={[]} />);
     await userEvent.click(screen.getByRole("button", { name: "AI로 Task 만들기" }));
     expect(await screen.findByRole("dialog", { name: "AI 기능 분해" })).toBeInTheDocument();
+  });
+});
+
+describe("Task 이동 (상위 Task 변경)", () => {
+  afterEach(() => resetDb());
+
+  it("완료된 Task 밑으로 옮기면 서버가 다시 연 상위 Task 상태까지 트리에 반영한다", async () => {
+    render(
+      <TaskTree projectId="1" myRole="OWNER" initialTasks={mockTaskTree} links={[]} />
+    );
+    // '회원 인증 및 프로젝트 관리'(t1)는 완료 상태다.
+    const doneRoot = screen.getByRole("button", { name: /회원 인증 및 프로젝트 관리/ });
+    expect(within(doneRoot).getByText("완료")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: /Issue\/PR 매핑 UI/ }));
+    await userEvent.click(screen.getByRole("combobox", { name: "상위 Task 변경" }));
+    await userEvent.click(
+      await screen.findByRole("option", { name: /회원 인증 및 프로젝트 관리/ })
+    );
+
+    // 미시작 Task가 들어왔으므로 서버(목 API도 같은 규칙)가 t1을 진행 중으로 다시 연다.
+    // 이동 응답에는 이 변화가 없어 트리를 다시 받아야 보인다.
+    await waitFor(() =>
+      expect(
+        within(
+          screen.getByRole("button", { name: /회원 인증 및 프로젝트 관리/ })
+        ).getByText("진행 중")
+      ).toBeInTheDocument()
+    );
+  });
+
+  it("자기 하위 Task는 선택지에 없다", async () => {
+    render(
+      <TaskTree projectId="1" myRole="OWNER" initialTasks={mockTaskTree} links={[]} />
+    );
+    await userEvent.click(screen.getByRole("button", { name: /^GitHub 연동 및 AI 기능 분해/ }));
+    await userEvent.click(screen.getByRole("combobox", { name: "상위 Task 변경" }));
+    expect(await screen.findByRole("option", { name: /최상위/ })).toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: /LLM API 연동 모듈 구현/ })).toBeNull();
   });
 });
