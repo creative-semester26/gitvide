@@ -4,10 +4,13 @@ import { handlers } from "@/mocks/handlers";
 import { resetDb } from "@/mocks/db";
 import type { ApiResponse } from "@/lib/api";
 import type { FlatTask, Task, TaskStatusUpdateResult } from "@/lib/domains/task";
+import type { GithubItem, Repository, RepositoryConnection } from "@/lib/domains/github";
+import type { Project } from "@/lib/domains/project";
 import { flattenTaskTree } from "@/lib/task-tree";
 
 /**
- * 목 API가 팀원 B의 3주차 명세, 팀원 A의 프로젝트(4주차)·Task(5주차) API대로 동작하는지 확인한다.
+ * 목 API가 팀원 A의 프로젝트(4주차)·Task(5주차) API, 팀원 B의 GitHub 연동(6주차) API대로
+ * 동작하는지 확인한다. 아직 서버에 없는 매핑·동기화는 3주차 명세 기준이다.
  * 실제 백엔드로 교체할 때 이 테스트가 그대로 계약 확인용 체크리스트가 된다.
  */
 
@@ -67,145 +70,179 @@ describe("진행률 조회 (명세 ⑨)", () => {
   });
 });
 
-describe("Repository 목록 (명세 ①)", () => {
-  it("per_page로 페이지를 나눈다", async () => {
-    const { body } = await call<unknown[]>(
-      "/api/projects/1/github/repos?page=1&per_page=2"
-    );
-    expect(body.success && body.data).toHaveLength(2);
+type ServerItem = Omit<GithubItem, "itemType">;
 
-    const second = await call<unknown[]>(
-      "/api/projects/1/github/repos?page=2&per_page=2"
-    );
-    expect(second.body.success && second.body.data).toHaveLength(1);
+describe("Repository 목록 (팀원 B 6주차)", () => {
+  it("항목은 githubId(문자열)·fullName·private·owner·permissions를 가진다", async () => {
+    const { body } = await call<Repository[]>("/api/projects/1/github/repos");
+    if (!body.success) throw new Error("실패 응답");
+    const [repo] = body.data;
+    expect(typeof repo.githubId).toBe("string");
+    expect(repo.fullName).toBe(`${repo.owner.githubLogin}/${repo.name}`);
+    expect(typeof repo.private).toBe("boolean");
+    expect(repo.permissions).toEqual({ admin: false, push: true, pull: true });
   });
 
-  it("응답 항목은 id·fullName·private을 가진다", async () => {
-    const { body } = await call<
-      Array<{ id: number; fullName: string; private: boolean }>
-    >("/api/projects/1/github/repos");
-    if (!body.success) throw new Error("실패 응답");
-    expect(typeof body.data[0].id).toBe("number");
-    expect(body.data[0].fullName).toContain("/");
-    expect(typeof body.data[0].private).toBe("boolean");
+  it("MEMBER는 목록을 볼 수 없다 (403 PROJECT_ACCESS_DENIED)", async () => {
+    // 프로젝트 3에서 내 역할은 MEMBER다.
+    const { status, body } = await call("/api/projects/3/github/repos");
+    expect(status).toBe(403);
+    expect(body.success === false && body.errorCode).toBe("PROJECT_ACCESS_DENIED");
   });
 });
 
-describe("Repository 연결 (명세 ②)", () => {
-  it("이미 연결되어 있으면 REPO_ALREADY_LINKED 409", async () => {
-    const { status, body } = await call("/api/projects/1/github/repo-links", {
-      method: "POST",
-      body: JSON.stringify({
-        githubRepoId: 918_233_402,
-        repositoryFullName: "creative-semester26/backend",
-      }),
-    });
-    expect(status).toBe(409);
-    expect(body.success === false && body.errorCode).toBe("REPO_ALREADY_LINKED");
-  });
-
-  it("해제 후에는 다시 연결할 수 있다", async () => {
-    await call("/api/projects/1/github/repo-links", { method: "DELETE" });
-    const { body } = await call<{ repositoryFullName: string }>(
-      "/api/projects/1/github/repo-links",
-      {
-        method: "POST",
-        body: JSON.stringify({
-          githubRepoId: 918_233_402,
-          repositoryFullName: "creative-semester26/backend",
-        }),
-      }
+describe("Repository 연결 (팀원 B 6주차)", () => {
+  function connect(projectId: string, repositoryFullName: unknown) {
+    return call<RepositoryConnection>(
+      `/api/projects/${projectId}/github/repository`,
+      json("PUT", { repositoryFullName })
     );
-    expect(body.success && body.data.repositoryFullName).toBe(
+  }
+
+  it("이미 연결되어 있어도 PUT으로 교체되고, 프로젝트 응답에 반영된다", async () => {
+    const { body } = await connect("1", "creative-semester26/backend");
+    if (!body.success) throw new Error("실패 응답");
+    expect(body.data.repositoryFullName).toBe("creative-semester26/backend");
+    expect(body.data.repository.name).toBe("backend");
+
+    const project = await call<Project>("/api/projects/1");
+    expect(project.body.success && project.body.data.repositoryFullName).toBe(
       "creative-semester26/backend"
     );
   });
+
+  it("GitHub 정식 이름(대소문자)으로 저장한다", async () => {
+    const { body } = await connect("2", "  Creative-Semester26/FRONT ");
+    expect(body.success && body.data.repositoryFullName).toBe("creative-semester26/front");
+  });
+
+  it("owner/repository 형식이 아니면 400 VALIDATION_ERROR", async () => {
+    for (const name of ["front", "a/b/c", "", 123]) {
+      const { status, body } = await connect("1", name);
+      expect(status).toBe(400);
+      expect(body.success === false && body.errorCode).toBe("VALIDATION_ERROR");
+    }
+  });
+
+  it("접근할 수 없는 저장소면 404 GITHUB_REPOSITORY_NOT_ACCESSIBLE이고 기존 연결은 유지된다", async () => {
+    const { status, body } = await connect("1", "someone/private-repo");
+    expect(status).toBe(404);
+    expect(body.success === false && body.errorCode).toBe("GITHUB_REPOSITORY_NOT_ACCESSIBLE");
+
+    const project = await call<Project>("/api/projects/1");
+    expect(project.body.success && project.body.data.repositoryFullName).toBe(
+      "creative-semester26/front"
+    );
+  });
+
+  it("MEMBER는 연결할 수 없다 (403 PROJECT_ACCESS_DENIED)", async () => {
+    const { status, body } = await connect("3", "creative-semester26/front");
+    expect(status).toBe(403);
+    expect(body.success === false && body.errorCode).toBe("PROJECT_ACCESS_DENIED");
+  });
+
+  it("연결 해제는 프로젝트 수정으로 null을 보낸다", async () => {
+    const { body } = await call<Project>(
+      "/api/projects/1",
+      json("PATCH", { repositoryFullName: null })
+    );
+    expect(body.success && body.data.repositoryFullName).toBeNull();
+  });
 });
 
-describe("Issue / PR 목록 (명세 ③④)", () => {
-  it("Repository가 연결되지 않은 프로젝트는 REPO_NOT_LINKED", async () => {
+describe("Issue / PR 목록 (팀원 B 6주차)", () => {
+  it("Repository가 연결되지 않은 프로젝트는 404 NOT_FOUND", async () => {
     const { status, body } = await call("/api/projects/2/github/issues");
-    expect(status).toBe(400);
-    expect(body.success === false && body.errorCode).toBe("REPO_NOT_LINKED");
+    expect(status).toBe(404);
+    expect(body.success === false && body.errorCode).toBe("NOT_FOUND");
   });
 
-  it("PR 목록의 state 기본값은 open이다", async () => {
-    const { body } = await call<Array<{ state: string }>>(
-      "/api/projects/1/github/pulls"
-    );
+  it("state를 생략하면 전체를 주고, 상태 값은 대문자다", async () => {
+    const { body } = await call<ServerItem[]>("/api/projects/1/github/pulls");
     if (!body.success) throw new Error("실패 응답");
-    expect(body.data.every((item) => item.state === "open")).toBe(true);
+    expect(new Set(body.data.map((item) => item.state))).toEqual(
+      new Set(["OPEN", "CLOSED", "MERGED"])
+    );
   });
 
-  it("state=all이면 병합된 PR도 함께 온다", async () => {
-    const { body } = await call<Array<{ state: string }>>(
-      "/api/projects/1/github/pulls?state=all"
-    );
+  it("state로 필터링한다", async () => {
+    const { body } = await call<ServerItem[]>("/api/projects/1/github/pulls?state=MERGED");
     if (!body.success) throw new Error("실패 응답");
-    expect(body.data.some((item) => item.state === "merged")).toBe(true);
+    expect(body.data.length).toBeGreaterThan(0);
+    expect(body.data.every((item) => item.state === "MERGED")).toBe(true);
   });
 
-  it("labels로 필터링한다", async () => {
-    const { body } = await call<Array<{ labels: string[] }>>(
-      "/api/projects/1/github/issues?labels=a11y"
-    );
+  it("소문자·빈 값·중복 지정·Issue에 MERGED는 400 VALIDATION_ERROR", async () => {
+    for (const query of [
+      "issues?state=open",
+      "issues?state=",
+      "issues?state=OPEN&state=CLOSED",
+      "issues?state=MERGED",
+    ]) {
+      const { status, body } = await call(`/api/projects/1/github/${query}`);
+      expect(status, query).toBe(400);
+      expect(body.success === false && body.errorCode).toBe("VALIDATION_ERROR");
+    }
+  });
+
+  it("담당자가 프로젝트 멤버면 userId를, 아니면 null을 붙인다", async () => {
+    const { body } = await call<ServerItem[]>("/api/projects/1/github/issues");
     if (!body.success) throw new Error("실패 응답");
-    expect(body.data).toHaveLength(1);
-    expect(body.data[0].labels).toContain("a11y");
+    const issue24 = body.data.find((item) => item.number === 24)!;
+    expect(issue24.assignees.map((a) => [a.githubLogin, a.userId])).toEqual([
+      ["seoyeon-lee", "u2"],
+      ["outside-contributor", null],
+    ]);
+    expect(issue24.htmlUrl).toBe("https://github.com/creative-semester26/front/issues/24");
+  });
+
+  it("응답에는 itemType이 없다 (서비스 계층이 붙인다)", async () => {
+    const { body } = await call<ServerItem[]>("/api/projects/1/github/issues");
+    if (!body.success) throw new Error("실패 응답");
+    expect(body.data[0]).not.toHaveProperty("itemType");
   });
 });
 
-describe("Task-Issue/PR 매핑 (명세 ⑦⑧)", () => {
+describe("Task-Issue/PR 매핑 (서버 미구현 — 3주차 명세 기준 목업)", () => {
   it("Task id와 항목 번호로 매핑을 등록한다", async () => {
     const { body } = await call<{ taskId: string; githubState: string }>(
       "/api/tasks/t1-2/github-links",
-      {
-        method: "POST",
-        body: JSON.stringify({ itemType: "issue", githubItemNumber: 24 }),
-      }
+      json("POST", { itemType: "issue", githubItemNumber: 24 })
     );
     expect(body.success && body.data.taskId).toBe("t1-2");
-    expect(body.success && body.data.githubState).toBe("open");
+    expect(body.success && body.data.githubState).toBe("OPEN");
   });
 
   it("없는 Task면 TASK_NOT_FOUND 404", async () => {
-    const { status, body } = await call("/api/tasks/nope/github-links", {
-      method: "POST",
-      body: JSON.stringify({ itemType: "issue", githubItemNumber: 24 }),
-    });
+    const { status, body } = await call(
+      "/api/tasks/nope/github-links",
+      json("POST", { itemType: "issue", githubItemNumber: 24 })
+    );
     expect(status).toBe(404);
     expect(body.success === false && body.errorCode).toBe("TASK_NOT_FOUND");
   });
 
   it("GitHub에 없는 번호면 GITHUB_ITEM_NOT_FOUND 404", async () => {
-    const { status, body } = await call("/api/tasks/t1-2/github-links", {
-      method: "POST",
-      body: JSON.stringify({ itemType: "issue", githubItemNumber: 9999 }),
-    });
+    const { status, body } = await call(
+      "/api/tasks/t1-2/github-links",
+      json("POST", { itemType: "issue", githubItemNumber: 9999 })
+    );
     expect(status).toBe(404);
     expect(body.success === false && body.errorCode).toBe("GITHUB_ITEM_NOT_FOUND");
   });
 
   it("이미 매핑된 항목이면 LINK_ALREADY_EXISTS 409", async () => {
     // PR #12는 초기 데이터에서 t1-1에 매핑되어 있다.
-    const { status, body } = await call("/api/tasks/t1-2/github-links", {
-      method: "POST",
-      body: JSON.stringify({ itemType: "pr", githubItemNumber: 12 }),
-    });
+    const { status, body } = await call(
+      "/api/tasks/t1-2/github-links",
+      json("POST", { itemType: "pr", githubItemNumber: 12 })
+    );
     expect(status).toBe(409);
     expect(body.success === false && body.errorCode).toBe("LINK_ALREADY_EXISTS");
   });
-
-  it("Task에 매핑된 항목만 조회한다", async () => {
-    const { body } = await call<Array<{ githubItemNumber: number }>>(
-      "/api/tasks/t1-1/github-links"
-    );
-    if (!body.success) throw new Error("실패 응답");
-    expect(body.data.map((link) => link.githubItemNumber)).toEqual([12]);
-  });
 });
 
-describe("동기화 (명세 ⑤)", () => {
+describe("동기화 (서버 미구현 — 3주차 명세 기준 목업)", () => {
   it("동기화 시각과 갱신 건수를 돌려준다", async () => {
     const { body } = await call<{ syncedAt: string; updatedTaskCount: number }>(
       "/api/projects/1/syncs",
@@ -217,30 +254,21 @@ describe("동기화 (명세 ⑤)", () => {
   });
 
   it("병합된 PR이 걸린 Task를 완료로 올린다", async () => {
-    // t3-1은 '완료', t2-1도 '완료' 상태이므로 갱신 대상은 없다.
-    // PR #30(open)을 닫힌 상태로 바꾸는 대신, 미완료 Task에 병합된 PR을 새로 매핑해 확인한다.
-    await call("/api/tasks/t3-2/github-links", {
-      method: "POST",
-      body: JSON.stringify({ itemType: "pr", githubItemNumber: 21 }),
-    });
-    // #21은 이미 t2-1에 매핑되어 있으므로 위 요청은 409다. 대신 매핑을 해제한 뒤 다시 건다.
+    // #21(병합)은 이미 완료된 t2-1에 매핑되어 있다. 매핑을 해제하고 미완료 Task t3-2에 다시 건다.
     const links = await call<Array<{ id: string; githubItemNumber: number }>>(
       "/api/projects/1/github-links"
     );
     if (!links.body.success) throw new Error("실패 응답");
     const linkFor21 = links.body.data.find((l) => l.githubItemNumber === 21)!;
-    await call(`/api/projects/1/github-links/${linkFor21.id}`, {
-      method: "DELETE",
-    });
-    await call("/api/tasks/t3-2/github-links", {
-      method: "POST",
-      body: JSON.stringify({ itemType: "pr", githubItemNumber: 21 }),
-    });
-
-    const { body } = await call<{ updatedTaskCount: number }>(
-      "/api/projects/1/syncs",
-      { method: "POST" }
+    await call(`/api/projects/1/github-links/${linkFor21.id}`, { method: "DELETE" });
+    await call(
+      "/api/tasks/t3-2/github-links",
+      json("POST", { itemType: "pr", githubItemNumber: 21 })
     );
+
+    const { body } = await call<{ updatedTaskCount: number }>("/api/projects/1/syncs", {
+      method: "POST",
+    });
     if (!body.success) throw new Error("실패 응답");
     expect(body.data.updatedTaskCount).toBe(1);
 
@@ -248,9 +276,10 @@ describe("동기화 (명세 ⑤)", () => {
     expect(tasks.find((t) => t.id === "t3-2")?.status).toBe("DONE");
   });
 
-  it("Repository 미연결이면 REPO_NOT_LINKED", async () => {
-    const { body } = await call("/api/projects/2/syncs", { method: "POST" });
-    expect(body.success === false && body.errorCode).toBe("REPO_NOT_LINKED");
+  it("Repository 미연결이면 404 NOT_FOUND", async () => {
+    const { status, body } = await call("/api/projects/2/syncs", { method: "POST" });
+    expect(status).toBe(404);
+    expect(body.success === false && body.errorCode).toBe("NOT_FOUND");
   });
 });
 

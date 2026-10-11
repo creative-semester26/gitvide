@@ -1,50 +1,44 @@
 import { http } from "msw";
 import { db, MockApiError } from "@/mocks/db";
 import { ok, fail } from "@/mocks/response";
-import type { GithubItem, GithubItemType } from "@/lib/domains/github";
+import type { GithubItemState, GithubItemType } from "@/lib/domains/github";
 import type { MemberRole } from "@/lib/domains/member";
 import type { Project } from "@/lib/domains/project";
 import type { GeneratedTaskNode, TaskStatus } from "@/lib/domains/task";
 
 /**
- * 목 API 경로와 응답 형태는 팀원 B가 3주차에 확정한 명세를 따른다.
+ * 목 API 경로와 응답 형태는 팀원 A·B의 실제 백엔드 구현을 따른다(GitHub 연동은 6주차 기준).
  * 실제 API로 교체할 때 화면 코드를 고치지 않아도 되도록 여기서 미리 맞춰 둔다.
  *
  * 명세에 없어 프론트에서 추가로 요청할 엔드포인트는 [요청 예정] 주석으로 표시했다.
  * AI Task 생성은 4주차에 팀원 B 구현(즉시 저장)으로 확정되어 그 계약을 따른다.
  */
 
-const DEFAULT_PER_PAGE = 30;
-const MAX_PER_PAGE = 100;
+/** 서버(팀원 B)와 같은 저장소 이름 형식 검사: owner/repository, 앞뒤 공백 제거. */
+const REPOSITORY_FULL_NAME = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 
-/** page/per_page 쿼리를 명세 기본값(1, 30, 최대 100)으로 정규화한다. */
-function paginate<T>(items: T[], url: URL): T[] {
-  const page = Math.max(1, Number(url.searchParams.get("page")) || 1);
-  const requested = Number(url.searchParams.get("per_page")) || DEFAULT_PER_PAGE;
-  const perPage = Math.min(Math.max(1, requested), MAX_PER_PAGE);
-  const start = (page - 1) * perPage;
-  return items.slice(start, start + perPage);
+/**
+ * Issue/PR 목록의 state 쿼리 검사. 서버처럼 응답과 같은 대문자만 받고, 빈 값·중복 지정·
+ * 허용되지 않은 값은 400 VALIDATION_ERROR다. 생략하면 전체(null).
+ */
+function parseStateFilter(
+  url: URL,
+  allowed: GithubItemState[]
+): GithubItemState | null | Response {
+  const values = url.searchParams.getAll("state");
+  if (values.length === 0) return null;
+  const [value] = values;
+  if (values.length > 1 || !allowed.includes(value as GithubItemState)) {
+    return fail("VALIDATION_ERROR", `state는 ${allowed.join(", ")} 중 하나여야 합니다.`);
+  }
+  return value as GithubItemState;
 }
 
-/** state·assignee·labels 필터. state를 주지 않으면 fallback 값을 쓴다. */
-function filterItems(
-  items: GithubItem[],
-  url: URL,
-  fallbackState: "all" | "open"
-): GithubItem[] {
-  const state = url.searchParams.get("state") ?? fallbackState;
-  const assignee = url.searchParams.get("assignee");
-  const labels = url.searchParams.get("labels");
-
-  return items.filter((item) => {
-    if (state !== "all" && item.state !== state) return false;
-    if (assignee && item.assignee !== assignee) return false;
-    if (labels) {
-      const wanted = labels.split(",").map((label) => label.trim());
-      if (!wanted.every((label) => item.labels.includes(label))) return false;
-    }
-    return true;
-  });
+/** 저장소가 연결되지 않은 프로젝트의 Issue/PR 조회는 서버에서 404 NOT_FOUND다. */
+function requireLinkedRepository(project: Project) {
+  if (!project.repositoryFullName) {
+    throw new MockApiError("NOT_FOUND", "프로젝트에 연결된 GitHub 저장소가 없습니다.", 404);
+  }
 }
 
 /** db가 던진 서버 규칙 위반을 공통 실패 응답으로 바꾼다. */
@@ -134,15 +128,28 @@ export const handlers = [
   // 수정은 OWNER·ADMIN. 서버처럼 응답에 myRole·memberCount가 없다(화면이 기존 값에 덮어쓴다).
   http.patch("*/api/projects/:id", async ({ params, request }) => {
     const projectId = params.id as string;
-    const body = (await request.json()) as { name?: string; description?: string };
+    const body = (await request.json()) as {
+      name?: string;
+      description?: string;
+      repositoryFullName?: string | null;
+    };
     return handle(() => {
       requireRole(projectId, ["OWNER", "ADMIN"]);
       if (body.name !== undefined && !body.name.trim()) {
         return fail("VALIDATION_ERROR", "프로젝트 이름을 입력해주세요");
       }
-      const patch: { name?: string; description?: string } = {};
+      const patch: Partial<Pick<Project, "name" | "description" | "repositoryFullName">> = {};
       if (body.name !== undefined) patch.name = body.name.trim();
       if (body.description !== undefined) patch.description = body.description.trim();
+      // 서버는 PATCH로 받은 저장소 이름을 형식만 검사한다. 연결은 PUT .../github/repository를,
+      // PATCH는 연결 해제(null)에만 쓴다(backend docs/api-github.md "알려진 한계").
+      if (body.repositoryFullName !== undefined) {
+        const name = body.repositoryFullName?.trim() ?? null;
+        if (name !== null && !REPOSITORY_FULL_NAME.test(name)) {
+          return fail("VALIDATION_ERROR", "저장소는 owner/repository 형식이어야 합니다.");
+        }
+        patch.repositoryFullName = name;
+      }
       const project = db.projects.update(projectId, patch)!;
       // eslint-disable-next-line @typescript-eslint/no-unused-vars
       const { myRole, memberCount, taskCount, progress, ...fields } = project;
@@ -272,76 +279,70 @@ export const handlers = [
     });
   }),
 
-  // --- GitHub (B 명세 ①~⑧, ⑥은 명세 문서에서 확인 불가 — 팀원 B에게 확인 필요) ---
-  // ① 연결 가능한 Repository 목록
-  http.get("*/api/projects/:id/github/repos", ({ params, request }) => {
-    if (!db.projects.get(params.id as string)) {
-      return fail("PROJECT_NOT_FOUND", "프로젝트를 찾을 수 없어요", 404);
-    }
-    const url = new URL(request.url);
-    return ok(paginate(db.github.listRepositories(), url));
-  }),
-
-  // ② 선택한 Repository를 프로젝트에 연결
-  http.post("*/api/projects/:id/github/repo-links", async ({ params, request }) => {
-    const projectId = params.id as string;
-    if (!db.projects.get(projectId)) {
-      return fail("PROJECT_NOT_FOUND", "프로젝트를 찾을 수 없어요", 404);
-    }
-    if (db.github.getRepoLink(projectId)) {
-      return fail("REPO_ALREADY_LINKED", "이미 연결된 Repository가 있어요", 409);
-    }
-    const body = (await request.json()) as {
-      githubRepoId?: number;
-      repositoryFullName?: string;
-    };
-    if (!body.githubRepoId || !body.repositoryFullName) {
-      return fail("VALIDATION_ERROR", "Repository 정보가 올바르지 않아요");
-    }
-    const link = db.github.linkRepo(projectId, {
-      githubRepoId: body.githubRepoId,
-      repositoryFullName: body.repositoryFullName,
+  // --- GitHub (팀원 B 6주차 구현, backend docs/api-github.md) ---
+  // 연결할 수 있는 저장소 목록. 프로젝트 OWNER·ADMIN만.
+  http.get("*/api/projects/:id/github/repos", ({ params }) => {
+    return handle(() => {
+      requireRole(params.id as string, ["OWNER", "ADMIN"]);
+      return ok(db.github.listRepositories());
     });
-    return ok(link, "Repository를 연결했어요");
   }),
 
-  // [요청 예정] 연결 상태 조회·해제. 화면 복원과 연결 변경에 필요하지만 명세에는 없다.
-  http.get("*/api/projects/:id/github/repo-links", ({ params }) => {
-    return ok(db.github.getRepoLink(params.id as string) ?? null);
+  // 저장소 연결(교체 포함). 존재·읽기 권한을 확인하고 GitHub 정식 이름으로 저장한다.
+  http.put("*/api/projects/:id/github/repository", async ({ params, request }) => {
+    const projectId = params.id as string;
+    const body = (await request.json()) as { repositoryFullName?: unknown };
+    return handle(() => {
+      requireRole(projectId, ["OWNER", "ADMIN"]);
+      const name =
+        typeof body.repositoryFullName === "string" ? body.repositoryFullName.trim() : "";
+      if (!REPOSITORY_FULL_NAME.test(name)) {
+        return fail("VALIDATION_ERROR", "저장소는 owner/repository 형식이어야 합니다.");
+      }
+      const repo = db.github.findRepository(name);
+      if (!repo) {
+        return fail(
+          "GITHUB_REPOSITORY_NOT_ACCESSIBLE",
+          "저장소를 찾을 수 없거나 접근 권한이 없습니다.",
+          404
+        );
+      }
+      if (!repo.permissions.pull) {
+        return fail("GITHUB_REPOSITORY_NOT_ACCESSIBLE", "저장소 읽기 권한이 없습니다.", 403);
+      }
+      return ok(db.github.connectRepository(projectId, repo), "요청 성공");
+    });
   }),
 
-  http.delete("*/api/projects/:id/github/repo-links", ({ params }) => {
-    db.github.unlinkRepo(params.id as string);
-    return ok(null, "Repository 연결을 해제했어요");
-  }),
-
-  // ③ Issue 목록 (PR 제외)
+  // Issue 목록 (PR 제외). state: OPEN | CLOSED, 생략하면 전체.
   http.get("*/api/projects/:id/github/issues", ({ params, request }) => {
     const projectId = params.id as string;
-    if (!db.github.getRepoLink(projectId)) {
-      return fail("REPO_NOT_LINKED", "연결된 Repository가 없어요");
-    }
-    const url = new URL(request.url);
-    const filtered = filterItems(db.github.listIssues(projectId), url, "all");
-    return ok(paginate(filtered, url));
+    return handle(() => {
+      requireLinkedRepository(requireRole(projectId));
+      const state = parseStateFilter(new URL(request.url), ["OPEN", "CLOSED"]);
+      if (state instanceof Response) return state;
+      const items = db.github.listIssues(projectId);
+      return ok(state ? items.filter((item) => item.state === state) : items);
+    });
   }),
 
-  // ④ PR 목록 (명세상 state 기본값은 open)
+  // PR 목록. state: OPEN | CLOSED | MERGED, 생략하면 전체.
   http.get("*/api/projects/:id/github/pulls", ({ params, request }) => {
     const projectId = params.id as string;
-    if (!db.github.getRepoLink(projectId)) {
-      return fail("REPO_NOT_LINKED", "연결된 Repository가 없어요");
-    }
-    const url = new URL(request.url);
-    const filtered = filterItems(db.github.listPulls(projectId), url, "open");
-    return ok(paginate(filtered, url));
+    return handle(() => {
+      requireLinkedRepository(requireRole(projectId));
+      const state = parseStateFilter(new URL(request.url), ["OPEN", "CLOSED", "MERGED"]);
+      if (state instanceof Response) return state;
+      const items = db.github.listPulls(projectId);
+      return ok(state ? items.filter((item) => item.state === state) : items);
+    });
   }),
 
-  // ⑤ 동기화 실행
+  // [서버 미구현, 팀원 B 9주차] 동기화 실행 — 3주차 명세 기준 목업
   http.post("*/api/projects/:id/syncs", async ({ params }) => {
     const projectId = params.id as string;
-    if (!db.github.getRepoLink(projectId)) {
-      return fail("REPO_NOT_LINKED", "연결된 Repository가 없어요");
+    if (!db.projects.get(projectId)?.repositoryFullName) {
+      return fail("NOT_FOUND", "프로젝트에 연결된 GitHub 저장소가 없습니다.", 404);
     }
     // 실제 동기화는 GitHub 호출이 있어 즉시 끝나지 않는다. 버튼의 진행 중 상태를
     // 확인할 수 있도록 지연을 준다.
@@ -349,7 +350,9 @@ export const handlers = [
     return ok(db.github.sync(projectId), "GitHub 활동을 최신 상태로 동기화했어요");
   }),
 
-  // ⑦ Task-Issue/PR 매핑 등록
+  // [서버 미구현, 팀원 B 7주차] Task-Issue/PR 매핑 — 3주차 명세 기준 목업.
+  // 백엔드 GithubLinkService에 저장·조회 로직은 있으나 컨트롤러에 엔드포인트가 없다.
+  // 매핑 등록
   http.post("*/api/tasks/:taskId/github-links", async ({ params, request }) => {
     const taskId = params.taskId as string;
     const projectId = db.tasks.findProjectByTask(taskId);
@@ -381,14 +384,6 @@ export const handlers = [
       githubItemNumber: number,
     });
     return ok(link, "Task에 매핑했어요");
-  }),
-
-  // ⑧ Task에 매핑된 Issue/PR 목록
-  http.get("*/api/tasks/:taskId/github-links", ({ params }) => {
-    const taskId = params.taskId as string;
-    const projectId = db.tasks.findProjectByTask(taskId);
-    if (!projectId) return fail("TASK_NOT_FOUND", "Task를 찾을 수 없어요", 404);
-    return ok(db.github.listLinksByTask(projectId, taskId));
   }),
 
   // [요청 예정] 프로젝트 전체 매핑 조회. Issue 목록 화면이 Task별로 N번 호출하지 않으려면 필요하다.

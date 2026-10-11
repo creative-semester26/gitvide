@@ -10,13 +10,14 @@ import {
 } from "@/lib/domains/task";
 import { mockMembers, type Member } from "@/lib/domains/member";
 import {
+  isSameRepository,
   mockIssues,
   mockPulls,
   mockRepositories,
   mockTaskGithubLinks,
   type GithubItem,
   type GithubItemType,
-  type RepoLink,
+  type MockGithubItem,
   type Repository,
   type TaskGithubLink,
 } from "@/lib/domains/github";
@@ -48,21 +49,10 @@ const members: Member[] = clone(mockMembers);
 
 let repositories: Repository[] = clone(mockRepositories);
 
-// 프로젝트당 연결 Repository는 1건이다(B 명세: 이미 연결되어 있으면 REPO_ALREADY_LINKED).
-const repoLinkByProject = new Map<string, RepoLink>([
-  [
-    "1",
-    {
-      projectId: "1",
-      githubRepoId: mockRepositories[0].id,
-      repositoryFullName: mockRepositories[0].fullName,
-      linkedAt: "2026-09-14T02:00:00Z",
-    },
-  ],
-]);
-
-const issuesByProject = new Map<string, GithubItem[]>([["1", clone(mockIssues)]]);
-const pullsByProject = new Map<string, GithubItem[]>([["1", clone(mockPulls)]]);
+// 연결 상태는 서버처럼 프로젝트의 repositoryFullName 하나로만 관리한다(별도 연결 테이블 없음).
+// Issue/PR은 프로젝트 "1"(GitVide)에만 있다.
+const issuesByProject = new Map<string, MockGithubItem[]>([["1", clone(mockIssues)]]);
+const pullsByProject = new Map<string, MockGithubItem[]>([["1", clone(mockPulls)]]);
 const linksByProject = new Map<string, TaskGithubLink[]>([
   ["1", clone(mockTaskGithubLinks)],
 ]);
@@ -109,12 +99,32 @@ function createId(prefix: string) {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
+/**
+ * 서버(팀원 B)처럼 응답 시점에 담당자의 GitHub 계정을 프로젝트 멤버와 맞춰 userId를 붙인다.
+ * 멤버가 아니면 null. itemType은 서버 응답에 없고 githubApi가 붙이므로 여기서는 넣지 않는다.
+ */
+function toServerItem(
+  projectId: string,
+  itemType: GithubItemType,
+  item: MockGithubItem
+): Omit<GithubItem, "itemType"> {
+  const fullName = projects.find((p) => p.id === projectId)?.repositoryFullName ?? "";
+  return {
+    ...item,
+    htmlUrl: `https://github.com/${fullName}/${itemType === "pr" ? "pull" : "issues"}/${item.number}`,
+    assignees: item.assignees.map((account) => ({
+      ...account,
+      userId: members.find((m) => m.user.githubId === account.githubId)?.user.id ?? null,
+    })),
+  };
+}
+
 /** 링크가 가리키는 Issue/PR을 프로젝트 안에서 찾는다. */
 function findItem(
   projectId: string,
   itemType: GithubItemType,
   number: number
-): GithubItem | undefined {
+): MockGithubItem | undefined {
   const pool =
     itemType === "issue"
       ? ensure(issuesByProject, projectId)
@@ -268,7 +278,7 @@ export const db = {
     },
     update(
       id: string,
-      patch: Partial<Pick<Project, "name" | "description">>
+      patch: Partial<Pick<Project, "name" | "description" | "repositoryFullName">>
     ): Project | undefined {
       const project = projects.find((p) => p.id === id);
       if (!project) return undefined;
@@ -281,7 +291,6 @@ export const db = {
       if (index === -1) return false;
       projects.splice(index, 1);
       tasksByProject.delete(id);
-      repoLinkByProject.delete(id);
       issuesByProject.delete(id);
       pullsByProject.delete(id);
       linksByProject.delete(id);
@@ -448,30 +457,24 @@ export const db = {
     listRepositories(): Repository[] {
       return repositories;
     },
-    getRepoLink(projectId: string): RepoLink | undefined {
-      return repoLinkByProject.get(projectId);
+    /** 요청자가 접근할 수 있는 저장소를 이름으로 찾는다(대소문자 무시). */
+    findRepository(fullName: string): Repository | undefined {
+      return repositories.find((repo) => isSameRepository(repo.fullName, fullName));
     },
-    linkRepo(
-      projectId: string,
-      input: { githubRepoId: number; repositoryFullName: string }
-    ): RepoLink {
-      const link: RepoLink = {
-        projectId,
-        githubRepoId: input.githubRepoId,
-        repositoryFullName: input.repositoryFullName,
-        linkedAt: new Date().toISOString(),
-      };
-      repoLinkByProject.set(projectId, link);
-      return link;
+    /** 연결은 프로젝트의 repositoryFullName을 GitHub 정식 이름으로 바꾸는 것이다. 기존 연결은 교체된다. */
+    connectRepository(projectId: string, repo: Repository) {
+      db.projects.update(projectId, { repositoryFullName: repo.fullName });
+      return { projectId, repositoryFullName: repo.fullName, repository: repo };
     },
-    unlinkRepo(projectId: string): void {
-      repoLinkByProject.delete(projectId);
+    listIssues(projectId: string): Omit<GithubItem, "itemType">[] {
+      return ensure(issuesByProject, projectId).map((item) =>
+        toServerItem(projectId, "issue", item)
+      );
     },
-    listIssues(projectId: string): GithubItem[] {
-      return ensure(issuesByProject, projectId);
-    },
-    listPulls(projectId: string): GithubItem[] {
-      return ensure(pullsByProject, projectId);
+    listPulls(projectId: string): Omit<GithubItem, "itemType">[] {
+      return ensure(pullsByProject, projectId).map((item) =>
+        toServerItem(projectId, "pr", item)
+      );
     },
     findItem,
     listLinks(projectId: string): TaskGithubLink[] {
@@ -530,7 +533,7 @@ export const db = {
         link.githubState = item.state;
         link.lastSyncedAt = syncedAt;
 
-        const isDone = item.state === "merged" || item.state === "closed";
+        const isDone = item.state === "MERGED" || item.state === "CLOSED";
         const task = db.tasks.get(projectId, link.taskId);
         if (isDone && task && task.status !== "DONE") {
           task.status = "DONE";
@@ -549,13 +552,6 @@ export function resetDb() {
   tasksByProject.clear();
   tasksByProject.set("1", clone(mockFlatTasks));
   repositories = clone(mockRepositories);
-  repoLinkByProject.clear();
-  repoLinkByProject.set("1", {
-    projectId: "1",
-    githubRepoId: mockRepositories[0].id,
-    repositoryFullName: mockRepositories[0].fullName,
-    linkedAt: "2026-09-14T02:00:00Z",
-  });
   issuesByProject.clear();
   issuesByProject.set("1", clone(mockIssues));
   pullsByProject.clear();

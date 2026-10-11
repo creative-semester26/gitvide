@@ -6,53 +6,42 @@ import type { GithubItem } from "@/lib/domains/github";
 function item(
   number: number,
   itemType: GithubItem["itemType"],
-  updatedAt: string,
   extra: Partial<GithubItem> = {}
 ): GithubItem {
   return {
     number,
     title: `#${number}`,
     itemType,
-    state: "open",
-    assignee: "테스터",
-    labels: [],
-    createdAt: "2026-09-01T00:00:00Z",
-    updatedAt,
+    state: "OPEN",
+    htmlUrl: `https://github.com/o/r/${itemType === "pr" ? "pull" : "issues"}/${number}`,
+    assignees: [],
     ...extra,
   };
 }
 
 describe("mergeRecentActivity", () => {
-  it("Issue와 PR을 합쳐 최신순으로 정렬한다", () => {
+  it("Issue와 PR을 합쳐 번호가 큰(최근에 만든) 것부터 정렬한다", () => {
+    // 실제 응답에는 시각이 없다. GitHub는 Issue와 PR 번호를 한 순서로 매긴다.
     const merged = mergeRecentActivity(
-      [item(1, "issue", "2026-09-20T00:00:00Z")],
-      [item(2, "pr", "2026-09-21T00:00:00Z")]
+      [item(5, "issue"), item(2, "issue")],
+      [item(7, "pr"), item(3, "pr", { state: "MERGED" })]
     );
-
-    expect(merged.map((i) => i.number)).toEqual([2, 1]);
+    expect(merged.map((i) => `${i.itemType}-${i.number}`)).toEqual([
+      "pr-7",
+      "issue-5",
+      "pr-3",
+      "issue-2",
+    ]);
   });
 
-  it("병합된 PR은 mergedAt을 기준으로 정렬한다", () => {
-    const merged = mergeRecentActivity(
-      [item(1, "issue", "2026-09-20T12:00:00Z")],
-      [
-        item(2, "pr", "2026-09-19T00:00:00Z", {
-          state: "merged",
-          mergedAt: "2026-09-21T00:00:00Z",
-        }),
-      ]
-    );
-
-    expect(merged[0].number).toBe(2);
+  it("서버가 준 순서와 상관없이 정렬한다", () => {
+    const merged = mergeRecentActivity([item(1, "issue"), item(9, "issue")], []);
+    expect(merged.map((i) => i.number)).toEqual([9, 1]);
   });
 
   it("limit만큼만 남긴다", () => {
-    const issues = [
-      item(1, "issue", "2026-09-21T03:00:00Z"),
-      item(2, "issue", "2026-09-21T02:00:00Z"),
-      item(3, "issue", "2026-09-21T01:00:00Z"),
-    ];
-    expect(mergeRecentActivity(issues, [], 2)).toHaveLength(2);
+    const issues = [item(3, "issue"), item(2, "issue"), item(1, "issue")];
+    expect(mergeRecentActivity(issues, [], 2).map((i) => i.number)).toEqual([3, 2]);
     expect(mergeRecentActivity(issues, [], 0)).toHaveLength(0);
   });
 
@@ -60,12 +49,10 @@ describe("mergeRecentActivity", () => {
     expect(mergeRecentActivity([], [])).toEqual([]);
   });
 
-  it("같은 시각이면 번호가 큰 항목을 먼저 둬 순서를 고정한다", () => {
-    const merged = mergeRecentActivity(
-      [item(7, "issue", "2026-09-21T00:00:00Z")],
-      [item(9, "pr", "2026-09-21T00:00:00Z")]
-    );
-    expect(merged.map((i) => i.number)).toEqual([9, 7]);
+  it("입력 배열을 바꾸지 않는다", () => {
+    const issues = [item(1, "issue"), item(2, "issue")];
+    mergeRecentActivity(issues, []);
+    expect(issues.map((i) => i.number)).toEqual([1, 2]);
   });
 });
 

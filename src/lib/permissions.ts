@@ -10,6 +10,10 @@ export const permissions = {
   canEditProject(role: MemberRole) {
     return role === "OWNER" || role === "ADMIN";
   },
+  /** GitHub 저장소 목록 조회·연결·해제: OWNER, ADMIN (backend docs/api-github.md) */
+  canManageRepository(role: MemberRole) {
+    return role === "OWNER" || role === "ADMIN";
+  },
   /** 프로젝트 삭제: OWNER만 */
   canDeleteProject(role: MemberRole) {
     return role === "OWNER";

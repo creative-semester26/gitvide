@@ -2,7 +2,8 @@ import { ApiError } from "@/lib/api";
 
 /**
  * 백엔드 ErrorCode(src/common/constants/error-code.ts)를 화면 문구로 옮긴다.
- * 4주차에 백엔드 구현 기준으로 코드 목록을 확정했다(docs/api-requirements-frontend.md 8절).
+ * 4주차에 백엔드 구현 기준으로 코드 목록을 확정했고, 6주차에 팀원 A가 확정한 31개
+ * (backend docs/error-codes.md)에 맞췄다.
  *
  * 여기 없는 코드는 서버가 내려준 message를 그대로 쓴다. VALIDATION_ERROR처럼 서버 문구가
  * 더 구체적인 코드("프로젝트 이름을 입력해 주세요")는 일부러 넣지 않았다.
@@ -37,12 +38,15 @@ export const API_ERROR_MESSAGES: Record<string, string> = {
   TASK_CHILDREN_NOT_DONE: "하위 Task가 모두 완료되어야 완료로 바꿀 수 있어요",
   // AI Task 생성 (팀원 B)
   AI_RATE_LIMIT_EXCEEDED: "AI 호출 한도를 초과했어요. 1분 정도 뒤에 다시 시도해주세요",
-  // GitHub 연동 (팀원 B 3주차 명세 — 백엔드 구현 전이라 코드명이 바뀔 수 있음)
+  // GitHub 연동 (팀원 B 6주차 구현). 원인별 코드는 저장소 연결에서만 오고,
+  // 목록·Issue·PR 조회 실패는 모두 GITHUB_API_ERROR다(backend docs/api-github.md).
   GITHUB_API_ERROR: "GitHub 요청에 실패했어요. 잠시 후 다시 시도해주세요",
-  GITHUB_TOKEN_INVALID: "GitHub 연동이 만료되었어요. 다시 연결해주세요",
-  GITHUB_RATE_LIMITED: "GitHub 요청 한도를 초과했어요. 잠시 후 다시 시도해주세요",
-  REPO_NOT_LINKED: "연결된 Repository가 없어요. 먼저 Repository를 연결해주세요",
-  REPO_ALREADY_LINKED: "이미 다른 Repository가 연결되어 있어요",
+  GITHUB_TOKEN_INVALID: "GitHub 연동이 만료되었어요. 다시 로그인해주세요",
+  GITHUB_OAUTH_APP_RESTRICTED:
+    "Organization이 이 앱의 접근을 제한하고 있어요. Organization 관리자에게 앱 승인을 요청해주세요",
+  GITHUB_SSO_REQUIRED: "Organization SSO 인증이 필요해요. GitHub에서 인증한 뒤 다시 시도해주세요",
+  GITHUB_REPOSITORY_NOT_ACCESSIBLE: "저장소를 찾을 수 없거나 읽기 권한이 없어요. 이름과 권한을 확인해주세요",
+  // Task-Issue/PR 매핑 — 서버 미구현(팀원 B 7주차). 3주차 명세 기준 목업에서만 온다.
   GITHUB_ITEM_NOT_FOUND: "GitHub에서 해당 Issue/PR을 찾지 못했어요",
   LINK_ALREADY_EXISTS: "이미 매핑된 항목이에요",
   // 공통
@@ -66,13 +70,15 @@ export function isRetryable(error: unknown): boolean {
   if (!(error instanceof ApiError)) return true;
   return !error.is(
     "AI_RATE_LIMIT_EXCEEDED",
-    "GITHUB_RATE_LIMITED",
     "TOKEN_INVALID",
     "REFRESH_TOKEN_INVALID",
     "PROJECT_ACCESS_DENIED",
     "PROJECT_OWNER_REQUIRED",
-    "REPO_NOT_LINKED",
-    "REPO_ALREADY_LINKED",
+    // 저장소 권한·Organization 정책은 사용자가 GitHub에서 바꿔야 풀린다.
+    "GITHUB_TOKEN_INVALID",
+    "GITHUB_OAUTH_APP_RESTRICTED",
+    "GITHUB_SSO_REQUIRED",
+    "GITHUB_REPOSITORY_NOT_ACCESSIBLE",
     "LINK_ALREADY_EXISTS"
   );
 }

@@ -2,6 +2,7 @@ import { Circle, CircleCheck, CircleDot } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 import { TASK_STATUS_LABEL, type TaskStatus } from "@/lib/domains/task";
+import { GITHUB_ITEM_STATE_LABEL, type GithubItemState } from "@/lib/domains/github";
 
 const taskStatusStyles: Record<TaskStatus, string> = {
   NOT_STARTED: "bg-muted text-muted-foreground border-border",
@@ -30,24 +31,16 @@ export function TaskStatusBadge({ status }: { status: TaskStatus }) {
   );
 }
 
-type GithubStatus = "open" | "closed" | "merged";
-
-const githubStatusStyles: Record<GithubStatus, string> = {
-  merged: "bg-accent text-accent-foreground border-primary/30",
-  open: "bg-warning/10 text-warning border-warning/30",
-  closed: "bg-muted text-muted-foreground border-border",
+const githubStatusStyles: Record<GithubItemState, string> = {
+  MERGED: "bg-accent text-accent-foreground border-primary/30",
+  OPEN: "bg-warning/10 text-warning border-warning/30",
+  CLOSED: "bg-muted text-muted-foreground border-border",
 };
 
-const githubStatusLabel: Record<GithubStatus, string> = {
-  merged: "merged",
-  open: "open",
-  closed: "closed",
-};
-
-export function GithubStatusBadge({ status }: { status: GithubStatus }) {
+export function GithubStatusBadge({ status }: { status: GithubItemState }) {
   return (
     <Badge variant="outline" className={cn("font-normal uppercase", githubStatusStyles[status])}>
-      {githubStatusLabel[status]}
+      {GITHUB_ITEM_STATE_LABEL[status]}
     </Badge>
   );
 }
