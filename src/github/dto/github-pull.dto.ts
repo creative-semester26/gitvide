@@ -1,8 +1,8 @@
 import { GithubLinkState } from '@prisma/client';
 import {
-  GithubAssigneeDto,
+  GithubIssueAssigneeDto,
   GithubUserResponse,
-  toGithubAssigneeDto,
+  toGithubIssueAssigneeDto,
 } from './github-issue.dto';
 
 /** GitHub Pulls API 응답 중 실제로 사용하는 필드만 정의 */
@@ -21,7 +21,7 @@ export interface GithubPullDto {
   title: string;
   state: GithubLinkState;
   htmlUrl: string;
-  assignees: GithubAssigneeDto[];
+  assignees: GithubIssueAssigneeDto[];
 }
 
 const toGithubPullState = (pull: GithubPullResponse): GithubLinkState => {
@@ -34,5 +34,5 @@ export const toGithubPullDto = (pull: GithubPullResponse): GithubPullDto => ({
   title: pull.title,
   state: toGithubPullState(pull),
   htmlUrl: pull.html_url,
-  assignees: (pull.assignees ?? []).map(toGithubAssigneeDto),
+  assignees: (pull.assignees ?? []).map(toGithubIssueAssigneeDto),
 });

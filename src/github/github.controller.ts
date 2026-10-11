@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Put, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, Put, Query, UseGuards } from '@nestjs/common';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { AuthenticatedUser } from '../auth/jwt-payload';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
@@ -26,12 +26,20 @@ export class GithubController {
   }
 
   @Get('issues')
-  listIssues(@Param('projectId') projectId: string, @CurrentUser() user: AuthenticatedUser) {
-    return this.githubService.listIssues(projectId, user.userId);
+  listIssues(
+    @Param('projectId') projectId: string,
+    @Query('state') state: unknown,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.githubService.listIssues(projectId, user.userId, state);
   }
 
   @Get('pulls')
-  listPulls(@Param('projectId') projectId: string, @CurrentUser() user: AuthenticatedUser) {
-    return this.githubService.listPulls(projectId, user.userId);
+  listPulls(
+    @Param('projectId') projectId: string,
+    @Query('state') state: unknown,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.githubService.listPulls(projectId, user.userId, state);
   }
 }

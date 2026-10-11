@@ -7,11 +7,17 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import { GithubLinkState } from '@prisma/client';
 import { ErrorCode } from '../common/constants/error-code';
 import { PrismaService } from '../prisma/prisma.service';
 import { ProjectAccessService } from '../project-access/project-access.service';
 import { UsersService } from '../users/users.service';
-import { GithubIssueDto, GithubIssueResponse, toGithubIssueDto } from './dto/github-issue.dto';
+import {
+  GithubIssueAssigneeDto,
+  GithubIssueDto,
+  GithubIssueResponse,
+  toGithubIssueDto,
+} from './dto/github-issue.dto';
 import { GithubPullDto, GithubPullResponse, toGithubPullDto } from './dto/github-pull.dto';
 import {
   ConnectedGithubRepositoryDto,
@@ -29,6 +35,15 @@ const GITHUB_API_VERSION = '2022-11-28';
 const GITHUB_USER_AGENT = 'creative-semester26-dashboard';
 // ProjectsService.validateRepositoryFullName과 같은 규칙
 const REPOSITORY_FULL_NAME_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+// 목록 조회 state 필터 허용값. 응답의 state와 같은 GithubLinkState 값을 쓴다.
+const ISSUE_STATES = [GithubLinkState.OPEN, GithubLinkState.CLOSED] as const;
+const PULL_STATES = [GithubLinkState.OPEN, GithubLinkState.CLOSED, GithubLinkState.MERGED] as const;
+
+/** GitHub API의 state 파라미터로 변환한다. merged는 GitHub에서 closed에 포함된다. */
+const toGithubStateQuery = (state: GithubLinkState | undefined): 'all' | 'open' | 'closed' => {
+  if (!state) return 'all';
+  return state === GithubLinkState.OPEN ? 'open' : 'closed';
+};
 
 export type GithubQuery = Record<string, string | number | boolean | undefined>;
 
@@ -83,31 +98,39 @@ export class GithubService {
   }
 
   /**
-   * 연동 저장소의 Issue 목록(OPEN/CLOSED 모두)을 조회한다.
+   * 연동 저장소의 Issue 목록을 조회한다. state(OPEN/CLOSED)를 생략하면 모두 조회한다.
    * 현재는 최근 생성순 첫 페이지(최대 100개)만 가져오며, PR 항목은 제외한다.
    */
-  async listIssues(projectId: string, userId: string): Promise<GithubIssueDto[]> {
+  async listIssues(projectId: string, userId: string, state?: unknown): Promise<GithubIssueDto[]> {
+    const stateFilter = this.parseStateFilter(state, ISSUE_STATES);
     const context = await this.getRepositoryContext(projectId, userId);
     const items = await this.requestRepository<GithubIssueResponse[]>(context, '/issues', {
-      state: 'all',
+      state: toGithubStateQuery(stateFilter),
       per_page: GITHUB_LIST_PER_PAGE,
     });
 
-    return items.filter((item) => !item.pull_request).map(toGithubIssueDto);
+    const issues = items.filter((item) => !item.pull_request).map(toGithubIssueDto);
+    return this.mapAssigneeUserIds(projectId, issues);
   }
 
   /**
-   * 연동 저장소의 PR 목록(OPEN/CLOSED/MERGED 모두)을 조회한다.
+   * 연동 저장소의 PR 목록을 조회한다. state(OPEN/CLOSED/MERGED)를 생략하면 모두 조회한다.
+   * Pulls API에는 merged 상태가 없어 CLOSED/MERGED는 closed로 조회한 뒤 merged_at으로 나눈다.
+   * 이때 최근 닫힌 PR 100개 안에서 나누므로 결과가 100개보다 적을 수 있다.
    * Issue와 마찬가지로 현재는 최근 생성순 첫 페이지(최대 100개)만 가져온다.
    */
-  async listPulls(projectId: string, userId: string): Promise<GithubPullDto[]> {
+  async listPulls(projectId: string, userId: string, state?: unknown): Promise<GithubPullDto[]> {
+    const stateFilter = this.parseStateFilter(state, PULL_STATES);
     const context = await this.getRepositoryContext(projectId, userId);
-    const pulls = await this.requestRepository<GithubPullResponse[]>(context, '/pulls', {
-      state: 'all',
+    const items = await this.requestRepository<GithubPullResponse[]>(context, '/pulls', {
+      state: toGithubStateQuery(stateFilter),
       per_page: GITHUB_LIST_PER_PAGE,
     });
 
-    return pulls.map(toGithubPullDto);
+    const pulls = items
+      .map(toGithubPullDto)
+      .filter((pull) => !stateFilter || pull.state === stateFilter);
+    return this.mapAssigneeUserIds(projectId, pulls);
   }
 
   /**
@@ -191,6 +214,54 @@ export class GithubService {
     }
 
     return (await response.json()) as T;
+  }
+
+  /** 생략하면 undefined(전체 조회). 허용 목록에 없는 값은 쿼리를 보내기 전에 400으로 거른다. */
+  private parseStateFilter<T extends GithubLinkState>(
+    value: unknown,
+    allowed: readonly T[],
+  ): T | undefined {
+    if (value === undefined) return undefined;
+    if (!allowed.includes(value as T)) {
+      throw new BadRequestException({
+        errorCode: ErrorCode.VALIDATION_ERROR,
+        message: `state는 ${allowed.join(', ')} 중 하나여야 합니다.`,
+      });
+    }
+
+    return value as T;
+  }
+
+  /**
+   * GitHub assignee를 User.githubId 기준으로 프로젝트 소유자·멤버와 대조해 userId를 채운다.
+   * 비멤버·미가입 사용자는 null로 남긴다. 목록 전체를 한 번의 쿼리로 조회한다.
+   */
+  private async mapAssigneeUserIds<T extends { assignees: GithubIssueAssigneeDto[] }>(
+    projectId: string,
+    items: T[],
+  ): Promise<T[]> {
+    const githubIds = [
+      ...new Set(items.flatMap((item) => item.assignees.map((assignee) => assignee.githubId))),
+    ];
+    if (githubIds.length === 0) return items;
+
+    // TasksService.validateAssignee와 같은 기준: ownerId이거나 Member인 사용자
+    const users = await this.prisma.user.findMany({
+      where: {
+        githubId: { in: githubIds },
+        OR: [{ ownedProjects: { some: { id: projectId } } }, { memberships: { some: { projectId } } }],
+      },
+      select: { id: true, githubId: true },
+    });
+    const userIdByGithubId = new Map(users.map((user) => [user.githubId, user.id]));
+
+    return items.map((item) => ({
+      ...item,
+      assignees: item.assignees.map((assignee) => ({
+        ...assignee,
+        userId: userIdByGithubId.get(assignee.githubId) ?? null,
+      })),
+    }));
   }
 
   private repositoryPath(owner: string, repo: string): string {

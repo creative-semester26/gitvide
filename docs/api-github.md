@@ -116,9 +116,9 @@ Repository·Issue·PR 목록은 모두 GitHub API의 **첫 페이지(최대 100�
 
 ## Issue 목록
 
-`GET /projects/:projectId/github/issues`
+`GET /projects/:projectId/github/issues?state=OPEN|CLOSED`
 
-연결된 저장소의 OPEN/CLOSED Issue를 반환합니다(PR 제외).
+연결된 저장소의 Issue를 반환합니다(PR 제외). `state`를 생략하면 OPEN/CLOSED를 모두 반환합니다.
 
 ```json
 [
@@ -128,7 +128,12 @@ Repository·Issue·PR 목록은 모두 GitHub API의 **첫 페이지(최대 100�
     "state": "OPEN",
     "htmlUrl": "https://github.com/owner/repo/issues/12",
     "assignees": [
-      { "githubId": "101", "githubLogin": "octocat", "profileUrl": "https://avatars.githubusercontent.com/u/101" }
+      {
+        "githubId": "101",
+        "githubLogin": "octocat",
+        "profileUrl": "https://avatars.githubusercontent.com/u/101",
+        "userId": "clx1abc..."
+      }
     ]
   }
 ]
@@ -136,14 +141,27 @@ Repository·Issue·PR 목록은 모두 GitHub API의 **첫 페이지(최대 100�
 
 ## PR 목록
 
-`GET /projects/:projectId/github/pulls`
+`GET /projects/:projectId/github/pulls?state=OPEN|CLOSED|MERGED`
 
-연결된 저장소의 PR을 반환합니다. Issue와 같은 형식이며 `state`는 `OPEN` | `CLOSED` | `MERGED`입니다 (closed이면서 `merged_at`이 있으면 `MERGED`).
+연결된 저장소의 PR을 반환합니다. Issue와 같은 형식이며 `state`는 `OPEN` | `CLOSED` | `MERGED`입니다 (closed이면서 `merged_at`이 있으면 `MERGED`). `state`를 생략하면 모두 반환합니다.
+
+### state 필터
+
+- 값은 응답의 `state`와 같은 **대문자**만 허용합니다. 소문자, 빈 값(`?state=`), 중복 지정(`?state=OPEN&state=CLOSED`), Issue에 `MERGED`는 `400 VALIDATION_ERROR`입니다.
+- PR의 `CLOSED`/`MERGED`: GitHub Pulls API에는 merged 상태가 없어, 최근 닫힌 PR 100개를 받은 뒤 `merged_at`으로 나눕니다. 그래서 결과가 100개보다 적을 수 있고, 그보다 오래된 PR은 나오지 않습니다.
+
+### assignee 담당자 매핑 (`userId`)
+
+- 각 assignee의 GitHub 계정(`githubId`)으로 가입한 사용자가 **이 프로젝트의 소유자 또는 멤버**이면 `userId`에 그 사용자의 id가 들어갑니다. Task 담당자(`assignee.id`), 멤버 목록(`user.id`)과 같은 값입니다.
+- 서비스에 가입하지 않았거나 프로젝트 멤버가 아니면 `userId: null`입니다. 멤버에서 제거되면 다음 조회부터 `null`이 됩니다.
+- 조회 시점에 계산할 뿐이며, Task 담당자를 바꾸거나 DB에 저장하지 않습니다.
+- 저장소 목록·연결 응답의 `owner`에는 `userId`가 없습니다.
 
 ### Issue / PR 공통 오류
 
 | HTTP | errorCode | 의미 |
 |---:|---|---|
+| 400 | `VALIDATION_ERROR` | 허용하지 않는 `state` 값 |
 | 403 | `PROJECT_ACCESS_DENIED` | 프로젝트 멤버가 아님 |
 | 404 | `NOT_FOUND` | 프로젝트에 연결된 저장소가 없음 |
 | 403 | `GITHUB_API_ERROR` | GitHub 토큰 무효 또는 저장소 접근 거부 |

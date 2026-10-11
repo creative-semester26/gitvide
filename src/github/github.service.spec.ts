@@ -59,7 +59,10 @@ const httpErrorOf = async (promise: Promise<unknown>) => {
 };
 
 describe('GithubService', () => {
-  let prisma: { project: { findUnique: jest.Mock; update: jest.Mock } };
+  let prisma: {
+    project: { findUnique: jest.Mock; update: jest.Mock };
+    user: { findMany: jest.Mock };
+  };
   let projectAccess: { requireMember: jest.Mock; requireAdmin: jest.Mock };
   let users: { getGithubAccessToken: jest.Mock };
   let fetchMock: jest.SpyInstance;
@@ -75,6 +78,7 @@ describe('GithubService', () => {
           Promise.resolve({ id: where.id, repositoryFullName: data.repositoryFullName }),
         ),
       },
+      user: { findMany: jest.fn().mockResolvedValue([]) },
     };
     projectAccess = {
       requireMember: jest.fn().mockResolvedValue(MemberRole.MEMBER),
@@ -138,6 +142,7 @@ describe('GithubService', () => {
               githubId: '101',
               githubLogin: 'gayeong',
               profileUrl: 'https://avatars.githubusercontent.com/u/101',
+              userId: null,
             },
           ],
         },
@@ -240,6 +245,7 @@ describe('GithubService', () => {
             githubId: '101',
             githubLogin: 'gayeong',
             profileUrl: 'https://avatars.githubusercontent.com/u/101',
+            userId: null,
           },
         ],
       });
@@ -251,6 +257,146 @@ describe('GithubService', () => {
 
       await expect(service.listPulls('project-1', 'user-1')).rejects.toThrow('denied');
       expect(fetchMock).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('Issue/PR state 필터', () => {
+    const requestedUrl = () => (fetchMock.mock.calls[0] as [URL])[0].toString();
+
+    it.each([
+      ['OPEN', 'open'],
+      ['CLOSED', 'closed'],
+    ])('Issue state=%s는 GitHub에 state=%s로 요청한다', async (state, githubState) => {
+      fetchMock.mockResolvedValue(jsonResponse([]));
+
+      await service.listIssues('project-1', 'user-1', state);
+
+      expect(requestedUrl()).toBe(
+        `https://api.github.com/repos/creative-semester26/backend/issues?state=${githubState}&per_page=100`,
+      );
+    });
+
+    it.each([
+      ['OPEN', 'open'],
+      ['CLOSED', 'closed'],
+      ['MERGED', 'closed'],
+    ])('PR state=%s는 GitHub에 state=%s로 요청한다', async (state, githubState) => {
+      fetchMock.mockResolvedValue(jsonResponse([]));
+
+      await service.listPulls('project-1', 'user-1', state);
+
+      expect(requestedUrl()).toBe(
+        `https://api.github.com/repos/creative-semester26/backend/pulls?state=${githubState}&per_page=100`,
+      );
+    });
+
+    it.each([
+      ['MERGED', [3]],
+      ['CLOSED', [2]],
+    ])('PR state=%s는 closed PR을 merged_at으로 나눠 반환한다', async (state, numbers) => {
+      fetchMock.mockResolvedValue(
+        jsonResponse([
+          pullFixture({ number: 2, state: 'closed', merged_at: null }),
+          pullFixture({ number: 3, state: 'closed', merged_at: '2026-10-01T00:00:00Z' }),
+        ]),
+      );
+
+      const pulls = await service.listPulls('project-1', 'user-1', state);
+
+      expect(pulls.map((pull) => pull.number)).toEqual(numbers);
+    });
+
+    it.each([
+      ['Issue에 MERGED', 'issues', 'MERGED'],
+      ['소문자', 'issues', 'open'],
+      ['빈 문자열', 'pulls', ''],
+      ['지원하지 않는 값', 'pulls', 'DRAFT'],
+      ['배열(state 중복 지정)', 'pulls', ['OPEN', 'CLOSED']],
+    ])('%s는 GitHub·DB 조회 없이 400 VALIDATION_ERROR로 처리한다', async (_, target, state) => {
+      const promise =
+        target === 'issues'
+          ? service.listIssues('project-1', 'user-1', state)
+          : service.listPulls('project-1', 'user-1', state);
+
+      await expect(httpErrorOf(promise)).resolves.toEqual({
+        status: 400,
+        errorCode: ErrorCode.VALIDATION_ERROR,
+      });
+      expect(projectAccess.requireMember).not.toHaveBeenCalled();
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('assignee 담당자 매핑', () => {
+    const assignee = (id: number, login: string) => ({
+      id,
+      login,
+      avatar_url: `https://avatars.githubusercontent.com/u/${id}`,
+    });
+
+    it('User.githubId가 일치하는 프로젝트 소유자·멤버만 userId로 매핑하고 나머지는 null이다', async () => {
+      fetchMock.mockResolvedValue(
+        jsonResponse([
+          issueFixture({ number: 1, assignees: [assignee(101, 'member'), assignee(102, 'outsider')] }),
+          issueFixture({ number: 2, assignees: [assignee(101, 'member')] }),
+        ]),
+      );
+      // 102는 미가입이거나 프로젝트 멤버가 아니어서 쿼리 결과에 없다
+      prisma.user.findMany.mockResolvedValue([{ id: 'user-101', githubId: '101' }]);
+
+      const issues = await service.listIssues('project-1', 'user-1');
+
+      expect(prisma.user.findMany).toHaveBeenCalledTimes(1);
+      expect(prisma.user.findMany).toHaveBeenCalledWith({
+        where: {
+          githubId: { in: ['101', '102'] },
+          OR: [
+            { ownedProjects: { some: { id: 'project-1' } } },
+            { memberships: { some: { projectId: 'project-1' } } },
+          ],
+        },
+        select: { id: true, githubId: true },
+      });
+      expect(issues[0].assignees.map(({ githubId, userId }) => ({ githubId, userId }))).toEqual([
+        { githubId: '101', userId: 'user-101' },
+        { githubId: '102', userId: null },
+      ]);
+      expect(issues[1].assignees[0].userId).toBe('user-101');
+    });
+
+    it('PR assignee도 같은 기준으로 매핑한다', async () => {
+      fetchMock.mockResolvedValue(
+        jsonResponse([pullFixture({ assignees: [assignee(101, 'member')] })]),
+      );
+      prisma.user.findMany.mockResolvedValue([{ id: 'user-101', githubId: '101' }]);
+
+      const pulls = await service.listPulls('project-1', 'user-1');
+
+      expect(pulls[0].assignees).toEqual([
+        {
+          githubId: '101',
+          githubLogin: 'member',
+          profileUrl: 'https://avatars.githubusercontent.com/u/101',
+          userId: 'user-101',
+        },
+      ]);
+    });
+
+    it('assignee가 하나도 없으면 사용자 DB를 조회하지 않는다', async () => {
+      fetchMock.mockResolvedValue(jsonResponse([issueFixture(), issueFixture({ number: 2 })]));
+
+      await service.listIssues('project-1', 'user-1');
+
+      expect(prisma.user.findMany).not.toHaveBeenCalled();
+    });
+
+    it('저장소 owner 응답에는 userId를 추가하지 않는다', async () => {
+      fetchMock.mockResolvedValue(jsonResponse([repositoryFixture()]));
+
+      const [repository] = await service.listRepositories('project-1', 'user-1');
+
+      expect(repository.owner).not.toHaveProperty('userId');
+      expect(prisma.user.findMany).not.toHaveBeenCalled();
     });
   });
 
