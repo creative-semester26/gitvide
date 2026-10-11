@@ -2,17 +2,18 @@
 
 import { use, useEffect, useState } from "react";
 import { toast } from "sonner";
-import { Search, Star, Check, Lock } from "lucide-react";
+import { Search, SearchX, Star, Check, Lock } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { AvatarFallbackCircle } from "@/components/avatar-fallback-circle";
+import { EmptyState } from "@/components/empty-state";
 import { describeApiError } from "@/lib/api-error-messages";
 import { formatRelativeTime } from "@/lib/format-time";
 import { githubApi } from "@/lib/services/github";
-import { session } from "@/lib/session";
+import { useSessionUser } from "@/lib/session";
 import type { RepoLink, Repository } from "@/lib/domains/github";
 import { cn } from "@/lib/utils";
 
@@ -24,8 +25,8 @@ export default function GithubConnectPage({
   const [repositories, setRepositories] = useState<Repository[] | null>(null);
   const [repoLink, setRepoLink] = useState<RepoLink | null>(null);
   const [pending, setPending] = useState(false);
-  // session.get()은 sessionStorage를 읽는 동기 함수라 effect 없이 초기값으로 바로 쓸 수 있다.
-  const [userName] = useState(() => session.get()?.name ?? "사용자");
+  // 실제 API 모드에는 아직 사용자 정보 조회 API가 없어 목업 로그인 때만 이름이 채워진다.
+  const userName = useSessionUser()?.name ?? "사용자";
 
   useEffect(() => {
     let cancelled = false;
@@ -111,6 +112,29 @@ export default function GithubConnectPage({
               </CardContent>
             </Card>
           ))}
+        {repositories !== null && filtered.length === 0 && (
+          <EmptyState
+            icon={SearchX}
+            size="compact"
+            title={
+              query
+                ? `'${query}'와 일치하는 Repository가 없어요`
+                : "불러올 Repository가 없어요"
+            }
+            description={
+              query
+                ? "이름의 일부만 입력해도 검색돼요"
+                : "GitHub 계정에 Repository를 만든 뒤 다시 시도해주세요"
+            }
+            action={
+              query ? (
+                <Button variant="outline" onClick={() => setQuery("")}>
+                  검색어 지우기
+                </Button>
+              ) : undefined
+            }
+          />
+        )}
         {repositories !== null &&
           filtered.map((repo) => {
           const connected = repoLink?.githubRepoId === repo.id;

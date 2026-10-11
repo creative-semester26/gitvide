@@ -17,7 +17,7 @@ import {
 import { AvatarFallbackCircle } from "@/components/avatar-fallback-circle";
 import { authApi } from "@/lib/services/auth";
 import { projectApi } from "@/lib/services/project";
-import { session } from "@/lib/session";
+import { useSessionUser } from "@/lib/session";
 import { cn } from "@/lib/utils";
 
 function NavItem({
@@ -156,8 +156,8 @@ export function ProjectSidebar({ projectId }: { projectId: string }) {
   const pathname = usePathname();
   const [isOpen, setIsOpen] = useState(false);
   const [projectName, setProjectName] = useState("프로젝트");
-  // session.get()은 sessionStorage를 읽는 동기 함수라 effect 없이 초기값으로 바로 쓸 수 있다.
-  const [userName] = useState(() => session.get()?.name ?? "사용자");
+  // 실제 API 모드에는 아직 사용자 정보 조회 API가 없어 목업 로그인 때만 이름이 채워진다.
+  const userName = useSessionUser()?.name ?? "사용자";
 
   useEffect(() => {
     let cancelled = false;
@@ -177,10 +177,10 @@ export function ProjectSidebar({ projectId }: { projectId: string }) {
   async function handleLogout() {
     try {
       await authApi.logout();
-    } finally {
-      // 서버 로그아웃이 실패해도 클라이언트 세션은 지워 로그인 화면으로 보낸다.
+    } catch {
+      // 서버 로그아웃이 실패해도 authApi.logout이 브라우저의 로그인 정보는 지운다.
       // 토큰이 이미 무효한 상태로 화면만 남는 것보다, 다시 로그인하게 하는 쪽이 안전하다.
-      session.clear();
+    } finally {
       router.push("/login");
     }
   }
@@ -202,8 +202,9 @@ export function ProjectSidebar({ projectId }: { projectId: string }) {
         </span>
       </div>
 
-      {/* 데스크탑 고정 사이드바 */}
-      <aside className="hidden h-full w-60 shrink-0 border-r border-border lg:block">
+      {/* 데스크탑 고정 사이드바: 부모가 min-h-screen이라 h-full은 내용 높이로 줄어든다.
+          화면 높이에 고정해 본문이 길어도 배경이 끊기지 않고 스크롤 중에도 메뉴가 보이게 한다. */}
+      <aside className="hidden w-60 shrink-0 border-r border-border lg:sticky lg:top-0 lg:block lg:h-screen lg:overflow-y-auto">
         <SidebarContent
           projectId={projectId}
           projectName={projectName}

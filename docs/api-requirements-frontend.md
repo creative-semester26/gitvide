@@ -291,6 +291,8 @@
 | 재발급 | `TOKEN_EXPIRED`·`TOKEN_MISSING`(새로고침으로 토큰 유실)이면 `POST /auth/refresh`(`credentials: include`) 후 **한 번만** 재요청. 재발급 실패 시 그 오류(`REFRESH_TOKEN_INVALID` 등)를 던진다 |
 | 동시 재발급 | 서버가 Refresh 토큰을 호출마다 회전시키므로, 동시에 만료된 요청들이 각자 재발급하면 두 번째부터 실패해 로그아웃된다. 진행 중인 재발급 Promise를 공유해 한 번만 호출한다 |
 | 로그인 콜백 | 백엔드가 로그인 후 `/auth/callback`으로 돌려보낸다. 이 화면이 재발급으로 첫 Access 토큰을 받아 `/projects`로 이동하고, 실패하면 `/login?error=코드`로 보낸다 |
+| 로그인 가드 | `/projects` 이하는 `AuthGuard`가 `authApi.ensureSignedIn()`으로 확인한다. 실제 API 모드는 메모리의 Access 토큰을 보고, 없으면(새로고침 등) 재발급을 한 번 시도해 실패할 때만 `/login`으로 보낸다. 목 API 모드는 목업 로그인이 저장한 세션 정보를 본다 |
+| 로그아웃 | `authApi.logout()`이 `POST /auth/logout`을 부르고, 결과와 상관없이 세션 정보와 메모리의 Access 토큰을 지운다 |
 
 ### 8-4. 전달 사항
 
@@ -300,6 +302,9 @@
 - **팀원 A**: 멤버 목록 응답(`{ id, role, user: {...} }`)에는 Dashboard가 쓰는 담당 건수·완료율이 없다.
   2-3절 형태로 별도 제공할지, 프론트가 Task 목록에서 산출할지 5주차 Task API와 함께 정한다.
   6-2 #10의 이월 항목(Task 조회 응답 형태·정렬 순서·status enum·아바타 URL·description)도 Task API 구현 전 확정이 필요하다.
+  **로그인 사용자 정보 `[확정 필요]`:** OAuth 로그인은 토큰만 돌려주고 사용자 이름·아바타를 주지 않아, 실제 API 모드에서는
+  사이드바와 GitHub 연동 화면이 "사용자"로만 보인다. 내 정보 조회 API(예: `GET /users/me`)가 있는지, 그리고
+  `POST /auth/logout`이 Refresh 토큰을 무효화하는지 확인이 필요하다.
 - **팀원 B**: 생성 응답에 저장된 Task id가 없어 프론트가 목록을 한 번 더 조회한다. 응답에 id를 포함하면 이 왕복을 줄일 수 있다(필수 아님).
 
 ## 9. 5주차 확정 결과 — Task API 연동 · 권한 · 팀원 현황

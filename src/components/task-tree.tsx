@@ -11,9 +11,11 @@ import {
   Trash2,
   Link2,
   Loader2,
+  ListTree,
 } from "lucide-react";
 import { TaskStatusBadge } from "@/components/status-badge";
 import { AvatarFallbackCircle } from "@/components/avatar-fallback-circle";
+import { EmptyState } from "@/components/empty-state";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -449,47 +451,79 @@ export function TaskTree({
   return (
     <div className="flex min-w-0 flex-1 flex-col gap-6 lg:flex-row">
       <div className="flex min-w-0 flex-1 flex-col gap-4">
-        <div className="flex justify-end">
-          <Button
-            onClick={() => setIsAiDialogOpen(true)}
-            className="gap-2 bg-gradient-to-r from-primary to-emerald-400 text-primary-foreground hover:opacity-90"
-          >
-            <Sparkles className="h-4 w-4" />
-            AI 기능 분해
-          </Button>
-        </div>
-
-        <div className="min-w-0 overflow-x-auto rounded-lg border border-border bg-card p-2">
-          <div className="min-w-max space-y-0.5">
-            {tasks.map((task) => (
-              <TaskNode
-                key={task.id}
-                task={task}
-                depth={0}
-                expandedIds={expandedIds}
-                onToggle={toggleExpanded}
-                selectedId={selectedId}
-                onSelect={setSelectedId}
-                canDelete={canDelete}
-                linksByTask={linksByTask}
-                onRequestDelete={setDeleteTarget}
-                onRequestEdit={(t) => setFormTarget({ mode: "edit", task: t })}
-                onRequestAddChild={(t) =>
-                  setFormTarget({ mode: "create-child", parent: t })
-                }
-              />
-            ))}
+        {/* 빈 상태에서는 안내 안의 버튼이 같은 역할을 하므로 중복으로 보여주지 않는다. */}
+        {tasks.length > 0 && (
+          <div className="flex justify-end">
+            <Button
+              onClick={() => setIsAiDialogOpen(true)}
+              className="gap-2 bg-gradient-to-r from-primary to-emerald-400 text-primary-foreground hover:opacity-90"
+            >
+              <Sparkles className="h-4 w-4" />
+              AI 기능 분해
+            </Button>
           </div>
-        </div>
+        )}
 
-        <Button
-          variant="outline"
-          onClick={() => setFormTarget({ mode: "create-root" })}
-          className="w-full gap-2 border-dashed border-border text-muted-foreground hover:text-foreground"
-        >
-          <Plus className="h-4 w-4" />
-          Task 추가
-        </Button>
+        {tasks.length === 0 ? (
+          <EmptyState
+            icon={ListTree}
+            title="아직 Task가 없어요"
+            description="프로젝트 설명으로 AI가 Task를 나눠주거나, 직접 하나씩 추가할 수 있어요"
+            action={
+              <>
+                <Button
+                  onClick={() => setIsAiDialogOpen(true)}
+                  className="gap-2 bg-primary text-primary-foreground hover:bg-primary/90"
+                >
+                  <Sparkles className="h-4 w-4" />
+                  AI로 Task 만들기
+                </Button>
+                <Button
+                  variant="outline"
+                  onClick={() => setFormTarget({ mode: "create-root" })}
+                  className="gap-2 border-border text-foreground"
+                >
+                  <Plus className="h-4 w-4" />
+                  직접 추가
+                </Button>
+              </>
+            }
+          />
+        ) : (
+          <>
+            <div className="min-w-0 overflow-x-auto rounded-lg border border-border bg-card p-2">
+              <div className="min-w-max space-y-0.5">
+                {tasks.map((task) => (
+                  <TaskNode
+                    key={task.id}
+                    task={task}
+                    depth={0}
+                    expandedIds={expandedIds}
+                    onToggle={toggleExpanded}
+                    selectedId={selectedId}
+                    onSelect={setSelectedId}
+                    canDelete={canDelete}
+                    linksByTask={linksByTask}
+                    onRequestDelete={setDeleteTarget}
+                    onRequestEdit={(t) => setFormTarget({ mode: "edit", task: t })}
+                    onRequestAddChild={(t) =>
+                      setFormTarget({ mode: "create-child", parent: t })
+                    }
+                  />
+                ))}
+              </div>
+            </div>
+
+            <Button
+              variant="outline"
+              onClick={() => setFormTarget({ mode: "create-root" })}
+              className="w-full gap-2 border-dashed border-border text-muted-foreground hover:text-foreground"
+            >
+              <Plus className="h-4 w-4" />
+              Task 추가
+            </Button>
+          </>
+        )}
       </div>
 
       <AiDecomposeDialog

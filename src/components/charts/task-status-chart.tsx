@@ -17,8 +17,11 @@ const CHART_HEIGHT = "h-48";
 
 export function TaskStatusChart({
   counts,
+  emptyAction,
 }: {
   counts: Record<TaskStatus, number>;
+  /** 집계할 Task가 없을 때 빈 상태 안내에 함께 보여줄 다음 행동 버튼. */
+  emptyAction?: React.ReactNode;
 }) {
   const tokens = useChartTokens();
   const total = STATUS_ORDER.reduce((sum, status) => sum + counts[status], 0);
@@ -27,8 +30,10 @@ export function TaskStatusChart({
     return (
       <EmptyState
         icon={ListTree}
+        size="compact"
         title="집계할 Task가 없어요"
-        description="Task를 추가하면 상태 분포가 표시됩니다"
+        description="Task를 추가하면 상태 분포가 표시돼요"
+        action={emptyAction}
       />
     );
   }
