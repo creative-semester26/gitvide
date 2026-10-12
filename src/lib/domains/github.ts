@@ -1,69 +1,87 @@
 /**
- * GitHub 연동 도메인 타입. 필드 이름과 형태는 팀원 B가 3주차에 확정한 API 명세를 따른다.
- * - Repository: GET /api/projects/{id}/github/repos
+ * GitHub 연동 도메인 타입. 팀원 B의 6주차 구현(backend docs/api-github.md, PR #5·#7)을 따른다.
+ * - Repository: GET /projects/:projectId/github/repos
+ * - RepositoryConnection: PUT /projects/:projectId/github/repository
  * - GithubItem: GET .../github/issues, GET .../github/pulls
- * - TaskGithubLink: POST·GET /api/tasks/{taskId}/github-links
  *
- * 시각은 전부 ISO 8601 문자열이다("2시간 전" 같은 표시 문자열을 서버에서 받으면
- * 시간이 지나도 갱신되지 않으므로 — docs/api-requirements-frontend.md 3 참고).
- * 화면 표시는 formatRelativeTime()이 담당한다.
+ * 3주차 명세를 기준으로 만들었던 타입과 달라진 점(6주차 대조, docs/api-requirements-frontend.md 10절):
+ * - state는 대문자(OPEN·CLOSED·MERGED)다.
+ * - 담당자는 이름 문자열 하나가 아니라 GitHub 계정 배열(assignees)이고, 프로젝트 멤버면 userId가 붙는다.
+ * - labels·createdAt·updatedAt이 없다. 그래서 Dashboard 최근 활동은 시각 대신 번호로 정렬한다.
+ * - 연결 상태는 별도 API 없이 프로젝트 응답의 repositoryFullName으로 판단한다.
  */
 
 export type GithubItemType = "issue" | "pr";
-export type GithubState = "open" | "closed" | "merged";
+export type GithubItemState = "OPEN" | "CLOSED" | "MERGED";
+
+export const GITHUB_ITEM_STATE_LABEL: Record<GithubItemState, string> = {
+  OPEN: "open",
+  CLOSED: "closed",
+  MERGED: "merged",
+};
+
+/** 저장소 소유자 등 GitHub 계정 공개 정보. */
+export type GithubAccount = {
+  githubId: string;
+  githubLogin: string;
+  profileUrl: string | null;
+};
+
+/**
+ * Issue/PR 담당자. 같은 GitHub 계정으로 가입한 사용자가 이 프로젝트의 소유자·멤버면
+ * userId에 그 사용자의 id(Task 담당자 assignee.id, 멤버 user.id와 같은 값)가 들어온다.
+ */
+export type GithubAssignee = GithubAccount & { userId: string | null };
 
 export type Repository = {
-  /** GitHub repository id. B 명세 기준 숫자값이다. */
-  id: number;
-  /** "owner/repo" 형태. B 명세의 fullName. */
+  /** GitHub repository id. 숫자가 아니라 문자열로 온다. */
+  githubId: string;
+  name: string;
+  /** "owner/repo". 연결 요청의 repositoryFullName에 그대로 쓴다. */
   fullName: string;
   private: boolean;
-  // --- 아래는 B의 명세에 포함되지 않은 화면 표시용 필드다. [확정 필요]
-  // 목록에서 어떤 레포인지 구분하려면 설명·언어 정도는 필요하므로 제공을 요청할 예정.
-  description?: string;
-  language?: string;
-  stars?: number;
-  /** ISO 8601 */
-  updatedAt?: string;
+  htmlUrl: string;
+  owner: GithubAccount;
+  /** 요청자 본인의 GitHub 권한. pull이 false면 연결할 수 없다. */
+  permissions: { admin: boolean; push: boolean; pull: boolean };
 };
 
-/** 프로젝트에 연결된 Repository. POST .../github/repo-links의 결과. */
-export type RepoLink = {
+/** PUT .../github/repository 응답. repositoryFullName은 GitHub의 정식 이름이라 입력과 다를 수 있다. */
+export type RepositoryConnection = {
   projectId: string;
-  githubRepoId: number;
   repositoryFullName: string;
-  /** ISO 8601 */
-  linkedAt: string;
+  repository: Repository;
 };
 
-/** Issue와 PR 공통 형태. 목록 응답에서 PR은 /pulls로 분리되어 내려온다. */
+/**
+ * Issue와 PR 공통 형태. 서버 응답에는 itemType이 없고 엔드포인트로 구분하므로,
+ * 서비스 계층(githubApi)이 붙여 화면이 두 목록을 합쳐 쓸 수 있게 한다.
+ */
 export type GithubItem = {
   number: number;
   title: string;
   itemType: GithubItemType;
-  state: GithubState;
-  assignee: string;
-  labels: string[];
-  /** ISO 8601 */
-  createdAt: string;
-  /** ISO 8601 */
-  updatedAt: string;
-  /** PR이 병합된 경우에만. ISO 8601 */
-  mergedAt?: string;
+  state: GithubItemState;
+  htmlUrl: string;
+  assignees: GithubAssignee[];
 };
 
-/** Task ↔ Issue/PR 매핑. Task 1건에 여러 건이 붙을 수 있다(1:N). */
+/**
+ * Task ↔ Issue/PR 매핑. Task 1건에 여러 건이 붙을 수 있다(1:N).
+ * 매핑 API는 아직 없다(백엔드 GithubLinkController에 엔드포인트가 없음, 팀원 B 7주차).
+ * 형태는 3주차 명세 기준 목업이며, 상태 값만 Issue/PR 응답과 같은 대문자로 맞췄다.
+ */
 export type TaskGithubLink = {
   id: string;
   taskId: string;
   itemType: GithubItemType;
   githubItemNumber: number;
-  githubState: GithubState;
+  githubState: GithubItemState;
   /** ISO 8601 */
   lastSyncedAt: string;
 };
 
-/** 목록 화면에서 Issue/PR 한 건을 식별하는 key. 번호는 issue와 pr에서 겹칠 수 있다. */
+/** 목록 화면에서 Issue/PR 한 건을 식별하는 key. */
 export function githubItemKey(item: {
   itemType: GithubItemType;
   number: number;
@@ -71,115 +89,84 @@ export function githubItemKey(item: {
   return `${item.itemType}-${item.number}`;
 }
 
-/** 목업 응답: GET /api/projects/{id}/github/repos */
+/** 저장소 이름 비교. GitHub 저장소 이름은 대소문자를 구분하지 않는다. */
+export function isSameRepository(a: string | null | undefined, b: string | null | undefined) {
+  return !!a && !!b && a.toLowerCase() === b.toLowerCase();
+}
+
+const ORG: GithubAccount = {
+  githubId: "7890",
+  githubLogin: "creative-semester26",
+  profileUrl: null,
+};
+
+function mockRepository(
+  githubId: string,
+  name: string,
+  isPrivate: boolean,
+  pull = true
+): Repository {
+  return {
+    githubId,
+    name,
+    fullName: `${ORG.githubLogin}/${name}`,
+    private: isPrivate,
+    htmlUrl: `https://github.com/${ORG.githubLogin}/${name}`,
+    owner: ORG,
+    permissions: { admin: false, push: pull, pull },
+  };
+}
+
+/** 목업 응답: GET /projects/:id/github/repos (최근 갱신순) */
 export const mockRepositories: Repository[] = [
-  {
-    id: 918_233_401,
-    fullName: "creative-semester26/front",
-    private: false,
-    description: "GitVide 프론트엔드",
-    language: "TypeScript",
-    stars: 4,
-    updatedAt: "2026-09-21T08:40:00Z",
-  },
-  {
-    id: 918_233_402,
-    fullName: "creative-semester26/backend",
-    private: false,
-    description: "GitVide 백엔드 API",
-    language: "TypeScript",
-    stars: 3,
-    updatedAt: "2026-09-21T06:10:00Z",
-  },
-  {
-    id: 918_233_403,
-    fullName: "creative-semester26/infra",
-    private: true,
-    description: "배포 및 인프라 설정",
-    language: "HCL",
-    stars: 1,
-    updatedAt: "2026-09-19T09:00:00Z",
-  },
+  mockRepository("918233401", "front", false),
+  mockRepository("918233402", "backend", false),
+  mockRepository("918233403", "infra", true),
 ];
 
-/** 목업 응답: GET /api/projects/{id}/github/issues (pull_request 필드가 없는 항목만) */
-export const mockIssues: GithubItem[] = [
-  {
-    number: 24,
-    title: "LLM API 연동 시 타임아웃 발생",
-    itemType: "issue",
-    state: "open",
-    assignee: "이서연",
-    labels: ["bug", "ai"],
-    createdAt: "2026-09-01T02:00:00Z",
-    updatedAt: "2026-09-21T04:30:00Z",
-  },
-  {
-    number: 33,
-    title: "진행률 차트 색상 접근성 개선",
-    itemType: "issue",
-    state: "open",
-    assignee: "박지민",
-    labels: ["frontend", "a11y"],
-    createdAt: "2026-09-05T05:20:00Z",
-    updatedAt: "2026-09-20T23:10:00Z",
-  },
-  {
-    number: 35,
-    title: "모바일 반응형 레이아웃 대응",
-    itemType: "issue",
-    state: "closed",
-    assignee: "최유진",
-    labels: ["frontend"],
-    createdAt: "2026-09-07T01:00:00Z",
-    updatedAt: "2026-09-19T10:00:00Z",
-  },
+/** 목업 담당자. githubId는 목업 멤버(src/lib/domains/member.ts)의 GitHub 계정과 같다. */
+function assignee(githubId: string, githubLogin: string): GithubAccount {
+  return { githubId, githubLogin, profileUrl: null };
+}
+
+const DOHYUN = assignee("1001", "dohyun-kim");
+const SEOYEON = assignee("1002", "seoyeon-lee");
+const JIMIN = assignee("1003", "jimin-park");
+const YUJIN = assignee("1004", "yujin-choi");
+/** 프로젝트 멤버가 아닌 외부 기여자. 응답의 userId가 null이 된다. */
+const OUTSIDER = assignee("2001", "outside-contributor");
+
+/**
+ * 목업 Issue/PR 원본. 서버처럼 담당자의 userId는 조회 시점에 멤버 목록으로 붙인다
+ * (src/mocks/db.ts). GitHub에서 Issue와 PR은 번호를 함께 쓰므로 번호가 겹치지 않는다.
+ */
+export type MockGithubItem = Omit<GithubItem, "itemType" | "assignees" | "htmlUrl"> & {
+  assignees: GithubAccount[];
+};
+
+/** 목업 응답: GET /projects/:id/github/issues (PR 제외, 최근 생성순) */
+export const mockIssues: MockGithubItem[] = [
+  { number: 35, title: "모바일 반응형 레이아웃 대응", state: "CLOSED", assignees: [YUJIN] },
+  { number: 33, title: "진행률 차트 색상 접근성 개선", state: "OPEN", assignees: [JIMIN] },
+  { number: 24, title: "LLM API 연동 시 타임아웃 발생", state: "OPEN", assignees: [SEOYEON, OUTSIDER] },
 ];
 
-/** 목업 응답: GET /api/projects/{id}/github/pulls */
-export const mockPulls: GithubItem[] = [
-  {
-    number: 12,
-    title: "GitHub OAuth 로그인 구현",
-    itemType: "pr",
-    state: "merged",
-    assignee: "김도현",
-    labels: ["backend", "auth"],
-    createdAt: "2026-08-20T03:00:00Z",
-    updatedAt: "2026-09-21T07:00:00Z",
-    mergedAt: "2026-09-21T07:00:00Z",
-  },
-  {
-    number: 21,
-    title: "Repository 목록 조회 API 추가",
-    itemType: "pr",
-    state: "merged",
-    assignee: "이서연",
-    labels: ["backend"],
-    createdAt: "2026-08-25T06:00:00Z",
-    updatedAt: "2026-09-20T08:00:00Z",
-    mergedAt: "2026-09-20T08:00:00Z",
-  },
-  {
-    number: 30,
-    title: "Task Tree 컴포넌트 초기 구현",
-    itemType: "pr",
-    state: "open",
-    assignee: "박지민",
-    labels: ["frontend"],
-    createdAt: "2026-09-03T04:00:00Z",
-    updatedAt: "2026-09-21T01:20:00Z",
-  },
+/** 목업 응답: GET /projects/:id/github/pulls (최근 생성순) */
+export const mockPulls: MockGithubItem[] = [
+  { number: 30, title: "Task Tree 컴포넌트 초기 구현", state: "OPEN", assignees: [JIMIN] },
+  { number: 27, title: "README 오타 수정", state: "CLOSED", assignees: [] },
+  { number: 21, title: "Repository 목록 조회 API 추가", state: "MERGED", assignees: [SEOYEON] },
+  { number: 12, title: "GitHub OAuth 로그인 구현", state: "MERGED", assignees: [DOHYUN] },
 ];
 
-/** 목업 응답: GET /api/projects/{id}/github-links (프로젝트 전체 매핑) */
+/** 목업 응답: 프로젝트 전체 매핑 (매핑 API 미구현 — 요청 예정 형태) */
 export const mockTaskGithubLinks: TaskGithubLink[] = [
   {
     id: "gl1",
     taskId: "t1-1",
     itemType: "pr",
     githubItemNumber: 12,
-    githubState: "merged",
+    githubState: "MERGED",
     lastSyncedAt: "2026-09-21T07:05:00Z",
   },
   {
@@ -187,7 +174,7 @@ export const mockTaskGithubLinks: TaskGithubLink[] = [
     taskId: "t2-1",
     itemType: "pr",
     githubItemNumber: 21,
-    githubState: "merged",
+    githubState: "MERGED",
     lastSyncedAt: "2026-09-21T07:05:00Z",
   },
   {
@@ -195,7 +182,7 @@ export const mockTaskGithubLinks: TaskGithubLink[] = [
     taskId: "t3-1",
     itemType: "pr",
     githubItemNumber: 30,
-    githubState: "open",
+    githubState: "OPEN",
     lastSyncedAt: "2026-09-21T07:05:00Z",
   },
 ];

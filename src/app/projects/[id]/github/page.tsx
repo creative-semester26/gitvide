@@ -2,7 +2,7 @@
 
 import { use, useEffect, useState } from "react";
 import { toast } from "sonner";
-import { Search, SearchX, Star, Check, Lock } from "lucide-react";
+import { Search, SearchX, Check, Lock, ExternalLink } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -11,10 +11,12 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { AvatarFallbackCircle } from "@/components/avatar-fallback-circle";
 import { EmptyState } from "@/components/empty-state";
 import { describeApiError } from "@/lib/api-error-messages";
-import { formatRelativeTime } from "@/lib/format-time";
 import { githubApi } from "@/lib/services/github";
+import { projectApi } from "@/lib/services/project";
+import { permissions } from "@/lib/permissions";
 import { useSessionUser } from "@/lib/session";
-import type { RepoLink, Repository } from "@/lib/domains/github";
+import { isSameRepository, type Repository } from "@/lib/domains/github";
+import type { MemberRole } from "@/lib/domains/member";
 import { cn } from "@/lib/utils";
 
 export default function GithubConnectPage({
@@ -23,50 +25,58 @@ export default function GithubConnectPage({
   const { id } = use(params);
   const [query, setQuery] = useState("");
   const [repositories, setRepositories] = useState<Repository[] | null>(null);
-  const [repoLink, setRepoLink] = useState<RepoLink | null>(null);
+  // 연결 상태는 별도 API 없이 프로젝트 응답의 repositoryFullName으로 판단한다(팀원 B 6주차).
+  const [connectedName, setConnectedName] = useState<string | null>(null);
+  const [myRole, setMyRole] = useState<MemberRole | null>(null);
   const [pending, setPending] = useState(false);
-  // 실제 API 모드에는 아직 사용자 정보 조회 API가 없어 목업 로그인 때만 이름이 채워진다.
   const userName = useSessionUser()?.name ?? "사용자";
 
   useEffect(() => {
     let cancelled = false;
-    Promise.all([
-      // 명세상 목록은 page·per_page로 나뉘어 온다. 현재 화면은 첫 페이지만 보여주며,
-      // 페이지네이션 UI는 GitHub 연동 화면 담당(팀원 D)과 협의 후 추가한다.
-      githubApi.listRepos(id, { page: 1 }),
-      githubApi.getRepoLink(id),
-    ]).then(([repos, link]) => {
-      if (cancelled) return;
-      setRepositories(repos);
-      setRepoLink(link);
-    });
+    projectApi
+      .get(id)
+      .then(async (project) => {
+        if (cancelled) return;
+        setConnectedName(project.repositoryFullName);
+        setMyRole(project.myRole);
+        // 저장소 목록·연결은 OWNER·ADMIN만 할 수 있다(MEMBER는 403). 멤버에게는 현재 연결만 보여준다.
+        if (!permissions.canManageRepository(project.myRole)) {
+          setRepositories([]);
+          return;
+        }
+        const repos = await githubApi.listRepos(id);
+        if (!cancelled) setRepositories(repos);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        toast.error(describeApiError(err, "Repository 목록을 불러오지 못했어요"));
+        setRepositories([]);
+      });
     return () => {
       cancelled = true;
     };
   }, [id]);
 
+  const canManage = myRole !== null && permissions.canManageRepository(myRole);
   const filtered = (repositories ?? []).filter((repo) =>
     repo.fullName.toLowerCase().includes(query.toLowerCase())
   );
 
   async function handleToggle(repo: Repository) {
-    const isConnected = repoLink?.githubRepoId === repo.id;
+    const isConnected = isSameRepository(connectedName, repo.fullName);
     setPending(true);
     try {
       if (isConnected) {
-        await githubApi.unlinkRepo(id);
-        setRepoLink(null);
+        await githubApi.disconnectRepository(id);
+        setConnectedName(null);
+        toast.success(`${repo.fullName} 연결을 해제했어요`);
         return;
       }
-      // 연결 변경 API가 명세에 없어(이미 연결되어 있으면 REPO_ALREADY_LINKED)
-      // 기존 연결을 해제한 뒤 새로 연결한다. 교체 API 제공 여부는 팀원 B와 협의 예정.
-      if (repoLink) await githubApi.unlinkRepo(id);
-      const link = await githubApi.linkRepo(id, {
-        githubRepoId: repo.id,
-        repositoryFullName: repo.fullName,
-      });
-      setRepoLink(link);
-      toast.success(`${repo.fullName}을(를) 연결했어요`);
+      // 이미 다른 저장소가 연결되어 있어도 서버가 교체해 주므로 해제할 필요가 없다.
+      // 서버는 GitHub의 정식 이름(대소문자·이름 변경 반영)으로 저장하므로 응답 값을 쓴다.
+      const result = await githubApi.connectRepository(id, repo.fullName);
+      setConnectedName(result.repositoryFullName);
+      toast.success(`${result.repositoryFullName}을(를) 연결했어요`);
     } catch (err) {
       toast.error(describeApiError(err, "Repository 연결에 실패했어요"));
     } finally {
@@ -88,15 +98,24 @@ export default function GithubConnectPage({
         </div>
       </div>
 
-      <div className="relative mb-4">
-        <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-        <Input
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          placeholder="Repository 검색"
-          className="pl-9"
-        />
-      </div>
+      {myRole !== null && !canManage && (
+        <p className="mb-4 rounded-md border border-border bg-card px-4 py-3 text-sm text-muted-foreground">
+          {connectedName ? `연결된 Repository: ${connectedName}. ` : "아직 연결된 Repository가 없어요. "}
+          Repository 연결은 프로젝트 소유자와 관리자만 할 수 있어요.
+        </p>
+      )}
+
+      {myRole !== null && canManage && (
+        <div className="relative mb-4">
+          <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+          <Input
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Repository 검색"
+            className="pl-9"
+          />
+        </div>
+      )}
 
       <div className="space-y-3">
         {repositories === null &&
@@ -112,7 +131,7 @@ export default function GithubConnectPage({
               </CardContent>
             </Card>
           ))}
-        {repositories !== null && filtered.length === 0 && (
+        {repositories !== null && canManage && filtered.length === 0 && (
           <EmptyState
             icon={SearchX}
             size="compact"
@@ -137,9 +156,11 @@ export default function GithubConnectPage({
         )}
         {repositories !== null &&
           filtered.map((repo) => {
-          const connected = repoLink?.githubRepoId === repo.id;
+          const connected = isSameRepository(connectedName, repo.fullName);
+          // 읽기 권한이 없는 저장소는 서버가 403으로 거부하므로 버튼을 막는다.
+          const readable = repo.permissions.pull;
           return (
-            <Card key={repo.id} className="border-border bg-card">
+            <Card key={repo.githubId} className="border-border bg-card">
               <CardContent className="flex items-center justify-between gap-4 pt-6">
                 <div className="min-w-0">
                   <p className="flex items-center gap-1.5 truncate text-sm font-medium text-foreground">
@@ -148,25 +169,25 @@ export default function GithubConnectPage({
                     )}
                     {repo.fullName}
                   </p>
-                  <p className="truncate text-xs text-muted-foreground">
-                    {repo.description}
-                  </p>
                   <div className="mt-2 flex items-center gap-3 text-xs text-muted-foreground">
-                    {repo.language && (
-                      <Badge variant="outline" className="border-border text-muted-foreground">
-                        {repo.language}
-                      </Badge>
-                    )}
-                    <span className="flex items-center gap-1">
-                      <Star className="h-3 w-3" />
-                      {repo.stars ?? 0}
-                    </span>
-                    <span>{formatRelativeTime(repo.updatedAt)}</span>
+                    <Badge variant="outline" className="border-border text-muted-foreground">
+                      {repo.private ? "Private" : "Public"}
+                    </Badge>
+                    {!readable && <span>읽기 권한 없음</span>}
+                    <a
+                      href={repo.htmlUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="flex items-center gap-1 hover:text-foreground"
+                    >
+                      <ExternalLink className="h-3 w-3" />
+                      GitHub에서 보기
+                    </a>
                   </div>
                 </div>
                 <Button
                   onClick={() => handleToggle(repo)}
-                  disabled={pending}
+                  disabled={pending || (!connected && !readable)}
                   variant={connected ? "outline" : "default"}
                   className={cn(
                     "shrink-0 gap-1.5",
@@ -185,11 +206,9 @@ export default function GithubConnectPage({
       </div>
 
       <Button
-        disabled={!repoLink}
+        disabled={!connectedName}
         onClick={() => {
-          toast.success(
-            `${repoLink?.repositoryFullName ?? "Repository"} 연결을 확인했어요`
-          );
+          toast.success(`${connectedName ?? "Repository"} 연결을 확인했어요`);
         }}
         className="mt-6 w-full bg-primary text-primary-foreground hover:bg-primary/90"
       >

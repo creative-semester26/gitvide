@@ -2,7 +2,7 @@
 
 import { use, useEffect, useState } from "react";
 import { toast } from "sonner";
-import { Inbox } from "lucide-react";
+import { ExternalLink, Inbox } from "lucide-react";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -19,15 +19,27 @@ import { GithubStatusBadge } from "@/components/status-badge";
 import { EmptyState } from "@/components/empty-state";
 import { RepoNotLinkedState } from "@/components/repo-not-linked-state";
 import { Button } from "@/components/ui/button";
-import { ApiError } from "@/lib/api";
 import { describeApiError } from "@/lib/api-error-messages";
-import { formatDate } from "@/lib/format-time";
 import { githubApi } from "@/lib/services/github";
 import { projectApi } from "@/lib/services/project";
-import { githubItemKey, type GithubItem, type TaskGithubLink } from "@/lib/domains/github";
+import {
+  GITHUB_ITEM_STATE_LABEL,
+  githubItemKey,
+  type GithubItem,
+  type GithubItemState,
+  type TaskGithubLink,
+} from "@/lib/domains/github";
 import type { FlatTask } from "@/lib/domains/task";
+import { flattenTaskTree } from "@/lib/task-tree";
 
-const filterTabs = ["전체", "open", "closed", "merged"] as const;
+const filterTabs = ["전체", "OPEN", "CLOSED", "MERGED"] as const satisfies readonly (
+  | "전체"
+  | GithubItemState
+)[];
+
+function tabLabel(tab: (typeof filterTabs)[number]) {
+  return tab === "전체" ? tab : GITHUB_ITEM_STATE_LABEL[tab];
+}
 
 function initial(name: string) {
   return name.slice(0, 1);
@@ -42,34 +54,42 @@ export default function GithubIssuesPage({
   const [links, setLinks] = useState<TaskGithubLink[]>([]);
   const [allTasks, setAllTasks] = useState<FlatTask[]>([]);
   const [repoLinked, setRepoLinked] = useState(true);
+  // 매핑 API는 아직 서버에 없다(팀원 B 7주차). 실제 서버에서는 조회가 실패하므로
+  // 목록은 그대로 보여주고 매핑 선택만 막는다.
+  const [linksAvailable, setLinksAvailable] = useState(true);
 
   useEffect(() => {
     let cancelled = false;
-    // Issue와 PR은 서로 다른 엔드포인트로 분리되어 있어(팀원 B 명세 ③④) 각각 받아 합친다.
-    // PR은 명세상 state 기본값이 open이므로 전체를 보려면 state를 명시해야 한다.
-    Promise.all([
-      githubApi.listIssues(id, { state: "all" }),
-      githubApi.listPulls(id, { state: "all" }),
-      githubApi.listProjectLinks(id),
-      projectApi.tasks(id),
-    ])
-      .then(([issues, pulls, linkData, taskData]) => {
+    async function load() {
+      // 연결 여부는 프로젝트의 repositoryFullName으로 먼저 판단한다. 미연결 상태로 Issue를 조회하면
+      // 실제 서버는 404 NOT_FOUND를 주는데, 이는 다른 404와 구분할 수 없다.
+      const project = await projectApi.get(id);
+      if (!project.repositoryFullName) return null;
+      // Issue와 PR은 엔드포인트가 나뉘어 있어 각각 받아 합친다. state를 생략하면 전체다.
+      return Promise.all([
+        githubApi.listIssues(id),
+        githubApi.listPulls(id),
+        githubApi.listProjectLinks(id).catch(() => null),
+        projectApi.tasks(id),
+      ]);
+    }
+    load()
+      .then((result) => {
         if (cancelled) return;
-        setItems([...issues, ...pulls]);
-        setLinks(linkData);
-        setAllTasks(taskData);
-      })
-      .catch((err) => {
-        if (cancelled) return;
-        // Repository 미연결 프로젝트에서는 Issue/PR 조회가 REPO_NOT_LINKED로 실패한다.
-        // Dashboard의 loadActivity와 동일하게 오류가 아니라 빈 상태로 처리한다.
-        if (err instanceof ApiError && err.is("REPO_NOT_LINKED")) {
+        if (!result) {
           setItems([]);
-          setLinks([]);
-          setAllTasks([]);
           setRepoLinked(false);
           return;
         }
+        const [issues, pulls, linkData, taskData] = result;
+        setItems([...issues, ...pulls]);
+        setLinks(linkData ?? []);
+        setLinksAvailable(linkData !== null);
+        // Task API는 트리로 응답하므로 하위 Task까지 매핑 대상에 넣으려면 펼쳐야 한다.
+        setAllTasks(flattenTaskTree(taskData));
+      })
+      .catch((err) => {
+        if (cancelled) return;
         toast.error(describeApiError(err, "Issue/PR 목록을 불러오지 못했어요"));
         setItems([]);
       });
@@ -137,7 +157,7 @@ export default function GithubIssuesPage({
               value={tab}
               className="data-[state=active]:bg-accent data-[state=active]:text-accent-foreground"
             >
-              {tab}
+              {tabLabel(tab)}
             </TabsTrigger>
           ))}
         </TabsList>
@@ -158,7 +178,7 @@ export default function GithubIssuesPage({
             title={
               filter === "전체"
                 ? "아직 Issue나 PR이 없어요"
-                : `${filter} 상태인 Issue / PR이 없어요`
+                : `${tabLabel(filter)} 상태인 Issue / PR이 없어요`
             }
             description={
               filter === "전체"
@@ -201,35 +221,54 @@ export default function GithubIssuesPage({
                     {item.title}
                   </p>
                   <div className="mt-2 flex flex-wrap items-center gap-2">
-                    <AvatarFallbackCircle label={initial(item.assignee)} className="h-5 w-5 text-xs" />
-                    <span className="text-xs text-muted-foreground">
-                      {item.assignee}
-                    </span>
-                    {item.labels.map((label) => (
-                      <Badge
-                        key={label}
-                        variant="outline"
-                        className="border-border text-xs text-muted-foreground"
-                      >
-                        {label}
-                      </Badge>
+                    {item.assignees.length === 0 && (
+                      <span className="text-xs text-muted-foreground">담당자 없음</span>
+                    )}
+                    {item.assignees.map((assignee) => (
+                      <span key={assignee.githubId} className="flex items-center gap-1.5">
+                        <AvatarFallbackCircle
+                          label={initial(assignee.githubLogin)}
+                          className="h-5 w-5 text-xs"
+                        />
+                        <span className="text-xs text-muted-foreground">
+                          {assignee.githubLogin}
+                        </span>
+                        {/* 서버가 GitHub 계정을 프로젝트 멤버와 맞춰 준 경우(userId) */}
+                        {assignee.userId && (
+                          <Badge
+                            variant="outline"
+                            className="border-border text-xs text-muted-foreground"
+                          >
+                            팀원
+                          </Badge>
+                        )}
+                      </span>
                     ))}
-                    <span className="text-xs text-muted-foreground">
-                      {formatDate(item.createdAt)}
-                    </span>
+                    <a
+                      href={item.htmlUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
+                    >
+                      <ExternalLink className="h-3 w-3" />
+                      GitHub
+                    </a>
                   </div>
                 </div>
 
                 <Select
+                  disabled={!linksAvailable}
                   value={mappedTask?.id ?? ""}
                   onValueChange={(value: string | null) =>
                     handleMap(item, value || null)
                   }
                 >
                   <SelectTrigger className="w-full sm:w-48">
-                    <SelectValue placeholder="Task 매핑">
+                    <SelectValue placeholder={linksAvailable ? "Task 매핑" : "매핑 준비 중"}>
                       {(value: string) =>
-                        allTasks.find((task) => task.id === value)?.title ?? "Task 매핑"
+                        linksAvailable
+                          ? (allTasks.find((task) => task.id === value)?.title ?? "Task 매핑")
+                          : "매핑 준비 중"
                       }
                     </SelectValue>
                   </SelectTrigger>

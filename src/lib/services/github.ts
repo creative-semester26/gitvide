@@ -1,29 +1,22 @@
-import { apiDelete, apiGet, apiPost, withQuery } from "@/lib/api";
+import { apiDelete, apiGet, apiPatch, apiPost, apiPut, withQuery } from "@/lib/api";
 import type {
   GithubItem,
+  GithubItemState,
   GithubItemType,
-  RepoLink,
   Repository,
+  RepositoryConnection,
   TaskGithubLink,
 } from "@/lib/domains/github";
+import type { ProjectFields } from "@/lib/services/project";
 import { mergeRecentActivity, DEFAULT_ACTIVITY_LIMIT } from "@/lib/github-activity";
 
 /**
  * GitHub 연동 API 호출을 한곳에 모은다. 화면은 경로 문자열을 직접 쓰지 않는다.
- * 경로·쿼리·응답 형태가 바뀌면 이 파일만 고치면 되므로, MSW를 실제 백엔드로
- * 교체할 때 화면 수정 범위가 최소화된다(3주차 대조에서 나온 불일치가 여기로 모인다).
+ * Repository·Issue·PR은 팀원 B의 6주차 구현(backend docs/api-github.md) 기준이다.
+ * 매핑·동기화는 아직 서버에 없어(팀원 B 7·9주차) 3주차 명세 기준 목업 경로로 남아 있다.
  *
- * 경로는 팀원 B의 3주차 명세 기준이다.
+ * 목록은 모두 GitHub API 첫 페이지(최대 100개)까지만 온다. 페이지 파라미터는 없다.
  */
-
-export type ItemListParams = {
-  state?: "open" | "closed" | "merged" | "all";
-  assignee?: string;
-  /** 쉼표로 구분된 라벨 목록 */
-  labels?: string;
-  page?: number;
-  perPage?: number;
-};
 
 export type SyncResult = {
   /** ISO 8601 */
@@ -31,69 +24,65 @@ export type SyncResult = {
   updatedTaskCount: number;
 };
 
-function itemQuery(path: string, params: ItemListParams = {}) {
-  return withQuery(path, {
-    state: params.state,
-    assignee: params.assignee,
-    labels: params.labels,
-    page: params.page,
-    per_page: params.perPage,
-  });
+type ServerGithubItem = Omit<GithubItem, "itemType">;
+
+function withType(itemType: GithubItemType) {
+  return (items: ServerGithubItem[]): GithubItem[] =>
+    items.map((item) => ({ ...item, itemType }));
 }
 
 export const githubApi = {
-  /** ① 연결 가능한 Repository 목록. 응답에 총 개수가 없어 다음 페이지 여부는 길이로 판단한다. */
-  listRepos(projectId: string, params: { page?: number; perPage?: number } = {}) {
-    return apiGet<Repository[]>(
-      withQuery(`/api/projects/${projectId}/github/repos`, {
-        page: params.page,
-        per_page: params.perPage,
-      })
+  /**
+   * 연결할 수 있는 Repository 목록(최근 갱신순). OWNER·ADMIN만 호출할 수 있다
+   * (MEMBER는 403 PROJECT_ACCESS_DENIED). 저장소가 연결되지 않은 프로젝트에서도 호출할 수 있다.
+   */
+  listRepos(projectId: string) {
+    return apiGet<Repository[]>(`/api/projects/${projectId}/github/repos`);
+  },
+
+  /**
+   * Repository 연결. 서버가 요청자의 GitHub 토큰으로 존재·읽기 권한을 확인한 뒤 저장한다.
+   * 이미 다른 저장소가 연결되어 있으면 교체된다(해제 후 재연결할 필요 없음).
+   */
+  connectRepository(projectId: string, repositoryFullName: string) {
+    return apiPut<RepositoryConnection>(`/api/projects/${projectId}/github/repository`, {
+      repositoryFullName,
+    });
+  },
+
+  /** 연결 해제는 별도 API 없이 프로젝트 수정으로 null을 보낸다(팀원 B·A 합의). */
+  disconnectRepository(projectId: string) {
+    return apiPatch<ProjectFields>(`/api/projects/${projectId}`, {
+      repositoryFullName: null,
+    });
+  },
+
+  /**
+   * Issue 목록(PR 제외, 최근 생성순). state를 생략하면 OPEN·CLOSED 전체.
+   * 저장소가 연결되지 않은 프로젝트는 404 NOT_FOUND이므로, 화면은 호출 전에
+   * 프로젝트의 repositoryFullName으로 연결 여부를 먼저 확인한다.
+   */
+  async listIssues(projectId: string, state?: Exclude<GithubItemState, "MERGED">) {
+    const items = await apiGet<ServerGithubItem[]>(
+      withQuery(`/api/projects/${projectId}/github/issues`, { state })
     );
+    return withType("issue")(items);
   },
 
-  /** ② Repository 연결 */
-  linkRepo(
-    projectId: string,
-    input: { githubRepoId: number; repositoryFullName: string }
-  ) {
-    return apiPost<RepoLink>(
-      `/api/projects/${projectId}/github/repo-links`,
-      input
+  /** PR 목록(최근 생성순). state를 생략하면 OPEN·CLOSED·MERGED 전체. */
+  async listPulls(projectId: string, state?: GithubItemState) {
+    const items = await apiGet<ServerGithubItem[]>(
+      withQuery(`/api/projects/${projectId}/github/pulls`, { state })
     );
+    return withType("pr")(items);
   },
 
-  /** 현재 연결된 Repository. 명세에 없어 신설을 요청할 항목이다. */
-  getRepoLink(projectId: string) {
-    return apiGet<RepoLink | null>(
-      `/api/projects/${projectId}/github/repo-links`
-    );
-  },
-
-  unlinkRepo(projectId: string) {
-    return apiDelete<null>(`/api/projects/${projectId}/github/repo-links`);
-  },
-
-  /** ③ Issue 목록 */
-  listIssues(projectId: string, params?: ItemListParams) {
-    return apiGet<GithubItem[]>(
-      itemQuery(`/api/projects/${projectId}/github/issues`, params)
-    );
-  },
-
-  /** ④ PR 목록. 명세상 state 기본값이 open이므로 전체가 필요하면 state: "all"을 넘긴다. */
-  listPulls(projectId: string, params?: ItemListParams) {
-    return apiGet<GithubItem[]>(
-      itemQuery(`/api/projects/${projectId}/github/pulls`, params)
-    );
-  },
-
-  /** ⑤ 동기화 실행 */
+  /** 동기화 실행. 서버 미구현(팀원 B 9주차) — 3주차 명세 기준 목업 경로. */
   sync(projectId: string) {
     return apiPost<SyncResult>(`/api/projects/${projectId}/syncs`);
   },
 
-  /** ⑦ Task-Issue/PR 매핑 등록. 식별자는 Task id와 GitHub 항목 번호다(제목 문자열이 아니다). */
+  /** Task-Issue/PR 매핑 등록. 서버 미구현(팀원 B 7주차) — 3주차 명세 기준 목업 경로. */
   linkTaskItem(
     taskId: string,
     input: { itemType: GithubItemType; githubItemNumber: number }
@@ -101,21 +90,14 @@ export const githubApi = {
     return apiPost<TaskGithubLink>(`/api/tasks/${taskId}/github-links`, input);
   },
 
-  /** ⑧ Task에 매핑된 항목 목록 */
-  listTaskLinks(taskId: string) {
-    return apiGet<TaskGithubLink[]>(`/api/tasks/${taskId}/github-links`);
-  },
-
-  /** 프로젝트 전체 매핑. Task 수만큼 ⑧을 반복 호출하지 않기 위해 신설을 요청할 항목이다. */
+  /** 프로젝트 전체 매핑. 서버 미구현 — Task 수만큼 반복 호출하지 않도록 신설을 요청한 항목. */
   listProjectLinks(projectId: string) {
     return apiGet<TaskGithubLink[]>(`/api/projects/${projectId}/github-links`);
   },
 
-  /** 매핑 해제. 명세에 없어 신설을 요청할 항목이다. */
+  /** 매핑 해제. 서버 미구현 — 신설을 요청한 항목. */
   unlinkTaskItem(projectId: string, linkId: string) {
-    return apiDelete<null>(
-      `/api/projects/${projectId}/github-links/${linkId}`
-    );
+    return apiDelete<null>(`/api/projects/${projectId}/github-links/${linkId}`);
   },
 
   /**
@@ -127,8 +109,8 @@ export const githubApi = {
     limit: number = DEFAULT_ACTIVITY_LIMIT
   ): Promise<GithubItem[]> {
     const [issues, pulls] = await Promise.all([
-      this.listIssues(projectId, { state: "all", perPage: limit }),
-      this.listPulls(projectId, { state: "all", perPage: limit }),
+      this.listIssues(projectId),
+      this.listPulls(projectId),
     ]);
     return mergeRecentActivity(issues, pulls, limit);
   },

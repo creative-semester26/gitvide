@@ -306,3 +306,101 @@
   사이드바와 GitHub 연동 화면이 "사용자"로만 보인다. 내 정보 조회 API(예: `GET /users/me`)가 있는지, 그리고
   `POST /auth/logout`이 Refresh 토큰을 무효화하는지 확인이 필요하다.
 - **팀원 B**: 생성 응답에 저장된 Task id가 없어 프론트가 목록을 한 번 더 조회한다. 응답에 id를 포함하면 이 왕복을 줄일 수 있다(필수 아님).
+
+## 9. 5주차 확정 결과 — Task API 연동 · 권한 · 팀원 현황
+
+팀원 A의 Task API(backend `docs/api-tasks.md`, PR #3·#4, main `33fe1de`)를 기준으로 프론트를 전환하고,
+로컬에 실제 백엔드를 띄워 화면 흐름을 확인했다. 8-4의 팀원 A 이월 항목은 이 절로 모두 정리된다.
+
+### 9-1. Task 계약 (프론트 반영 완료)
+
+| 항목 | 확정 내용 | 프론트 반영 |
+|---|---|---|
+| 조회 응답 형태 | 서버가 `children`으로 조립한 **트리**(1절 논점 종료) | 화면 상태는 `flattenTaskTree`로 펴서 들고, 그릴 때 `buildTaskTree`로 다시 만든다 |
+| 정렬 | 같은 부모 아래 생성 순서 | 그대로 사용 |
+| status | `NOT_STARTED` · `IN_PROGRESS` · `DONE` | 데이터는 enum, 화면 문구만 `TASK_STATUS_LABEL`로 변환 |
+| 담당자 | `assignee: { id, githubLogin, name, profileUrl } \| null`, 지정은 `assigneeId`(사용자 id) | 폼은 프로젝트 멤버의 `user.id`로 선택, "담당자 없음" 지원 |
+| 상태 변경 | 전용 `PATCH .../tasks/:taskId/status`, 일반 수정 API로는 불가 | 폼에서 상태를 빼고 상세 패널의 상태 선택으로 분리 |
+| 상태 전이 | `DONE → NOT_STARTED` 불가, 하위 미완료 시 `DONE` 불가(409) | 전이 표에 없는 선택지는 숨기고, 하위 미완료면 이유와 함께 비활성 |
+| 상위 자동 반영 | 응답 `changedAncestors`(가까운 부모부터) | 바뀐 상위 Task만 다시 그린다 |
+| 삭제 | 하위 포함, `{ id, deletedCount }`, OWNER·ADMIN만 | MEMBER에게는 삭제 버튼을 보이지 않는다 |
+| Issue 연결 | Task 필드가 아니라 매핑 API(팀원 B) | 폼의 "연결된 Issue" 입력 제거, 뱃지는 매핑 목록으로 표시 |
+| description · 아바타 | Task에 description 없음, 아바타는 `assignee.profileUrl` | 상세 패널의 임시 설명 문구 제거 |
+
+에러코드 4종(`TASK_PARENT_INVALID` `TASK_ASSIGNEE_NOT_MEMBER` `TASK_INVALID_STATUS_TRANSITION`
+`TASK_CHILDREN_NOT_DONE`)을 대응표에 추가했다. 백엔드 목록을 5주차 main으로 갱신하자 누락 방지 테스트가
+이 4건을 먼저 잡아냈다.
+
+### 9-2. 권한 · 프로젝트 · 팀원 현황
+
+- 화면 권한은 `src/lib/permissions.ts`에 팀원 A의 권한 표를 그대로 옮겼다(수정 OWNER·ADMIN, 프로젝트 삭제 OWNER, Task 삭제 OWNER·ADMIN). 최종 판단은 서버이며, 화면은 거부될 버튼을 미리 숨긴다.
+- 프로젝트 수정(PATCH) 응답에는 `myRole`·`memberCount`가 없어 기존 값 위에 덮어쓴다.
+- 프로젝트 응답에 진행률이 없어 목록 카드는 값이 있을 때만 진행률을 그린다(팀원 B 진행률 API 연동 시 채움).
+- **팀원별 현황은 프론트가 Task에서 산출하는 것으로 확정**(2-3절 종료). 담당자는 이름이 아니라 `assignee.id`로 맞춘다.
+
+### 9-3. 실제 백엔드 연동 확인 (로컬)
+
+GitHub OAuth 화면만 건너뛰고(서버와 같은 방식으로 Refresh 토큰을 DB에 넣고 쿠키로 전달), 나머지는 실제 서버로 확인했다.
+
+- 확인한 흐름: `/auth/callback` → `/auth/refresh` → `/users/me` → 세션 저장 → `/projects`, 새로고침 시 401 6건이 재발급 1회로 모두 복구, 손자 Task 시작 시 상위 자동 반영, 완료된 상위 밑 추가 시 재오픈, 담당자 해제, 하위 포함 삭제, MEMBER 화면 제한, Dashboard 팀원 현황.
+- 발견해 고친 것: 실제 로그인 콜백 뒤 세션이 저장되지 않아 로그인 가드가 다시 `/login`으로 보내던 문제(콜백에서 `/users/me` 호출 추가), 보호 화면 새로고침 시 하이드레이션 오류(로그인 가드).
+- 아직 서버에 없어 대체 표시하는 것: 진행률 API(→ Task 상태로 산출), 최근 활동·매핑 목록 API(→ 해당 영역만 실패/빈 상태).
+
+### 9-4. 전달 사항
+
+- **팀원 A**: Task **생성·이동** 응답에도 `changedAncestors`를 담아 주면 좋겠다. 지금은 완료된 상위 밑에 추가하면 서버가 상위를 다시 열지만 응답에 없어, 프론트가 트리를 한 번 더 조회한다(필수 아님).
+- **팀원 B**: 백엔드가 `OPENAI_API_KEY` 없이는 기동하지 않는다. AI를 쓰지 않는 로컬 검증·프론트 연동을 위해 키가 없을 때는 AI 호출 시점에만 실패하도록 바꾸는 것을 제안한다.
+- **팀원 B**: 프론트가 쓰는 매핑 목록(`GET /projects/:id/github-links`)과 진행률(`GET /projects/:id/progress`)이 아직 라우트에 없다(현재 404). 6~7주차 구현 시 3주차 명세 형태를 유지하면 프론트 수정 없이 연결된다.
+- **팀원 D**: Task 조회가 트리 응답으로 바뀌어 Issue/PR 화면의 매핑 대상 목록에 `flattenTaskTree`를 적용했다(하위 Task까지 선택 가능). 로그인 버튼의 실제 이동(8-4)은 그대로 남아 있다.
+
+---
+
+## 10. 6주차 확정 결과 — GitHub 연동 API · 에러코드 31개 · 로그아웃
+
+팀원 B의 GitHub 연동(backend PR #5·#7, `docs/api-github.md`)과 팀원 A의 로그아웃·에러코드 확정(PR #6,
+`docs/error-codes.md`)을 기준으로, 3주차 명세에 맞춰 두었던 프론트 가정을 대조하고 서비스·타입·목 API를 전환했다.
+기준 커밋은 backend main `7b4f08a`.
+
+### 10-1. GitHub 계약 (프론트 반영 완료)
+
+| 항목 | 3주차 명세 기준 프론트 가정 | 실제 구현 (팀원 B) | 프론트 반영 |
+|---|---|---|---|
+| 저장소 목록 | `id`(number), 설명·언어·별·갱신 시각, `page`·`per_page` | `githubId`(string), `owner`, `permissions`, `htmlUrl`. 첫 페이지 100개, 페이지 파라미터 없음. **OWNER·ADMIN만** | 카드에서 설명·언어·별 제거, 공개 여부·GitHub 링크 표시. `pull` 권한 없으면 연결 버튼 비활성. MEMBER는 목록을 부르지 않고 안내 표시 |
+| 연결 | `POST .../repo-links`, 이미 연결되면 409 | `PUT .../github/repository { repositoryFullName }`, **교체 가능**, GitHub 정식 이름으로 저장 | 해제 후 재연결하던 2단계를 1회 호출로. 응답의 `repositoryFullName`을 화면에 사용 |
+| 연결 상태 조회·해제 | `GET`·`DELETE .../repo-links` (신설 요청) | 별도 API 없음. 상태는 **프로젝트 응답의 `repositoryFullName`**, 해제는 `PATCH /projects/:id { repositoryFullName: null }` | 요청 철회. 연결 여부를 프로젝트 응답으로 판단 |
+| state | 소문자 `open`·`closed`·`merged`, `all` | **대문자** `OPEN`·`CLOSED`·`MERGED`, 생략하면 전체. 소문자·빈 값·중복은 400 | 데이터는 대문자, 화면 표시만 소문자 라벨 |
+| 담당자 | `assignee` 이름 문자열 | `assignees[]: { githubId, githubLogin, profileUrl, userId }`. 프로젝트 멤버면 `userId` | 담당자 여러 명 표시, `userId`가 있으면 "팀원" 뱃지 |
+| labels · 시각 | `labels`, `createdAt`, `updatedAt`, `mergedAt` | 없음. `htmlUrl`만 추가 | 라벨·날짜 표시 제거, GitHub 링크로 대체 |
+| Issue/PR 구분 | 응답의 `itemType` | 없음(엔드포인트로 구분) | 서비스 계층(`githubApi`)이 붙인다 |
+| 미연결 조회 | 400 `REPO_NOT_LINKED` | **404 `NOT_FOUND`** (다른 404와 같은 코드) | Dashboard·Issue/PR 화면이 호출 전에 `repositoryFullName`으로 먼저 판단. 기존 방식이면 실서버에서 "Repository 연결" 안내가 나오지 않는다 |
+
+- **Dashboard 최근 활동**은 시각 필드가 없어 Issue·PR을 합친 뒤 **번호 내림차순**으로 정렬한다. GitHub는 한 저장소의 Issue와 PR에 번호를 하나의 순서로 매기므로 "최근 생성순"과 같다. "최근 갱신순"은 시각 필드가 생겨야 가능하다.
+- **매핑(`github-links`)·동기화(`syncs`)는 아직 서버에 없다.** 백엔드 `GithubLinkService`에 저장·조회 로직은 있지만 `GithubLinkController`에 엔드포인트가 없다. 목 API는 3주차 명세 형태를 유지하고(상태 값만 대문자로), 실서버에서는 Issue/PR 목록은 보여주되 매핑 선택만 "매핑 준비 중"으로 비활성화한다.
+
+### 10-2. 에러코드 — 팀원 A 확정 31개 기준
+
+- 백엔드 코드 목록(테스트)을 27개 → 31개로 갱신하자 누락 방지 테스트가 `GITHUB_OAUTH_APP_RESTRICTED`·`GITHUB_SSO_REQUIRED`·`GITHUB_REPOSITORY_NOT_ACCESSIBLE` 3건을 잡아냈고, 화면 문구를 추가했다. 세 코드와 `GITHUB_TOKEN_INVALID`는 사용자가 GitHub에서 권한을 바꿔야 풀리므로 재시도 버튼을 잠근다.
+- 반대 방향 테스트를 추가했다: 대응표에 **백엔드에 없는 코드**가 남아 있으면 실패한다. 이 테스트로 3주차 명세에만 있던 `REPO_NOT_LINKED`·`REPO_ALREADY_LINKED`·`GITHUB_RATE_LIMITED`를 제거했다. 매핑 목업 전용 `GITHUB_ITEM_NOT_FOUND`·`LINK_ALREADY_EXISTS`만 예외로 두고, 매핑 API가 나오면 다시 맞춘다.
+
+### 10-3. Task 이동 (팀원 A 5주차 API, 화면 신규)
+
+- 상세 패널에 "상위 Task" 선택을 추가했다(`PATCH .../tasks/:taskId { parentId }`). 자기 자신·하위 Task(400 `TASK_PARENT_INVALID`)는 선택지에서 빼고, 옮긴 뒤 5단계를 넘는 위치(400 `TASK_TREE_TOO_DEEP`)는 "옮기면 N단계가 돼요"로 비활성화한다(`moveOptionsFor`).
+- 이동 응답에도 `changedAncestors`가 없다. 완료된 상위 밑으로 옮기면 서버가 상위를 다시 열지만 응답에는 옮긴 Task만 있어, 생성과 같이 트리를 다시 조회한다(9-4 제안과 같은 내용).
+- 5단계 Task에는 "하위 Task 추가" 버튼을 숨긴다.
+
+### 10-4. 실제 백엔드 연동 확인 (로컬, 6주차)
+
+Docker PostgreSQL + backend main(`7b4f08a`)을 로컬에서 실행하고 `NEXT_PUBLIC_API_BASE_URL=http://localhost:4000`으로 연결했다.
+GitHub OAuth 화면만 건너뛰고(서버와 같은 방식으로 GitHub 토큰을 암호화해 저장하고 Refresh 토큰을 쿠키로 전달), 나머지는 실제 서버로 확인했다.
+GitHub 데이터는 팀 저장소 `creative-semester26/backend`(실제 PR 7건)를 **읽기만** 했다.
+
+- 브라우저 자동화로 29개 항목 확인(소유자 24 + 멤버 5), 전부 통과.
+- 확인한 것: 실제 저장소 목록·연결 해제(PATCH)·재연결(PUT), 대소문자가 다른 이름으로 연결해도 정식 이름 저장, 없는 저장소 404 `GITHUB_REPOSITORY_NOT_ACCESSIBLE`, 소문자 state 400, 실제 PR 7건 표시·merged/open 필터, 담당자 `dahye-iris` → 멤버 `userId` 매핑 4건, Dashboard 최근 활동, Task 이동(선택지 제한·완료 상위 재오픈), MEMBER 화면 제한, 로그아웃 후 세션 무효화.
+- **AI Task 생성**: OpenAI 키가 없어 **AI 응답만 로컬 대체 서버로** 돌렸다(백엔드 코드 수정 없이 OpenAI SDK의 `OPENAI_BASE_URL`만 지정). 권한 확인·호출 제한·트랜잭션 저장·트리 조립은 실제 백엔드 코드가 처리했고, 생성 → Task 10개 저장 → Task Tree 3단계 표시까지 확인했다. 실제 OpenAI 응답 품질은 확인하지 않았다.
+- **실서버에서만 드러나 고친 문제 — 로그아웃이 서버 세션을 끊지 못함.** 프론트(`:3000`)와 백엔드(`:4000`)는 출처가 달라, `credentials` 없이 보낸 `POST /auth/logout`에는 Refresh 쿠키가 빠진다. 서버는 쿠키가 없어도 200을 주도록 설계되어 있어(이미 만료된 상태에서도 로그아웃이 성공해야 하므로) 화면은 로그아웃되지만 `tokenVersion`이 그대로였고, 보호 화면에 다시 들어가면 재발급으로 로그인된 상태가 됐다. 재발급과 같이 `credentials: "include"`로 바꿔, 로그아웃 뒤 이전 Access 토큰 401 `TOKEN_EXPIRED`, 이전 Refresh 401 `REFRESH_TOKEN_INVALID`, DB `tokenVersion` 0 → 1을 확인했다.
+
+### 10-5. 전달 사항
+
+- **팀원 B**: Issue/PR 응답에 `createdAt`·`updatedAt`(PR은 `mergedAt`)을 추가해 주면 Dashboard 최근 활동을 "최근 갱신순"으로 바꿀 수 있다(지금은 번호순). 매핑 API는 3주차 명세 형태(`POST /tasks/:taskId/github-links`, `GET /projects/:id/github-links`, 해제)를 유지하면 프론트 수정 없이 연결된다.
+- **팀원 A**: 로그아웃 문서(`handoff-week3-auth.md`)에 "프론트는 `credentials: 'include'`로 호출해야 한다"를 한 줄 추가하면 같은 실수를 막을 수 있다. 6주차 PR에서 정리해 준 에러코드 문서(`docs/error-codes.md`)는 프론트 대응표와 테스트로 맞췄다.
+- **팀원 D**: GitHub 연결·Issue/PR 화면을 새 타입에 맞추는 데 필요한 부분만 고쳤다(설명·언어·별·라벨·날짜 제거, 담당자 배열, 연결 상태 판단, MEMBER 안내, 매핑 준비 중). 연결 화면의 "GitHub 계정 연동됨" 문구는 실제 연동 여부(`/users/me`의 `githubConnected`)와 무관하게 고정되어 있어 7주차 실 API 재검증 때 함께 봐 주면 좋겠다.

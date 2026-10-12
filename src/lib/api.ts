@@ -176,6 +176,13 @@ export function apiPatch<T>(url: string, payload?: unknown) {
   });
 }
 
+export function apiPut<T>(url: string, payload?: unknown) {
+  return apiFetch<T>(url, {
+    method: "PUT",
+    body: payload !== undefined ? JSON.stringify(payload) : undefined,
+  });
+}
+
 export function apiDelete<T>(url: string) {
   return apiFetch<T>(url, { method: "DELETE" });
 }

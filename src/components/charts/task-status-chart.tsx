@@ -6,12 +6,12 @@ import { ListTree } from "lucide-react";
 import { EmptyState } from "@/components/empty-state";
 import { TaskStatusBadge } from "@/components/status-badge";
 import { useChartTokens } from "@/components/charts/chart-tokens";
-import type { TaskStatus } from "@/lib/domains/task";
+import { TASK_STATUS_LABEL, type TaskStatus } from "@/lib/domains/task";
 
 Chart.register(ArcElement, Tooltip);
 
 // 완료 → 진행 중 → 미시작 순으로 그려 완료 비중이 12시 방향에서 시작하게 한다.
-const STATUS_ORDER: TaskStatus[] = ["완료", "진행 중", "미시작"];
+const STATUS_ORDER: TaskStatus[] = ["DONE", "IN_PROGRESS", "NOT_STARTED"];
 
 const CHART_HEIGHT = "h-48";
 
@@ -46,7 +46,7 @@ export function TaskStatusChart({
         <Doughnut
           aria-label="Task 상태 분포 도넛 차트"
           data={{
-            labels: STATUS_ORDER,
+            labels: STATUS_ORDER.map((status) => TASK_STATUS_LABEL[status]),
             datasets: [
               {
                 data: STATUS_ORDER.map((status) => counts[status]),

@@ -19,7 +19,9 @@ import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { describeApiError } from "@/lib/api-error-messages";
 import { projectApi } from "@/lib/services/project";
+import { MEMBER_ROLE_LABEL } from "@/lib/domains/member";
 import type { Project } from "@/lib/domains/project";
+import { permissions } from "@/lib/permissions";
 
 export default function ProjectSettingsPage({
   params,
@@ -40,7 +42,7 @@ export default function ProjectSettingsPage({
       if (cancelled) return;
       setProject(data);
       setName(data.name);
-      setDescription(data.description);
+      setDescription(data.description ?? "");
     });
     return () => {
       cancelled = true;
@@ -55,7 +57,8 @@ export default function ProjectSettingsPage({
         name: name.trim(),
         description: description.trim(),
       });
-      setProject(updated);
+      // 수정 응답에는 myRole·memberCount가 없어 기존 값 위에 덮어쓴다.
+      setProject((prev) => (prev ? { ...prev, ...updated } : prev));
       toast.success("프로젝트 정보를 저장했어요");
     } catch (err) {
       toast.error(describeApiError(err, "저장에 실패했어요"));
@@ -85,13 +88,21 @@ export default function ProjectSettingsPage({
     );
   }
 
-  const isDirty = name !== project.name || description !== project.description;
+  const isDirty =
+    name !== project.name || description !== (project.description ?? "");
+  // 서버 권한 표(팀원 A): 수정은 OWNER·ADMIN, 삭제는 OWNER만. 거부될 조작은 미리 막는다.
+  const canEdit = permissions.canEditProject(project.myRole);
+  const canDelete = permissions.canDeleteProject(project.myRole);
 
   return (
     <div className="mx-auto w-full max-w-2xl px-4 py-6 sm:px-6 sm:py-10">
-      <h1 className="mb-6 text-heading-page font-semibold text-foreground">
+      <h1 className="mb-2 text-heading-page font-semibold text-foreground">
         프로젝트 설정
       </h1>
+      <p className="mb-6 text-sm text-muted-foreground">
+        내 역할: {MEMBER_ROLE_LABEL[project.myRole]}
+        {!canEdit && " · 프로젝트 정보는 소유자와 관리자만 수정할 수 있어요"}
+      </p>
 
       <Card className="border-border bg-card">
         <CardHeader>
@@ -107,6 +118,7 @@ export default function ProjectSettingsPage({
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="예: GitVide"
+              disabled={!canEdit}
             />
           </div>
           <div className="space-y-2">
@@ -116,11 +128,12 @@ export default function ProjectSettingsPage({
               value={description}
               onChange={(e) => setDescription(e.target.value)}
               placeholder="어떤 서비스를 만들고 싶은지 자유롭게 설명해주세요"
+              disabled={!canEdit}
             />
           </div>
           <Button
             onClick={handleSave}
-            disabled={!name.trim() || !isDirty || isSaving}
+            disabled={!canEdit || !name.trim() || !isDirty || isSaving}
             className="gap-2 bg-primary text-primary-foreground hover:bg-primary/90"
           >
             {isSaving && <Loader2 className="h-4 w-4 animate-spin" />}
@@ -140,9 +153,15 @@ export default function ProjectSettingsPage({
             프로젝트를 삭제하면 모든 Task와 GitHub 연동 정보가 함께 사라지며
             되돌릴 수 없어요.
           </p>
-          <Button variant="destructive" onClick={() => setIsDeleteOpen(true)}>
-            프로젝트 삭제
-          </Button>
+          {canDelete ? (
+            <Button variant="destructive" onClick={() => setIsDeleteOpen(true)}>
+              프로젝트 삭제
+            </Button>
+          ) : (
+            <p className="text-sm text-muted-foreground">
+              프로젝트 삭제는 소유자만 할 수 있어요.
+            </p>
+          )}
         </CardContent>
       </Card>
 

@@ -1,23 +1,32 @@
 import { mockProjects, type Project } from "@/lib/domains/project";
-import { mockFlatTasks, type FlatTask, type TaskStatus } from "@/lib/domains/task";
 import {
-  mockMembers,
-  type Member,
-  type MemberProgress,
-} from "@/lib/domains/member";
-import { calcMemberStats } from "@/lib/member-stats";
+  ALLOWED_STATUS_TRANSITIONS,
+  mockFlatTasks,
+  type FlatTask,
+  type Task,
+  type TaskStatus,
+  type TaskStatusChange,
+  type TaskStatusUpdateResult,
+} from "@/lib/domains/task";
+import { mockMembers, type Member } from "@/lib/domains/member";
 import {
+  isSameRepository,
   mockIssues,
   mockPulls,
   mockRepositories,
   mockTaskGithubLinks,
   type GithubItem,
   type GithubItemType,
-  type RepoLink,
+  type MockGithubItem,
   type Repository,
   type TaskGithubLink,
 } from "@/lib/domains/github";
-import { buildTaskTree, calcProgress, calcTaskProgressRates } from "@/lib/task-tree";
+import {
+  buildTaskTree,
+  calcProgress,
+  calcTaskProgressRates,
+  MAX_TASK_TREE_DEPTH,
+} from "@/lib/task-tree";
 
 /**
  * MSW 핸들러가 읽고 쓰는 인메모리 "DB". 페이지를 이동해도 핸들러는 항상 이 모듈을
@@ -45,21 +54,10 @@ const members: Member[] = clone(mockMembers);
 
 let repositories: Repository[] = clone(mockRepositories);
 
-// 프로젝트당 연결 Repository는 1건이다(B 명세: 이미 연결되어 있으면 REPO_ALREADY_LINKED).
-const repoLinkByProject = new Map<string, RepoLink>([
-  [
-    "1",
-    {
-      projectId: "1",
-      githubRepoId: mockRepositories[0].id,
-      repositoryFullName: mockRepositories[0].fullName,
-      linkedAt: "2026-09-14T02:00:00Z",
-    },
-  ],
-]);
-
-const issuesByProject = new Map<string, GithubItem[]>([["1", clone(mockIssues)]]);
-const pullsByProject = new Map<string, GithubItem[]>([["1", clone(mockPulls)]]);
+// 연결 상태는 서버처럼 프로젝트의 repositoryFullName 하나로만 관리한다(별도 연결 테이블 없음).
+// Issue/PR은 프로젝트 "1"(GitVide)에만 있다.
+const issuesByProject = new Map<string, MockGithubItem[]>([["1", clone(mockIssues)]]);
+const pullsByProject = new Map<string, MockGithubItem[]>([["1", clone(mockPulls)]]);
 const linksByProject = new Map<string, TaskGithubLink[]>([
   ["1", clone(mockTaskGithubLinks)],
 ]);
@@ -81,8 +79,46 @@ function recalcProjectProgress(projectId: string) {
   project.progress = calcProgress(tree);
 }
 
+/**
+ * 서버 규칙 위반을 핸들러까지 올려 보내는 예외. 핸들러가 fail(code, message, status)로 바꾼다.
+ * 문구는 팀원 A 서버의 메시지를 옮겼다(화면은 대부분 errorCode로 문구를 고른다).
+ */
+export class MockApiError extends Error {
+  constructor(
+    readonly code: string,
+    message: string,
+    readonly status = 400
+  ) {
+    super(message);
+  }
+}
+
+function now() {
+  return new Date().toISOString();
+}
+
 function createId(prefix: string) {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+/**
+ * 서버(팀원 B)처럼 응답 시점에 담당자의 GitHub 계정을 프로젝트 멤버와 맞춰 userId를 붙인다.
+ * 멤버가 아니면 null. itemType은 서버 응답에 없고 githubApi가 붙이므로 여기서는 넣지 않는다.
+ */
+function toServerItem(
+  projectId: string,
+  itemType: GithubItemType,
+  item: MockGithubItem
+): Omit<GithubItem, "itemType"> {
+  const fullName = projects.find((p) => p.id === projectId)?.repositoryFullName ?? "";
+  return {
+    ...item,
+    htmlUrl: `https://github.com/${fullName}/${itemType === "pr" ? "pull" : "issues"}/${item.number}`,
+    assignees: item.assignees.map((account) => ({
+      ...account,
+      userId: members.find((m) => m.user.githubId === account.githubId)?.user.id ?? null,
+    })),
+  };
 }
 
 /** 링크가 가리키는 Issue/PR을 프로젝트 안에서 찾는다. */
@@ -90,12 +126,128 @@ function findItem(
   projectId: string,
   itemType: GithubItemType,
   number: number
-): GithubItem | undefined {
+): MockGithubItem | undefined {
   const pool =
     itemType === "issue"
       ? ensure(issuesByProject, projectId)
       : ensure(pullsByProject, projectId);
   return pool.find((item) => item.number === number);
+}
+
+function requireTask(projectId: string, taskId: string, code: string): FlatTask {
+  const task = ensureProjectTasks(projectId).find((t) => t.id === taskId);
+  if (task) return task;
+  if (code === "TASK_PARENT_INVALID") {
+    throw new MockApiError(code, "상위 Task를 찾을 수 없습니다.");
+  }
+  throw new MockApiError(code, "Task를 찾을 수 없습니다.", 404);
+}
+
+function requireTitle(title: string): string {
+  const trimmed = title.trim();
+  if (trimmed.length < 1 || trimmed.length > 200) {
+    throw new MockApiError("VALIDATION_ERROR", "Task 제목은 1~200자로 입력해 주세요.");
+  }
+  return trimmed;
+}
+
+/** 담당자는 프로젝트 멤버의 사용자 id만 받는다. null·undefined는 담당자 없음. */
+function resolveAssignee(userId: string | null | undefined): FlatTask["assignee"] {
+  if (!userId) return null;
+  const member = members.find((m) => m.user.id === userId);
+  if (!member) {
+    throw new MockApiError(
+      "TASK_ASSIGNEE_NOT_MEMBER",
+      "프로젝트 멤버만 담당자로 지정할 수 있습니다."
+    );
+  }
+  const { id, githubLogin, name, profileUrl } = member.user;
+  return { id, githubLogin, name, profileUrl };
+}
+
+function treeTooDeep() {
+  return new MockApiError(
+    "TASK_TREE_TOO_DEEP",
+    `Task Tree는 최대 ${MAX_TASK_TREE_DEPTH}단계까지만 만들 수 있습니다.`
+  );
+}
+
+/** 최상위 Task가 1단계다. */
+function depthOf(projectId: string, taskId: string): number {
+  const list = ensureProjectTasks(projectId);
+  let depth = 0;
+  let current = list.find((t) => t.id === taskId);
+  while (current) {
+    depth += 1;
+    const parentId = current.parentId;
+    current = parentId ? list.find((t) => t.id === parentId) : undefined;
+  }
+  return depth;
+}
+
+function collectSubtreeIds(projectId: string, rootId: string): Set<string> {
+  const ids = new Set([rootId]);
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const t of ensureProjectTasks(projectId)) {
+      if (t.parentId && ids.has(t.parentId) && !ids.has(t.id)) {
+        ids.add(t.id);
+        changed = true;
+      }
+    }
+  }
+  return ids;
+}
+
+/** 서브트리 높이. 리프면 1. */
+function subtreeHeight(projectId: string, rootId: string): number {
+  const children = ensureProjectTasks(projectId).filter((t) => t.parentId === rootId);
+  return 1 + Math.max(0, ...children.map((child) => subtreeHeight(projectId, child.id)));
+}
+
+/** 자기 자신·자기 하위로의 이동(순환)과 이동 후 깊이 초과를 막는다. */
+function validateNewParent(projectId: string, taskId: string, parentId: string | null) {
+  if (!parentId) return;
+  requireTask(projectId, parentId, "TASK_PARENT_INVALID");
+  if (collectSubtreeIds(projectId, taskId).has(parentId)) {
+    throw new MockApiError(
+      "TASK_PARENT_INVALID",
+      "자기 자신이나 하위 Task 밑으로 옮길 수 없습니다."
+    );
+  }
+  if (depthOf(projectId, parentId) + subtreeHeight(projectId, taskId) > MAX_TASK_TREE_DEPTH) {
+    throw treeTooDeep();
+  }
+}
+
+/**
+ * 하위 Task의 상태가 정해진 뒤 부모 쪽으로 올라가며 상태를 맞춘다(서버 syncAncestorStatuses).
+ * - 하위에 시작된 일이 생기면 NOT_STARTED 부모는 IN_PROGRESS
+ * - 하위에 완료되지 않은 일이 생기면 DONE 부모는 IN_PROGRESS로 다시 열림
+ * 하위가 모두 끝나도 부모를 자동으로 DONE 처리하지 않는다. 바뀐 상위 목록을 가까운 부모부터 돌려준다.
+ */
+function syncAncestorStatuses(
+  projectId: string,
+  parentId: string | null,
+  childStatus: TaskStatus
+): TaskStatusChange[] {
+  const changed: TaskStatusChange[] = [];
+  let currentId = parentId;
+  let status = childStatus;
+  while (currentId) {
+    const parent = ensureProjectTasks(projectId).find((t) => t.id === currentId);
+    if (!parent) break;
+    const shouldStart = parent.status === "NOT_STARTED" && status !== "NOT_STARTED";
+    const shouldReopen = parent.status === "DONE" && status !== "DONE";
+    if (!shouldStart && !shouldReopen) break;
+    parent.status = "IN_PROGRESS";
+    parent.updatedAt = now();
+    changed.push({ id: parent.id, status: "IN_PROGRESS" });
+    currentId = parent.parentId;
+    status = "IN_PROGRESS";
+  }
+  return changed;
 }
 
 export const db = {
@@ -107,10 +259,18 @@ export const db = {
       return projects.find((p) => p.id === id);
     },
     create(input: { name: string; description: string }): Project {
+      const createdAt = now();
+      // 서버처럼 만든 사람이 OWNER가 된다. 목업 팀(4인)을 그대로 공유하므로 인원은 팀 크기로 둔다.
       const project: Project = {
         id: createId("p"),
+        ownerId: "u1",
         name: input.name,
-        description: input.description,
+        description: input.description || null,
+        visibility: "PRIVATE",
+        repositoryFullName: null,
+        createdAt,
+        updatedAt: createdAt,
+        myRole: "OWNER",
         memberCount: members.length,
         progress: 0,
       };
@@ -120,11 +280,11 @@ export const db = {
     },
     update(
       id: string,
-      patch: Partial<Pick<Project, "name" | "description">>
+      patch: Partial<Pick<Project, "name" | "description" | "repositoryFullName">>
     ): Project | undefined {
       const project = projects.find((p) => p.id === id);
       if (!project) return undefined;
-      Object.assign(project, patch);
+      Object.assign(project, patch, { updatedAt: now() });
       return project;
     },
     /** 프로젝트와 그에 딸린 Task·GitHub 연동 데이터를 함께 지운다. */
@@ -133,7 +293,6 @@ export const db = {
       if (index === -1) return false;
       projects.splice(index, 1);
       tasksByProject.delete(id);
-      repoLinkByProject.delete(id);
       issuesByProject.delete(id);
       pullsByProject.delete(id);
       linksByProject.delete(id);
@@ -154,9 +313,17 @@ export const db = {
     },
   },
 
+  /**
+   * Task 저장소. 팀원 A의 TasksService(backend src/tasks/tasks.service.ts, 5주차)와 같은 규칙으로
+   * 동작하도록 옮겼다 — 목 API에서 통과한 화면이 실제 서버에서 처음 400/409를 만나지 않도록.
+   */
   tasks: {
     listFlat(projectId: string): FlatTask[] {
       return ensureProjectTasks(projectId);
+    },
+    /** GET /projects/:projectId/tasks 응답. 서버처럼 생성 순서대로 트리로 조립한다. */
+    tree(projectId: string): Task[] {
+      return buildTaskTree(ensureProjectTasks(projectId));
     },
     get(projectId: string, taskId: string): FlatTask | undefined {
       return ensureProjectTasks(projectId).find((t) => t.id === taskId);
@@ -170,80 +337,121 @@ export const db = {
     },
     create(
       projectId: string,
-      input: {
-        title: string;
-        assignee: string;
-        status?: TaskStatus;
-        parentId?: string | null;
-        linkedIssue?: string;
-      }
+      input: { title: string; parentId?: string | null; assigneeId?: string | null }
     ): FlatTask {
+      const title = requireTitle(input.title);
+      const parentId = input.parentId ?? null;
+      const assignee = resolveAssignee(input.assigneeId);
+      if (parentId) {
+        requireTask(projectId, parentId, "TASK_PARENT_INVALID");
+        if (depthOf(projectId, parentId) + 1 > MAX_TASK_TREE_DEPTH) throw treeTooDeep();
+      }
+      const createdAt = now();
       const task: FlatTask = {
         id: createId("t"),
-        parentId: input.parentId ?? null,
-        title: input.title,
-        status: input.status ?? "미시작",
-        assignee: input.assignee,
-        linkedIssue: input.linkedIssue,
+        projectId,
+        parentId,
+        title,
+        status: "NOT_STARTED",
+        progressRate: 0,
+        assignee,
+        createdAt,
+        updatedAt: createdAt,
       };
       ensureProjectTasks(projectId).push(task);
+      // 완료된 Task 밑에 새 일이 생기면 그 상위 Task들은 더 이상 완료 상태가 아니다.
+      syncAncestorStatuses(projectId, parentId, task.status);
       recalcProjectProgress(projectId);
       return task;
-    },
-    createMany(
-      projectId: string,
-      inputs: Array<{ title: string; assignee: string; status?: TaskStatus }>
-    ): FlatTask[] {
-      const created = inputs.map((input) =>
-        this.create(projectId, input)
-      );
-      return created;
     },
     update(
       projectId: string,
       taskId: string,
-      patch: Partial<Omit<FlatTask, "id">>
-    ): FlatTask | undefined {
-      const list = ensureProjectTasks(projectId);
-      const task = list.find((t) => t.id === taskId);
-      if (!task) return undefined;
-      Object.assign(task, patch);
+      patch: { title?: string; parentId?: string | null; assigneeId?: string | null }
+    ): FlatTask {
+      if ("status" in patch) {
+        throw new MockApiError(
+          "VALIDATION_ERROR",
+          "상태는 PATCH /projects/:projectId/tasks/:taskId/status로 변경해 주세요."
+        );
+      }
+      const task = requireTask(projectId, taskId, "TASK_NOT_FOUND");
+      if (!("title" in patch) && !("parentId" in patch) && !("assigneeId" in patch)) {
+        throw new MockApiError("VALIDATION_ERROR", "수정할 Task 정보를 입력해 주세요.");
+      }
+      // 모든 검증을 통과한 뒤에 한 번에 반영한다(서버도 트랜잭션 안에서 한 번에 update).
+      const title = "title" in patch ? requireTitle(patch.title ?? "") : task.title;
+      const assignee = "assigneeId" in patch ? resolveAssignee(patch.assigneeId) : task.assignee;
+      const parentId = "parentId" in patch ? patch.parentId ?? null : task.parentId;
+      if (parentId !== task.parentId) validateNewParent(projectId, taskId, parentId);
+
+      const moved = parentId !== task.parentId;
+      Object.assign(task, { title, assignee, parentId, updatedAt: now() });
+      if (moved) syncAncestorStatuses(projectId, parentId, task.status);
       recalcProjectProgress(projectId);
       return task;
     },
-    remove(projectId: string, taskId: string): void {
-      const list = ensureProjectTasks(projectId);
-      // 하위 Task도 함께 제거한다(재귀적으로 parentId를 따라간다).
-      const idsToRemove = new Set([taskId]);
-      let changed = true;
-      while (changed) {
-        changed = false;
-        for (const t of list) {
-          if (t.parentId && idsToRemove.has(t.parentId) && !idsToRemove.has(t.id)) {
-            idsToRemove.add(t.id);
-            changed = true;
-          }
+    updateStatus(
+      projectId: string,
+      taskId: string,
+      status: TaskStatus
+    ): TaskStatusUpdateResult {
+      if (!(status in ALLOWED_STATUS_TRANSITIONS)) {
+        throw new MockApiError("VALIDATION_ERROR", "올바른 Task 상태를 입력해 주세요.");
+      }
+      const task = requireTask(projectId, taskId, "TASK_NOT_FOUND");
+      // 같은 상태로의 요청은 변경 없이 현재 값을 돌려준다(재시도에 안전).
+      if (task.status === status) return { task, changedAncestors: [] };
+      if (!ALLOWED_STATUS_TRANSITIONS[task.status].includes(status)) {
+        throw new MockApiError(
+          "TASK_INVALID_STATUS_TRANSITION",
+          `${task.status}에서 ${status}(으)로 변경할 수 없습니다.`
+        );
+      }
+      if (status === "DONE") {
+        const unfinished = ensureProjectTasks(projectId).some(
+          (t) => t.parentId === taskId && t.status !== "DONE"
+        );
+        if (unfinished) {
+          throw new MockApiError(
+            "TASK_CHILDREN_NOT_DONE",
+            "완료되지 않은 하위 Task가 있습니다.",
+            409
+          );
         }
       }
-      const remaining = list.filter((t) => !idsToRemove.has(t.id));
-      tasksByProject.set(projectId, remaining);
-      // 사라진 Task에 걸려 있던 매핑도 함께 정리한다.
+      task.status = status;
+      task.updatedAt = now();
+      const changedAncestors = syncAncestorStatuses(projectId, task.parentId, status);
+      recalcProjectProgress(projectId);
+      return { task, changedAncestors };
+    },
+    /** 하위 Task까지 함께 지우고 지운 개수를 돌려준다(서버 응답 { id, deletedCount }). */
+    remove(projectId: string, taskId: string): number {
+      requireTask(projectId, taskId, "TASK_NOT_FOUND");
+      const idsToRemove = collectSubtreeIds(projectId, taskId);
+      tasksByProject.set(
+        projectId,
+        ensureProjectTasks(projectId).filter((t) => !idsToRemove.has(t.id))
+      );
+      // 서버는 매핑을 지우지 않고 taskId만 비워 프로젝트 단위 매핑으로 남긴다. 목 매핑 타입은
+      // taskId가 필수(팀원 D 화면 기준)라 여기서는 기존처럼 함께 정리한다 — 매핑 API 확정 시 맞춘다.
       const links = ensure(linksByProject, projectId).filter(
         (link) => !idsToRemove.has(link.taskId)
       );
       linksByProject.set(projectId, links);
       recalcProjectProgress(projectId);
+      return idsToRemove.size;
     },
   },
 
   members: {
-    /** 담당자 선택 목록용 팀 로스터. 진행 지표는 포함하지 않는다. */
+    /**
+     * GET /projects/:projectId/members 응답. 실제 서버처럼 역할·공개 프로필만 준다.
+     * 목업은 모든 프로젝트가 같은 4인 팀을 공유한다.
+     */
     list(): Member[] {
       return members;
-    },
-    /** 프로젝트 화면용. 담당 건수·완료율을 그 프로젝트의 Task에서 산출한다. */
-    listByProject(projectId: string): MemberProgress[] {
-      return calcMemberStats(members, ensure(tasksByProject, projectId));
     },
   },
 
@@ -251,30 +459,24 @@ export const db = {
     listRepositories(): Repository[] {
       return repositories;
     },
-    getRepoLink(projectId: string): RepoLink | undefined {
-      return repoLinkByProject.get(projectId);
+    /** 요청자가 접근할 수 있는 저장소를 이름으로 찾는다(대소문자 무시). */
+    findRepository(fullName: string): Repository | undefined {
+      return repositories.find((repo) => isSameRepository(repo.fullName, fullName));
     },
-    linkRepo(
-      projectId: string,
-      input: { githubRepoId: number; repositoryFullName: string }
-    ): RepoLink {
-      const link: RepoLink = {
-        projectId,
-        githubRepoId: input.githubRepoId,
-        repositoryFullName: input.repositoryFullName,
-        linkedAt: new Date().toISOString(),
-      };
-      repoLinkByProject.set(projectId, link);
-      return link;
+    /** 연결은 프로젝트의 repositoryFullName을 GitHub 정식 이름으로 바꾸는 것이다. 기존 연결은 교체된다. */
+    connectRepository(projectId: string, repo: Repository) {
+      db.projects.update(projectId, { repositoryFullName: repo.fullName });
+      return { projectId, repositoryFullName: repo.fullName, repository: repo };
     },
-    unlinkRepo(projectId: string): void {
-      repoLinkByProject.delete(projectId);
+    listIssues(projectId: string): Omit<GithubItem, "itemType">[] {
+      return ensure(issuesByProject, projectId).map((item) =>
+        toServerItem(projectId, "issue", item)
+      );
     },
-    listIssues(projectId: string): GithubItem[] {
-      return ensure(issuesByProject, projectId);
-    },
-    listPulls(projectId: string): GithubItem[] {
-      return ensure(pullsByProject, projectId);
+    listPulls(projectId: string): Omit<GithubItem, "itemType">[] {
+      return ensure(pullsByProject, projectId).map((item) =>
+        toServerItem(projectId, "pr", item)
+      );
     },
     findItem,
     listLinks(projectId: string): TaskGithubLink[] {
@@ -333,10 +535,10 @@ export const db = {
         link.githubState = item.state;
         link.lastSyncedAt = syncedAt;
 
-        const isDone = item.state === "merged" || item.state === "closed";
+        const isDone = item.state === "MERGED" || item.state === "CLOSED";
         const task = db.tasks.get(projectId, link.taskId);
-        if (isDone && task && task.status !== "완료") {
-          task.status = "완료";
+        if (isDone && task && task.status !== "DONE") {
+          task.status = "DONE";
           updatedTaskIds.add(task.id);
         }
       }
@@ -352,13 +554,6 @@ export function resetDb() {
   tasksByProject.clear();
   tasksByProject.set("1", clone(mockFlatTasks));
   repositories = clone(mockRepositories);
-  repoLinkByProject.clear();
-  repoLinkByProject.set("1", {
-    projectId: "1",
-    githubRepoId: mockRepositories[0].id,
-    repositoryFullName: mockRepositories[0].fullName,
-    linkedAt: "2026-09-14T02:00:00Z",
-  });
   issuesByProject.clear();
   issuesByProject.set("1", clone(mockIssues));
   pullsByProject.clear();

@@ -13,6 +13,7 @@ const api = vi.hoisted(() => ({
   hasToken: false,
   refresh: vi.fn<() => Promise<string>>(),
   post: vi.fn<() => Promise<null>>(),
+  fetch: vi.fn<(url: string, init?: RequestInit) => Promise<null>>(),
   setToken: vi.fn<(token: string | null) => void>(),
 }));
 
@@ -23,6 +24,7 @@ vi.mock("@/lib/api", () => ({
   hasAccessToken: () => api.hasToken,
   refreshAccessToken: () => api.refresh(),
   apiPost: () => api.post(),
+  apiFetch: (url: string, init?: RequestInit) => api.fetch(url, init),
   setAccessToken: (token: string | null) => api.setToken(token),
   resolveApiUrl: (path: string) => path,
 }));
@@ -32,6 +34,7 @@ beforeEach(() => {
   api.hasToken = false;
   api.refresh.mockReset();
   api.post.mockReset().mockResolvedValue(null);
+  api.fetch.mockReset().mockResolvedValue(null);
   api.setToken.mockReset();
 });
 
@@ -62,7 +65,7 @@ describe("로그인 여부 확인 (실제 API 모드)", () => {
   });
 
   it("OAuth 로그인 후에는 세션 정보가 없어도 토큰으로 로그인 상태가 된다", async () => {
-    // /auth/callback은 토큰만 받고 세션 정보는 저장하지 않는다(사용자 정보 API 없음).
+    // 세션 정보(화면 표시용)가 아직 없어도 로그인 여부는 Access 토큰으로 판단한다.
     api.hasToken = true;
     expect(session.get()).toBeNull();
     await expect(authApi.ensureSignedIn()).resolves.toBe(true);
@@ -88,9 +91,18 @@ describe("로그아웃", () => {
     expect(api.setToken).toHaveBeenCalledWith(null);
   });
 
+  it("Refresh 쿠키를 실어 보낸다 (교차 출처라 기본값이면 쿠키가 빠져 서버 세션이 남는다)", async () => {
+    // 6주차 실서버 확인에서 발견: 쿠키 없이 보내면 서버는 대상 사용자를 못 찾고도 200을 준다.
+    await authApi.logout();
+    expect(api.fetch).toHaveBeenCalledWith(
+      "/api/auth/logout",
+      expect.objectContaining({ method: "POST", credentials: "include" })
+    );
+  });
+
   it("서버 로그아웃이 실패해도 브라우저의 로그인 정보는 지운다", async () => {
     session.set({ name: "testuser", avatarUrl: null });
-    api.post.mockRejectedValue(new Error("network"));
+    api.fetch.mockRejectedValue(new Error("network"));
     await expect(authApi.logout()).rejects.toThrow("network");
     expect(session.get()).toBeNull();
     expect(api.setToken).toHaveBeenCalledWith(null);

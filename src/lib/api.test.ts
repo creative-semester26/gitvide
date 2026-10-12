@@ -64,11 +64,11 @@ describe("apiFetch", () => {
   it("is()로 화면이 코드를 구분할 수 있다", async () => {
     vi.stubGlobal(
       "fetch",
-      respond({ success: false, errorCode: "REPO_NOT_LINKED", message: "" }, 400)
+      respond({ success: false, errorCode: "GITHUB_REPOSITORY_NOT_ACCESSIBLE", message: "" }, 404)
     );
 
     const error = await catchApiError(apiGet("/api/x"));
-    expect(error.is("REPO_NOT_LINKED")).toBe(true);
+    expect(error.is("GITHUB_REPOSITORY_NOT_ACCESSIBLE")).toBe(true);
     expect(error.is("TOKEN_EXPIRED", "TOKEN_INVALID")).toBe(false);
   });
 
@@ -115,7 +115,7 @@ describe("withQuery", () => {
 describe("에러 문구 변환", () => {
   it("코드에 맞는 안내 문구로 바꾼다", () => {
     const error = new ApiError("Rate limit exceeded", {
-      code: "GITHUB_RATE_LIMITED",
+      code: "AI_RATE_LIMIT_EXCEEDED",
       status: 429,
     });
     expect(describeApiError(error, "실패")).toContain("한도");
@@ -269,8 +269,9 @@ describe("Access 토큰 재발급", () => {
 });
 
 /**
- * 백엔드 ErrorCode enum(backend/src/common/constants/error-code.ts, 4주차 main +
- * feat/project-management 기준). 백엔드에 코드가 추가되면 이 목록도 함께 갱신한다.
+ * 백엔드 ErrorCode enum(backend/src/common/constants/error-code.ts, 6주차 main 7b4f08a 기준 —
+ * 팀원 A의 공통 에러 코드 확정 PR #6, 팀원 B의 GitHub 연동 PR #5·#7 병합 후, 31개).
+ * 백엔드에 코드가 추가되면 이 목록도 함께 갱신한다(backend docs/error-codes.md와 같은 목록).
  */
 const BACKEND_ERROR_CODES = [
   "VALIDATION_ERROR",
@@ -285,6 +286,10 @@ const BACKEND_ERROR_CODES = [
   "OAUTH_STATE_MISMATCH",
   "OAUTH_EXCHANGE_FAILED",
   "GITHUB_API_ERROR",
+  "GITHUB_TOKEN_INVALID",
+  "GITHUB_OAUTH_APP_RESTRICTED",
+  "GITHUB_SSO_REQUIRED",
+  "GITHUB_REPOSITORY_NOT_ACCESSIBLE",
   "PROJECT_NOT_FOUND",
   "PROJECT_ACCESS_DENIED",
   "PROJECT_OWNER_REQUIRED",
@@ -294,6 +299,10 @@ const BACKEND_ERROR_CODES = [
   "INVALID_MEMBER_ROLE",
   "TASK_NOT_FOUND",
   "TASK_TREE_TOO_DEEP",
+  "TASK_PARENT_INVALID",
+  "TASK_ASSIGNEE_NOT_MEMBER",
+  "TASK_INVALID_STATUS_TRANSITION",
+  "TASK_CHILDREN_NOT_DONE",
   "AI_RATE_LIMIT_EXCEEDED",
   "INTERNAL_SERVER_ERROR",
 ];
@@ -301,12 +310,23 @@ const BACKEND_ERROR_CODES = [
 /** 서버 message가 상황별로 더 구체적이라 일부러 화면 문구를 두지 않는 코드. */
 const SERVER_MESSAGE_CODES = ["VALIDATION_ERROR", "NOT_FOUND"];
 
+/** 서버에 아직 없는 매핑 API(팀원 B 7주차)의 목업에서만 쓰는 코드. 서버가 나오면 다시 맞춘다. */
+const MOCK_ONLY_CODES = ["GITHUB_ITEM_NOT_FOUND", "LINK_ALREADY_EXISTS"];
+
 describe("백엔드 에러코드 대응표", () => {
   it("백엔드의 모든 코드는 화면 문구가 있거나 서버 문구를 쓰도록 정해져 있다", () => {
     const undecided = BACKEND_ERROR_CODES.filter(
       (code) => !API_ERROR_MESSAGES[code] && !SERVER_MESSAGE_CODES.includes(code)
     );
     expect(undecided).toEqual([]);
+  });
+
+  it("대응표에 백엔드에 없는 코드가 남아 있지 않다", () => {
+    // 3주차 명세에만 있던 코드(REPO_NOT_LINKED 등)가 남아 있으면 화면이 오지 않을 응답을 기다린다.
+    const stale = Object.keys(API_ERROR_MESSAGES).filter(
+      (code) => !BACKEND_ERROR_CODES.includes(code) && !MOCK_ONLY_CODES.includes(code)
+    );
+    expect(stale).toEqual([]);
   });
 
   it("서버 문구를 쓰는 코드는 message를 그대로 보여준다", () => {

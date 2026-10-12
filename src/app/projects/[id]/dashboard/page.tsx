@@ -14,64 +14,73 @@ import { EmptyState } from "@/components/empty-state";
 import { RepoNotLinkedState } from "@/components/repo-not-linked-state";
 import { FeatureProgressChart } from "@/components/charts/feature-progress-chart";
 import { TaskStatusChart } from "@/components/charts/task-status-chart";
-import { ApiError } from "@/lib/api";
-import { formatRelativeTime } from "@/lib/format-time";
 import { githubApi } from "@/lib/services/github";
 import { projectApi } from "@/lib/services/project";
 import type { GithubItem } from "@/lib/domains/github";
-import type { MemberProgress } from "@/lib/domains/member";
+import { MEMBER_ROLE_LABEL, type MemberProgress } from "@/lib/domains/member";
 import type { Project } from "@/lib/domains/project";
 import type { TaskStatus } from "@/lib/domains/task";
-import { buildTaskTree, calcFeatureProgress, countLeafStatuses } from "@/lib/task-tree";
+import { calcMemberStats } from "@/lib/member-stats";
+import {
+  calcFeatureProgress,
+  calcProgress,
+  countLeafStatuses,
+  flattenTaskTree,
+} from "@/lib/task-tree";
 
 type DashboardData = {
   project: Project;
   members: MemberProgress[];
-  /** Issue·PR을 합친 최근 활동. Repository 미연결이면 빈 배열이다. */
+  /** Issue·PR을 합친 최근 활동. Repository 미연결이거나 불러오지 못했으면 빈 배열이다. */
   activity: GithubItem[];
   repoLinked: boolean;
-  /** 서버가 계산한 전체 진행률(0~100 정수). */
+  activityFailed: boolean;
+  /** 전체 진행률(0~100 정수). 서버 값이 없으면 Task 상태로 산출한 값이다. */
   projectProgress: number;
   featureProgress: ReturnType<typeof calcFeatureProgress>;
   statusCounts: Record<TaskStatus, number>;
 };
 
 /**
- * Repository가 연결되지 않은 프로젝트에서는 활동 조회가 REPO_NOT_LINKED로 실패한다.
- * 이는 오류 상황이 아니라 아직 연동하지 않은 상태이므로 빈 목록으로 처리한다.
+ * 연결 여부는 프로젝트 응답의 repositoryFullName으로 판단하고, 연결된 경우에만 Issue/PR을 부른다.
+ * 미연결 프로젝트를 조회하면 실제 서버는 404 NOT_FOUND를 주는데, 이 코드는 "없는 경로" 등과
+ * 같아 구분할 수 없다(목업 시절의 REPO_NOT_LINKED는 실제 서버에 없다 — 6주차 실서버 확인).
  */
 async function loadActivity(
-  projectId: string
-): Promise<{ activity: GithubItem[]; repoLinked: boolean }> {
+  projectId: string,
+  repoLinked: boolean
+): Promise<{ activity: GithubItem[]; activityFailed: boolean }> {
+  if (!repoLinked) return { activity: [], activityFailed: false };
   try {
-    const activity = await githubApi.listRecentActivity(projectId);
-    return { activity, repoLinked: true };
-  } catch (err) {
-    if (err instanceof ApiError && err.is("REPO_NOT_LINKED")) {
-      return { activity: [], repoLinked: false };
-    }
-    throw err;
+    return { activity: await githubApi.listRecentActivity(projectId), activityFailed: false };
+  } catch {
+    // 활동 목록은 보조 정보다. GitHub 토큰 만료·저장소 권한 변경 등으로 실패해도
+    // 진행률·팀원 현황은 보여야 하므로, 이 영역만 실패 상태로 둔다.
+    return { activity: [], activityFailed: true };
   }
 }
 
 async function loadDashboard(projectId: string): Promise<DashboardData> {
-  const [project, members, flatTasks, progress, activityResult] = await Promise.all([
-    projectApi.get(projectId),
+  const projectRequest = projectApi.get(projectId);
+  const [project, members, tree, progress, activityResult] = await Promise.all([
+    projectRequest,
     projectApi.members(projectId),
     projectApi.tasks(projectId),
-    projectApi.progress(projectId),
-    loadActivity(projectId),
+    // 진행률 API(팀원 B, 7주차 예정)가 아직 없는 서버에서는 null로 받아 아래에서 대체한다.
+    projectApi.progress(projectId).catch(() => null),
+    projectRequest.then((p) => loadActivity(projectId, !!p.repositoryFullName)),
   ]);
-
-  const tree = buildTaskTree(flatTasks);
 
   return {
     project,
-    members,
+    // 멤버 응답에는 진행 지표가 없다(팀원 A). 담당자(assignee.id)로 Task에서 산출한다.
+    members: calcMemberStats(members, flattenTaskTree(tree)),
     activity: activityResult.activity,
-    repoLinked: activityResult.repoLinked,
-    // 전체 진행률은 서버(팀원 B의 진행률 API)가 계산한 정수를 그대로 쓴다.
-    projectProgress: progress.projectProgress,
+    repoLinked: !!project.repositoryFullName,
+    activityFailed: activityResult.activityFailed,
+    // 전체 진행률은 서버(팀원 B의 진행률 API)가 계산한 정수를 쓰고, 없으면 같은 규칙
+    // (완료 리프 비율)으로 Task에서 산출한다.
+    projectProgress: progress?.projectProgress ?? calcProgress(tree),
     // 기능별 진행도는 '기능'의 단위가 아직 확정되지 않아 최상위 Task 기준으로 프론트가 집계한다.
     featureProgress: calcFeatureProgress(tree),
     statusCounts: countLeafStatuses(tree),
@@ -117,6 +126,7 @@ export default function DashboardPage({
     members,
     activity,
     repoLinked,
+    activityFailed,
     projectProgress,
     featureProgress,
     statusCounts,
@@ -156,12 +166,17 @@ export default function DashboardPage({
         {members.map((member) => (
           <Card key={member.id} className="border-border bg-card">
             <CardContent className="flex flex-col items-center gap-3 pt-6 text-center">
-              <AvatarFallbackCircle label={member.avatarFallback} className="h-12 w-12" />
+              <AvatarFallbackCircle
+                label={member.user.name.slice(0, 1)}
+                className="h-12 w-12"
+              />
               <div>
                 <p className="text-sm font-medium text-foreground">
-                  {member.name}
+                  {member.user.name}
                 </p>
-                <p className="text-xs text-muted-foreground">{member.role}</p>
+                <p className="text-xs text-muted-foreground">
+                  {MEMBER_ROLE_LABEL[member.role]}
+                </p>
               </div>
               <div className="w-full space-y-1 text-xs">
                 <div className="flex justify-between text-muted-foreground">
@@ -213,7 +228,14 @@ export default function DashboardPage({
         </CardHeader>
         <CardContent className="space-y-3">
           {activity.length === 0 &&
-            (repoLinked ? (
+            (activityFailed ? (
+              <EmptyState
+                icon={Activity}
+                size="compact"
+                title="GitHub 활동을 불러오지 못했어요"
+                description="잠시 후 다시 열거나 GitHub 연동 상태를 확인해주세요"
+              />
+            ) : repoLinked ? (
               <EmptyState
                 icon={Activity}
                 size="compact"
@@ -229,11 +251,18 @@ export default function DashboardPage({
               className="flex items-center justify-between gap-3 rounded-md border border-border bg-secondary/40 px-3 py-2.5"
             >
               <div className="min-w-0">
-                <p className="truncate text-sm text-foreground">
+                <a
+                  href={item.htmlUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="block truncate text-sm text-foreground hover:underline"
+                >
                   {item.itemType === "pr" ? "PR" : "Issue"} · {item.title}
-                </p>
+                </a>
                 <p className="text-xs text-muted-foreground">
-                  {formatRelativeTime(item.mergedAt ?? item.updatedAt)}
+                  #{item.number}
+                  {item.assignees.length > 0 &&
+                    ` · ${item.assignees.map((a) => a.githubLogin).join(", ")}`}
                 </p>
               </div>
               <GithubStatusBadge status={item.state} />
