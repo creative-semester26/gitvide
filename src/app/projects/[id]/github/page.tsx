@@ -2,7 +2,17 @@
 
 import { use, useEffect, useState } from "react";
 import { toast } from "sonner";
-import { Search, SearchX, Check, Lock, ExternalLink } from "lucide-react";
+import Link from "next/link";
+import {
+  Search,
+  SearchX,
+  Check,
+  Lock,
+  ExternalLink,
+  GitBranch,
+  GitPullRequest,
+  ShieldCheck,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -99,10 +109,29 @@ export default function GithubConnectPage({
       </div>
 
       {myRole !== null && !canManage && (
-        <p className="mb-4 rounded-md border border-border bg-card px-4 py-3 text-sm text-muted-foreground">
-          {connectedName ? `연결된 Repository: ${connectedName}. ` : "아직 연결된 Repository가 없어요. "}
-          Repository 연결은 프로젝트 소유자와 관리자만 할 수 있어요.
-        </p>
+        <EmptyState
+          icon={connectedName ? GitBranch : ShieldCheck}
+          size="compact"
+          title={
+            connectedName
+              ? `${connectedName}이(가) 연결되어 있어요`
+              : "아직 연결된 Repository가 없어요"
+          }
+          description="Repository 연결은 프로젝트 소유자와 관리자만 할 수 있어요"
+          action={
+            connectedName ? (
+              <Button
+                render={<Link href={`/projects/${id}/github/issues`} />}
+                nativeButton={false}
+                variant="outline"
+                className="gap-2 border-border text-foreground"
+              >
+                <GitPullRequest className="h-4 w-4" />
+                Issue / PR 보기
+              </Button>
+            ) : undefined
+          }
+        />
       )}
 
       {myRole !== null && canManage && (
@@ -205,15 +234,18 @@ export default function GithubConnectPage({
         })}
       </div>
 
-      <Button
-        disabled={!connectedName}
-        onClick={() => {
-          toast.success(`${connectedName ?? "Repository"} 연결을 확인했어요`);
-        }}
-        className="mt-6 w-full bg-primary text-primary-foreground hover:bg-primary/90"
-      >
-        연결 확인
-      </Button>
+      {/* 연결을 바꿀 수 없는 멤버에게는 확인할 대상이 없으므로 보여주지 않는다. */}
+      {canManage && (
+        <Button
+          disabled={!connectedName}
+          onClick={() => {
+            toast.success(`${connectedName ?? "Repository"} 연결을 확인했어요`);
+          }}
+          className="mt-6 w-full bg-primary text-primary-foreground hover:bg-primary/90"
+        >
+          연결 확인
+        </Button>
+      )}
     </div>
   );
 }
