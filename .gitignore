@@ -48,3 +48,6 @@ next-env.d.ts
 
 # playwright mcp (검증용 스냅샷/로그, 커밋 불필요)
 /.playwright-mcp/
+
+# Windows Git Bash 비정상 종료 덤프
+*.stackdump

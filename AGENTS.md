@@ -20,7 +20,7 @@ C(Frontend·Dashboard 및 핵심 화면), D(Frontend·UI/UX 및 GitHub 연동 �
 - Next.js (App Router) + TypeScript + Tailwind CSS
 - shadcn/ui (`@base-ui/react` 기반 — 일반 shadcn과 API가 다름. 특히 `Button`은 `asChild` 대신
   `render={<Link .../>}` + `nativeButton={false}` 패턴을 쓴다)
-- MSW — 목 API 서버 (아직 handler 미작성, 현재는 `src/lib/mock-data.ts`를 컴포넌트가 직접 import)
+- MSW — 목 API 서버 (`src/mocks/handlers.ts`·`db.ts`). `NEXT_PUBLIC_API_BASE_URL`이 없으면 목 API, 있으면 실제 백엔드를 쓴다
 - Chart.js + react-chartjs-2 — Dashboard 차트
 - sonner(Toast), 자체 Dialog(Modal) — `src/components/ui/`
 
@@ -38,12 +38,14 @@ C(Frontend·Dashboard 및 핵심 화면), D(Frontend·UI/UX 및 GitHub 연동 �
 
 ## 폴더 구조
 
-- `src/app/` — 라우트 (App Router). `/login`, `/projects`, `/projects/new`,
-  `/projects/[id]/{dashboard,tasks,github,github/issues}`
+- `src/app/` — 라우트 (App Router). `/login`, `/auth/callback`, `/projects`, `/projects/new`,
+  `/projects/[id]/{dashboard,tasks,github,github/issues,settings}`
 - `src/components/ui/` — shadcn 원본 컴포넌트 (버튼, 카드, 다이얼로그 등)
 - `src/components/` — 프로젝트 공용 컴포넌트 (사이드바, 상태 뱃지, Task Tree 등)
 - `src/components/charts/` — Chart.js 래퍼
-- `src/lib/mock-data.ts` — 화면 목 데이터. `src/lib/task-tree.ts` — Task 트리 변환/집계 순수 함수
+- `src/lib/domains/` — 도메인 타입과 목 데이터. `src/lib/services/` — API 호출 서비스 계층(화면은 이 계층만 부른다)
+- `src/lib/api.ts` — 공통 API 계층(토큰·재발급·에러). `src/lib/task-tree.ts` — Task 트리 변환/집계 순수 함수
+- `src/mocks/` — MSW 핸들러와 인메모리 목 DB
 - `docs/` — PRD, 로드맵, 와이어프레임, 발표 템플릿
 
 ## docs/ 최신화 규칙
