@@ -1,0 +1,131 @@
+import { apiDelete, apiGet, apiPatch, apiPost } from "@/lib/api";
+import type { Member } from "@/lib/domains/member";
+import type { Project } from "@/lib/domains/project";
+import type {
+  FlatTask,
+  GeneratedTaskNode,
+  Task,
+  TaskStatus,
+  TaskStatusUpdateResult,
+} from "@/lib/domains/task";
+
+/**
+ * 프로젝트·멤버·Task 호출을 모아 둔다. 화면이 경로 문자열을 직접 쓰지 않도록 하는 것이 목적이다.
+ * 프로젝트·멤버는 팀원 A의 docs/api-projects.md(4주차), Task는 docs/api-tasks.md(5주차) 기준이다.
+ */
+
+/** POST /projects/:projectId/tasks. 상태는 서버가 항상 NOT_STARTED로 만든다. */
+export type CreateTaskInput = {
+  title: string;
+  /** 생략하거나 null이면 최상위 Task */
+  parentId?: string | null;
+  /** 담당자 사용자 id(Member.user.id). 생략하면 담당자 없음 */
+  assigneeId?: string | null;
+};
+
+/**
+ * PATCH /projects/:projectId/tasks/:taskId. 하나 이상 보낸다.
+ * status는 이 API로 바꿀 수 없다(보내면 VALIDATION_ERROR) — updateTaskStatus를 쓴다.
+ * parentId: null은 최상위로 이동, assigneeId: null은 담당자 해제.
+ */
+export type UpdateTaskInput = {
+  title?: string;
+  parentId?: string | null;
+  assigneeId?: string | null;
+};
+
+/** PATCH /projects/:projectId 응답. 목록·상세와 달리 myRole·memberCount가 없다. */
+export type ProjectFields = Omit<Project, "myRole" | "memberCount" | "taskCount" | "progress">;
+
+/** GET /api/projects/{id}/progress 응답 (팀원 B 명세 ⑨). */
+export type ProjectProgress = {
+  /** 0~100 정수 */
+  projectProgress: number;
+  tasks: Array<{ taskId: string; progressRate: number }>;
+};
+
+/** POST /api/projects/{id}/task-generations 응답. */
+export type TaskGenerationResult = {
+  tasks: GeneratedTaskNode[];
+};
+
+export const projectApi = {
+  list() {
+    return apiGet<Project[]>("/api/projects");
+  },
+
+  get(projectId: string) {
+    return apiGet<Project>(`/api/projects/${projectId}`);
+  },
+
+  create(input: { name: string; description: string }) {
+    return apiPost<Project>("/api/projects", input);
+  },
+
+  /** OWNER·ADMIN만 가능(그 외 403 PROJECT_ACCESS_DENIED). */
+  update(projectId: string, patch: Partial<{ name: string; description: string }>) {
+    return apiPatch<ProjectFields>(`/api/projects/${projectId}`, patch);
+  },
+
+  /** OWNER만 가능(그 외 403 PROJECT_OWNER_REQUIRED). */
+  remove(projectId: string) {
+    return apiDelete<{ id: string }>(`/api/projects/${projectId}`);
+  },
+
+  /** 역할과 공개 프로필만 온다. 담당 건수·완료율은 calcMemberStats로 Task에서 산출한다. */
+  members(projectId: string) {
+    return apiGet<Member[]>(`/api/projects/${projectId}/members`);
+  },
+
+  /** 서버가 parentId로 조립한 트리를 그대로 준다. 같은 부모 아래에서는 생성 순서. */
+  tasks(projectId: string) {
+    return apiGet<Task[]>(`/api/projects/${projectId}/tasks`);
+  },
+
+  /** 진행률은 서버가 계산한 정수를 그대로 쓴다(프론트 임시 계산 대체). */
+  progress(projectId: string) {
+    return apiGet<ProjectProgress>(`/api/projects/${projectId}/progress`);
+  },
+
+  /**
+   * 응답은 만든 Task 한 건이다. 완료된 상위 Task 밑에 추가하면 서버가 상위를 IN_PROGRESS로
+   * 다시 열지만, 상태 변경 API와 달리 바뀐 상위 목록(changedAncestors)은 응답에 없다.
+   */
+  createTask(projectId: string, input: CreateTaskInput) {
+    return apiPost<FlatTask>(`/api/projects/${projectId}/tasks`, input);
+  },
+
+  updateTask(projectId: string, taskId: string, patch: UpdateTaskInput) {
+    return apiPatch<FlatTask>(`/api/projects/${projectId}/tasks/${taskId}`, patch);
+  },
+
+  /**
+   * 상태 전용 API. 허용되지 않는 전이는 400 TASK_INVALID_STATUS_TRANSITION,
+   * 하위가 남은 상태에서 DONE은 409 TASK_CHILDREN_NOT_DONE. 같은 상태로 보내면 변경 없이 현재 값을 준다.
+   */
+  updateTaskStatus(projectId: string, taskId: string, status: TaskStatus) {
+    return apiPatch<TaskStatusUpdateResult>(
+      `/api/projects/${projectId}/tasks/${taskId}/status`,
+      { status }
+    );
+  },
+
+  /** 하위 Task까지 한 트랜잭션으로 지운다. OWNER·ADMIN만 가능. */
+  deleteTask(projectId: string, taskId: string) {
+    return apiDelete<{ id: string; deletedCount: number }>(
+      `/api/projects/${projectId}/tasks/${taskId}`
+    );
+  },
+
+  /**
+   * AI Task 생성(4주차 확정 계약). 서버가 트리 전체를 한 트랜잭션으로 즉시 저장하므로
+   * 프로젝트가 먼저 있어야 하고, 부분 저장은 없다(전부 저장되거나 전부 실패).
+   * 사용자별 호출 제한을 넘으면 429 AI_RATE_LIMIT_EXCEEDED.
+   */
+  generateTasks(projectId: string, description: string) {
+    return apiPost<TaskGenerationResult>(
+      `/api/projects/${projectId}/task-generations`,
+      { description }
+    );
+  },
+};
