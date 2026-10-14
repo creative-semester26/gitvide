@@ -1,0 +1,380 @@
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { MemberRole, Prisma, ProjectVisibility } from '@prisma/client';
+import { AiRateLimiterService } from '../ai/ai-rate-limiter.service';
+import { AiService, TaskTree } from '../ai/ai.service';
+import { ErrorCode } from '../common/constants/error-code';
+import { PrismaService } from '../prisma/prisma.service';
+import { ProjectAccessService } from '../project-access/project-access.service';
+import { TasksService } from '../tasks/tasks.service';
+import {
+  AddProjectMemberDto,
+  CreateProjectDto,
+  UpdateProjectDto,
+  UpdateProjectMemberDto,
+} from './dto/project.dto';
+
+const PROJECT_FIELDS = {
+  id: true,
+  ownerId: true,
+  name: true,
+  description: true,
+  visibility: true,
+  repositoryFullName: true,
+  createdAt: true,
+  updatedAt: true,
+} satisfies Prisma.ProjectSelect;
+
+const MEMBER_FIELDS = {
+  id: true,
+  role: true,
+  createdAt: true,
+  user: {
+    select: {
+      id: true,
+      githubId: true,
+      githubLogin: true,
+      name: true,
+      profileUrl: true,
+    },
+  },
+} satisfies Prisma.MemberSelect;
+
+@Injectable()
+export class ProjectsService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly aiService: AiService,
+    private readonly tasksService: TasksService,
+    private readonly aiRateLimiter: AiRateLimiterService,
+    private readonly projectAccess: ProjectAccessService,
+  ) {}
+
+  async create(input: CreateProjectDto, userId: string) {
+    const data = this.validateCreateInput(input);
+
+    // Prisma nested write는 Project와 OWNER Member를 하나의 트랜잭션으로 처리한다.
+    const project = await this.prisma.project.create({
+      data: {
+        ownerId: userId,
+        ...data,
+        members: { create: { userId, role: MemberRole.OWNER } },
+      },
+      select: PROJECT_FIELDS,
+    });
+
+    return { ...project, myRole: MemberRole.OWNER, memberCount: 1 };
+  }
+
+  async findMine(userId: string) {
+    const projects = await this.prisma.project.findMany({
+      where: {
+        OR: [{ ownerId: userId }, { members: { some: { userId } } }],
+      },
+      orderBy: { updatedAt: 'desc' },
+      select: {
+        ...PROJECT_FIELDS,
+        members: { where: { userId }, select: { role: true }, take: 1 },
+        _count: { select: { members: true } },
+      },
+    });
+
+    return projects.map(({ members, _count, ...project }) => ({
+      ...project,
+      myRole: project.ownerId === userId ? MemberRole.OWNER : members[0]?.role,
+      memberCount: _count.members,
+    }));
+  }
+
+  async findOne(projectId: string, userId: string) {
+    const myRole = await this.projectAccess.requireMember(projectId, userId);
+    const project = await this.prisma.project.findUnique({
+      where: { id: projectId },
+      select: {
+        ...PROJECT_FIELDS,
+        _count: { select: { members: true, tasks: true } },
+      },
+    });
+
+    // 접근 검사 직후 삭제되는 극히 짧은 경쟁 상태도 404로 정리한다.
+    if (!project) throw this.projectNotFound();
+
+    const { _count, ...fields } = project;
+    return {
+      ...fields,
+      myRole,
+      memberCount: _count.members,
+      taskCount: _count.tasks,
+    };
+  }
+
+  async update(projectId: string, input: UpdateProjectDto, userId: string) {
+    await this.projectAccess.requireAdmin(projectId, userId);
+    const data = this.validateUpdateInput(input);
+
+    return this.prisma.project.update({
+      where: { id: projectId },
+      data,
+      select: PROJECT_FIELDS,
+    });
+  }
+
+  async remove(projectId: string, userId: string): Promise<{ id: string }> {
+    await this.projectAccess.requireOwner(projectId, userId);
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.githubLink.deleteMany({ where: { projectId } });
+      await tx.task.deleteMany({ where: { projectId } });
+      await tx.member.deleteMany({ where: { projectId } });
+      await tx.project.delete({ where: { id: projectId } });
+    });
+
+    return { id: projectId };
+  }
+
+  async findMembers(projectId: string, userId: string) {
+    await this.projectAccess.requireMember(projectId, userId);
+    return this.prisma.member.findMany({
+      where: { projectId },
+      orderBy: [{ role: 'asc' }, { createdAt: 'asc' }],
+      select: MEMBER_FIELDS,
+    });
+  }
+
+  async addMember(projectId: string, input: AddProjectMemberDto, userId: string) {
+    const myRole = await this.projectAccess.requireAdmin(projectId, userId);
+    const githubLogin = this.requireText(input?.githubLogin, 'GitHub 로그인 아이디', 39);
+    const role = this.validateAssignableRole(input?.role ?? MemberRole.MEMBER);
+    // ADMIN이 다른 사람을 ADMIN으로 들이면 소유자 모르게 관리자가 늘어나므로 소유자만 허용한다.
+    if (role === MemberRole.ADMIN) this.assertOwner(myRole);
+
+    const user = await this.prisma.user.findFirst({
+      where: { githubLogin: { equals: githubLogin, mode: 'insensitive' } },
+      select: { id: true },
+    });
+    if (!user) {
+      throw new NotFoundException({
+        errorCode: ErrorCode.USER_NOT_FOUND,
+        message: '해당 GitHub 아이디로 가입한 사용자를 찾을 수 없습니다.',
+      });
+    }
+
+    const existing = await this.prisma.member.findUnique({
+      where: { userId_projectId: { userId: user.id, projectId } },
+      select: { id: true },
+    });
+    if (existing) throw this.memberConflict();
+
+    try {
+      return await this.prisma.member.create({
+        data: { projectId, userId: user.id, role },
+        select: MEMBER_FIELDS,
+      });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+        throw this.memberConflict();
+      }
+      throw error;
+    }
+  }
+
+  async updateMember(
+    projectId: string,
+    memberId: string,
+    input: UpdateProjectMemberDto,
+    userId: string,
+  ) {
+    const myRole = await this.projectAccess.requireAdmin(projectId, userId);
+    const role = this.validateAssignableRole(input?.role);
+    const member = await this.findMemberOrThrow(projectId, memberId);
+    this.assertNotOwner(member.role);
+    // 역할 변경은 관리자 권한의 부여·회수이므로 소유자만 할 수 있다.
+    this.assertOwner(myRole);
+
+    return this.prisma.member.update({
+      where: { id: memberId },
+      data: { role },
+      select: MEMBER_FIELDS,
+    });
+  }
+
+  /**
+   * 멤버 제거. 본인은 역할과 상관없이 스스로 나갈 수 있고(OWNER 제외),
+   * 다른 멤버는 ADMIN 이상이 MEMBER를, OWNER가 ADMIN을 제거할 수 있다.
+   * 제거된 멤버가 맡던 Task는 담당자를 비워, 프로젝트 밖 사용자가 담당자로 남지 않게 한다.
+   */
+  async removeMember(projectId: string, memberId: string, userId: string): Promise<{ id: string }> {
+    const myRole = await this.projectAccess.requireMember(projectId, userId);
+    const member = await this.findMemberOrThrow(projectId, memberId);
+    this.assertNotOwner(member.role);
+
+    if (member.userId !== userId) {
+      this.assertAdmin(myRole);
+      if (member.role === MemberRole.ADMIN) this.assertOwner(myRole);
+    }
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.task.updateMany({
+        where: { projectId, assigneeId: member.userId },
+        data: { assigneeId: null },
+      });
+      await tx.member.delete({ where: { id: memberId } });
+    });
+    return { id: memberId };
+  }
+
+  async generateTaskTree(projectId: string, description: string, userId: string): Promise<TaskTree> {
+    if (!description?.trim()) {
+      throw new BadRequestException({
+        errorCode: ErrorCode.VALIDATION_ERROR,
+        message: '프로젝트 설명을 입력해 주세요.',
+      });
+    }
+
+    await this.projectAccess.requireMember(projectId, userId);
+    this.aiRateLimiter.consume(userId);
+
+    const taskTree = await this.aiService.generateTaskTree(description.trim());
+    await this.tasksService.createTaskTree(projectId, taskTree.tasks);
+    return taskTree;
+  }
+
+  private validateCreateInput(input: CreateProjectDto) {
+    return {
+      name: this.requireText(input?.name, '프로젝트 이름', 100),
+      description: this.optionalText(input?.description, '프로젝트 설명', 5000),
+      visibility: this.validateVisibility(input?.visibility ?? ProjectVisibility.PRIVATE),
+      repositoryFullName: this.validateRepositoryFullName(input?.repositoryFullName),
+    };
+  }
+
+  private validateUpdateInput(input: UpdateProjectDto): Prisma.ProjectUpdateInput {
+    if (!input || typeof input !== 'object') {
+      throw this.validationError('수정할 프로젝트 정보를 입력해 주세요.');
+    }
+
+    const data: Prisma.ProjectUpdateInput = {};
+    if ('name' in input) data.name = this.requireText(input.name, '프로젝트 이름', 100);
+    if ('description' in input) {
+      data.description = this.optionalText(input.description, '프로젝트 설명', 5000);
+    }
+    if ('visibility' in input) data.visibility = this.validateVisibility(input.visibility);
+    if ('repositoryFullName' in input) {
+      data.repositoryFullName = this.validateRepositoryFullName(input.repositoryFullName);
+    }
+
+    if (Object.keys(data).length === 0) {
+      throw this.validationError('수정할 프로젝트 정보를 입력해 주세요.');
+    }
+    return data;
+  }
+
+  private async findMemberOrThrow(projectId: string, memberId: string) {
+    const member = await this.prisma.member.findFirst({
+      where: { id: memberId, projectId },
+      select: { id: true, role: true, userId: true },
+    });
+    if (!member) {
+      throw new NotFoundException({
+        errorCode: ErrorCode.PROJECT_MEMBER_NOT_FOUND,
+        message: '프로젝트 멤버를 찾을 수 없습니다.',
+      });
+    }
+    return member;
+  }
+
+  private assertNotOwner(role: MemberRole): void {
+    if (role === MemberRole.OWNER) {
+      throw new BadRequestException({
+        errorCode: ErrorCode.PROJECT_OWNER_IMMUTABLE,
+        message: '프로젝트 소유자의 역할을 변경하거나 소유자를 제거할 수 없습니다.',
+      });
+    }
+  }
+
+  private assertAdmin(role: MemberRole): void {
+    if (role !== MemberRole.OWNER && role !== MemberRole.ADMIN) {
+      throw new ForbiddenException({
+        errorCode: ErrorCode.PROJECT_ACCESS_DENIED,
+        message: '프로젝트 관리자 권한이 필요합니다.',
+      });
+    }
+  }
+
+  private assertOwner(role: MemberRole): void {
+    if (role !== MemberRole.OWNER) {
+      throw new ForbiddenException({
+        errorCode: ErrorCode.PROJECT_OWNER_REQUIRED,
+        message: '관리자 권한의 부여·변경·회수는 프로젝트 소유자만 할 수 있습니다.',
+      });
+    }
+  }
+
+  private validateAssignableRole(role: MemberRole | undefined): MemberRole {
+    if (role !== MemberRole.ADMIN && role !== MemberRole.MEMBER) {
+      throw new BadRequestException({
+        errorCode: ErrorCode.INVALID_MEMBER_ROLE,
+        message: '멤버 역할은 ADMIN 또는 MEMBER만 지정할 수 있습니다.',
+      });
+    }
+    return role;
+  }
+
+  private validateVisibility(value: ProjectVisibility | undefined): ProjectVisibility {
+    if (value !== ProjectVisibility.PUBLIC && value !== ProjectVisibility.PRIVATE) {
+      throw this.validationError('공개 범위는 PUBLIC 또는 PRIVATE여야 합니다.');
+    }
+    return value;
+  }
+
+  private validateRepositoryFullName(value: string | null | undefined): string | null {
+    if (value === undefined || value === null || value === '') return null;
+    if (typeof value !== 'string' || !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(value.trim())) {
+      throw this.validationError('저장소 이름은 owner/repository 형식이어야 합니다.');
+    }
+    return value.trim();
+  }
+
+  private optionalText(
+    value: string | null | undefined,
+    label: string,
+    maxLength: number,
+  ): string | null {
+    if (value === undefined || value === null || value === '') return null;
+    return this.requireText(value, label, maxLength);
+  }
+
+  private requireText(value: unknown, label: string, maxLength: number): string {
+    if (typeof value !== 'string' || !value.trim()) {
+      throw this.validationError(`${label}을(를) 입력해 주세요.`);
+    }
+    const trimmed = value.trim();
+    if (trimmed.length > maxLength) {
+      throw this.validationError(`${label}은(는) ${maxLength}자 이하여야 합니다.`);
+    }
+    return trimmed;
+  }
+
+  private validationError(message: string): BadRequestException {
+    return new BadRequestException({ errorCode: ErrorCode.VALIDATION_ERROR, message });
+  }
+
+  private projectNotFound(): NotFoundException {
+    return new NotFoundException({
+      errorCode: ErrorCode.PROJECT_NOT_FOUND,
+      message: '프로젝트를 찾을 수 없습니다.',
+    });
+  }
+
+  private memberConflict(): ConflictException {
+    return new ConflictException({
+      errorCode: ErrorCode.PROJECT_MEMBER_ALREADY_EXISTS,
+      message: '이미 프로젝트에 참여 중인 사용자입니다.',
+    });
+  }
+}

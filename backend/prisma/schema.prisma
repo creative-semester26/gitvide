@@ -1,0 +1,138 @@
+// 2주차: 1주차 ERD 초안을 팀 피드백 반영해 확정 + 정규화
+// - role/visibility/status/type/state 자유 문자열 -> enum으로 전환 (도메인 규칙을 타입 레벨에서 강제)
+// - Project에 repositoryFullName 추가: "연동 저장소 자체" 정보와 "Issue/PR 매핑"(GithubLink)의 책임을 분리
+// - 조회 빈도가 높은 FK 컬럼에 인덱스 추가 (1주차에 정리한 인덱스 후보 반영)
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum ProjectVisibility {
+  PUBLIC
+  PRIVATE
+}
+
+enum MemberRole {
+  OWNER
+  ADMIN
+  MEMBER
+}
+
+enum TaskStatus {
+  NOT_STARTED
+  IN_PROGRESS
+  DONE
+}
+
+enum GithubLinkType {
+  ISSUE
+  PR
+}
+
+enum GithubLinkState {
+  OPEN
+  CLOSED
+  MERGED
+}
+
+model User {
+  id          String   @id @default(cuid())
+  githubId    String   @unique
+  githubLogin String?  @unique
+  name        String
+  profileUrl  String?
+  // GitHub API 인증용 토큰 (팀원 B 요청). AES-256-GCM으로 암호화해 저장하므로 컬럼 값은 암호문이다.
+  // 평문이 필요하면 UsersService.getGithubAccessToken()을 사용할 것.
+  accessToken String?
+  createdAt   DateTime @default(now())
+
+  // Refresh 토큰은 원문 대신 SHA-256 해시만 저장한다 (DB가 유출돼도 토큰을 재사용할 수 없도록).
+  // NULL로 비우면 즉시 로그아웃/세션 무효화가 되므로 6주차 작업의 토대이기도 하다.
+  refreshTokenHash      String?   @unique
+  refreshTokenExpiresAt DateTime?
+  // 로그아웃 시 1 증가한다. Access 토큰의 ver 클레임과 다르면 만료 전이라도 거부한다.
+  tokenVersion          Int       @default(0)
+
+  ownedProjects Project[] @relation("ProjectOwner")
+  memberships   Member[]
+  assignedTasks Task[]    @relation("TaskAssignee")
+}
+
+model Project {
+  id                 String            @id @default(cuid())
+  ownerId            String
+  owner              User              @relation("ProjectOwner", fields: [ownerId], references: [id])
+  name               String
+  description        String?
+  visibility         ProjectVisibility @default(PRIVATE)
+  repositoryFullName String? // 예: "creative-semester26/backend" - 연동된 GitHub 저장소
+  createdAt          DateTime          @default(now())
+  updatedAt          DateTime          @updatedAt
+
+  members     Member[]
+  tasks       Task[]
+  githubLinks GithubLink[]
+
+  @@index([ownerId])
+}
+
+model Member {
+  id        String     @id @default(cuid())
+  userId    String
+  projectId String
+  role      MemberRole @default(MEMBER)
+  createdAt DateTime   @default(now())
+
+  user    User    @relation(fields: [userId], references: [id])
+  project Project @relation(fields: [projectId], references: [id])
+
+  @@unique([userId, projectId])
+  @@index([userId])
+  @@index([projectId])
+}
+
+model Task {
+  id           String     @id @default(cuid())
+  projectId    String
+  parentId     String?
+  assigneeId   String?
+  title        String
+  status       TaskStatus @default(NOT_STARTED)
+  progressRate Float      @default(0) // Issue/PR 기반 계산된 진행률 캐시 (팀원 B 요청, Dashboard 조회 시 재계산 방지)
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+
+  project  Project @relation(fields: [projectId], references: [id])
+  parent   Task?   @relation("TaskToTask", fields: [parentId], references: [id])
+  children Task[]  @relation("TaskToTask")
+  assignee User?   @relation("TaskAssignee", fields: [assigneeId], references: [id])
+
+  githubLinks GithubLink[]
+
+  @@index([projectId])
+  @@index([parentId])
+  @@index([assigneeId])
+}
+
+model GithubLink {
+  id            String          @id @default(cuid())
+  projectId     String
+  taskId        String?
+  issuePrNumber Int
+  type          GithubLinkType
+  state         GithubLinkState
+  lastSyncedAt  DateTime? // 마지막 GitHub 동기화 시점 (팀원 B 요청)
+  createdAt     DateTime        @default(now())
+  updatedAt     DateTime        @updatedAt
+
+  project Project @relation(fields: [projectId], references: [id])
+  task    Task?   @relation(fields: [taskId], references: [id])
+
+  @@index([projectId])
+  @@index([taskId])
+}

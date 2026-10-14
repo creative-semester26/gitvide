@@ -1,0 +1,26 @@
+import { Module } from '@nestjs/common';
+import { ConfigModule } from '@nestjs/config';
+import { AppController } from './app.controller';
+import { PrismaModule } from './prisma/prisma.module';
+import { AuthModule } from './auth/auth.module';
+import { UsersModule } from './users/users.module';
+import { ProjectsModule } from './projects/projects.module';
+import { TasksModule } from './tasks/tasks.module';
+import { GithubLinkModule } from './github-link/github-link.module';
+import { GithubModule } from './github/github.module';
+
+@Module({
+  imports: [
+    // isGlobal: 모든 모듈에서 ConfigService 주입 가능 (3주차 auth 모듈에서 JWT/OAuth 설정 사용)
+    ConfigModule.forRoot({ isGlobal: true }),
+    PrismaModule,
+    AuthModule,
+    UsersModule,
+    ProjectsModule,
+    TasksModule,
+    GithubLinkModule,
+    GithubModule,
+  ],
+  controllers: [AppController],
+})
+export class AppModule {}

@@ -1,0 +1,736 @@
+import { ForbiddenException, HttpException } from '@nestjs/common';
+import { MemberRole } from '@prisma/client';
+import { ErrorCode } from '../common/constants/error-code';
+import { PrismaService } from '../prisma/prisma.service';
+import { ProjectAccessService } from '../project-access/project-access.service';
+import { UsersService } from '../users/users.service';
+import { GithubIssueResponse } from './dto/github-issue.dto';
+import { GithubPullResponse } from './dto/github-pull.dto';
+import { GithubRepositoryResponse } from './dto/github-repository.dto';
+import { GithubService } from './github.service';
+
+const issueFixture = (overrides: Partial<GithubIssueResponse> = {}): GithubIssueResponse => ({
+  number: 1,
+  title: '로그인 버그 수정',
+  state: 'open',
+  html_url: 'https://github.com/creative-semester26/backend/issues/1',
+  assignees: [],
+  ...overrides,
+});
+
+const pullFixture = (overrides: Partial<GithubPullResponse> = {}): GithubPullResponse => ({
+  number: 10,
+  title: 'feat: add GitHub issue list API',
+  state: 'open',
+  html_url: 'https://github.com/creative-semester26/backend/pull/10',
+  assignees: [],
+  merged_at: null,
+  ...overrides,
+});
+
+const repositoryFixture = (
+  overrides: Partial<GithubRepositoryResponse> = {},
+): GithubRepositoryResponse => ({
+  id: 1001,
+  name: 'my-notes',
+  full_name: 'dahye-iris/my-notes',
+  private: false,
+  html_url: 'https://github.com/dahye-iris/my-notes',
+  owner: { id: 201, login: 'dahye-iris', avatar_url: 'https://avatars.githubusercontent.com/u/201' },
+  permissions: { admin: true, push: true, pull: true },
+  ...overrides,
+});
+
+const jsonResponse = (body: unknown, status = 200, headers: Record<string, string> = {}): Response =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json', ...headers },
+  });
+
+/** 발생한 HttpException의 상태 코드와 errorCode만 뽑아 비교한다 */
+const httpErrorOf = async (promise: Promise<unknown>) => {
+  const error = await promise.catch((e: unknown) => e);
+  expect(error).toBeInstanceOf(HttpException);
+  const exception = error as HttpException;
+  return {
+    status: exception.getStatus(),
+    errorCode: (exception.getResponse() as { errorCode?: string }).errorCode,
+  };
+};
+
+describe('GithubService', () => {
+  let prisma: {
+    project: { findUnique: jest.Mock; update: jest.Mock };
+    user: { findMany: jest.Mock };
+  };
+  let projectAccess: { requireMember: jest.Mock; requireAdmin: jest.Mock };
+  let users: { getGithubAccessToken: jest.Mock };
+  let fetchMock: jest.SpyInstance;
+  let service: GithubService;
+
+  beforeEach(() => {
+    prisma = {
+      project: {
+        findUnique: jest
+          .fn()
+          .mockResolvedValue({ repositoryFullName: 'creative-semester26/backend' }),
+        update: jest.fn(({ where, data }) =>
+          Promise.resolve({ id: where.id, repositoryFullName: data.repositoryFullName }),
+        ),
+      },
+      user: { findMany: jest.fn().mockResolvedValue([]) },
+    };
+    projectAccess = {
+      requireMember: jest.fn().mockResolvedValue(MemberRole.MEMBER),
+      requireAdmin: jest.fn().mockResolvedValue(MemberRole.ADMIN),
+    };
+    users = { getGithubAccessToken: jest.fn().mockResolvedValue('gho_secret') };
+    fetchMock = jest.spyOn(global, 'fetch');
+    service = new GithubService(
+      prisma as unknown as PrismaService,
+      projectAccess as unknown as ProjectAccessService,
+      users as unknown as UsersService,
+    );
+  });
+
+  afterEach(() => {
+    fetchMock.mockRestore();
+  });
+
+  describe('listIssues', () => {
+    it('연동 저장소의 Issue를 OPEN/CLOSED 모두 조회해 응답 형태로 변환한다', async () => {
+      fetchMock.mockResolvedValue(
+        jsonResponse([
+          issueFixture({
+            assignees: [
+              { id: 101, login: 'gayeong', avatar_url: 'https://avatars.githubusercontent.com/u/101' },
+            ],
+          }),
+          issueFixture({
+            number: 2,
+            title: '배포 스크립트 정리',
+            state: 'closed',
+            html_url: 'https://github.com/creative-semester26/backend/issues/2',
+            assignees: null,
+          }),
+        ]),
+      );
+
+      const issues = await service.listIssues('project-1', 'user-1');
+
+      expect(projectAccess.requireMember).toHaveBeenCalledWith('project-1', 'user-1');
+      expect(users.getGithubAccessToken).toHaveBeenCalledWith('user-1');
+
+      const [url, init] = fetchMock.mock.calls[0] as [URL, RequestInit];
+      expect(url.toString()).toBe(
+        'https://api.github.com/repos/creative-semester26/backend/issues?state=all&per_page=100',
+      );
+      expect(init.headers).toMatchObject({
+        Accept: 'application/vnd.github+json',
+        Authorization: 'Bearer gho_secret',
+        'X-GitHub-Api-Version': '2022-11-28',
+      });
+
+      expect(issues).toEqual([
+        {
+          number: 1,
+          title: '로그인 버그 수정',
+          state: 'OPEN',
+          htmlUrl: 'https://github.com/creative-semester26/backend/issues/1',
+          assignees: [
+            {
+              githubId: '101',
+              githubLogin: 'gayeong',
+              profileUrl: 'https://avatars.githubusercontent.com/u/101',
+              userId: null,
+            },
+          ],
+        },
+        {
+          number: 2,
+          title: '배포 스크립트 정리',
+          state: 'CLOSED',
+          htmlUrl: 'https://github.com/creative-semester26/backend/issues/2',
+          assignees: [],
+        },
+      ]);
+    });
+
+    it('Issues API 응답에 섞인 PR(pull_request 필드 보유)은 제외한다', async () => {
+      fetchMock.mockResolvedValue(
+        jsonResponse([
+          issueFixture({ number: 1 }),
+          issueFixture({
+            number: 2,
+            title: 'feat: add GitHub API client',
+            html_url: 'https://github.com/creative-semester26/backend/pull/2',
+            pull_request: { url: 'https://api.github.com/repos/creative-semester26/backend/pulls/2' },
+          }),
+          issueFixture({ number: 3 }),
+        ]),
+      );
+
+      const issues = await service.listIssues('project-1', 'user-1');
+
+      expect(issues.map((issue) => issue.number)).toEqual([1, 3]);
+    });
+
+    it('권한 확인에 실패하면 GitHub API를 호출하지 않는다', async () => {
+      projectAccess.requireMember.mockRejectedValue(new Error('denied'));
+
+      await expect(service.listIssues('project-1', 'user-1')).rejects.toThrow('denied');
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('listPulls', () => {
+    it('연동 저장소의 Pulls API를 state=all, per_page=100으로 호출한다', async () => {
+      fetchMock.mockResolvedValue(jsonResponse([]));
+
+      await service.listPulls('project-1', 'user-1');
+
+      expect(projectAccess.requireMember).toHaveBeenCalledWith('project-1', 'user-1');
+      expect(users.getGithubAccessToken).toHaveBeenCalledWith('user-1');
+
+      const [url, init] = fetchMock.mock.calls[0] as [URL, RequestInit];
+      expect(url.toString()).toBe(
+        'https://api.github.com/repos/creative-semester26/backend/pulls?state=all&per_page=100',
+      );
+      expect(init.headers).toMatchObject({
+        Accept: 'application/vnd.github+json',
+        Authorization: 'Bearer gho_secret',
+        'X-GitHub-Api-Version': '2022-11-28',
+      });
+    });
+
+    it('open은 OPEN, merge 안 된 closed는 CLOSED, merge된 PR은 MERGED로 변환한다', async () => {
+      fetchMock.mockResolvedValue(
+        jsonResponse([
+          pullFixture({ number: 1, state: 'open' }),
+          pullFixture({ number: 2, state: 'closed', merged_at: null }),
+          pullFixture({ number: 3, state: 'closed', merged_at: '2026-10-01T00:00:00Z' }),
+        ]),
+      );
+
+      const pulls = await service.listPulls('project-1', 'user-1');
+
+      expect(pulls.map(({ number, state }) => ({ number, state }))).toEqual([
+        { number: 1, state: 'OPEN' },
+        { number: 2, state: 'CLOSED' },
+        { number: 3, state: 'MERGED' },
+      ]);
+    });
+
+    it('PR 정보와 assignee를 Issue와 같은 형태로 변환한다', async () => {
+      fetchMock.mockResolvedValue(
+        jsonResponse([
+          pullFixture({
+            assignees: [
+              { id: 101, login: 'gayeong', avatar_url: 'https://avatars.githubusercontent.com/u/101' },
+            ],
+          }),
+          pullFixture({ number: 2, assignees: null }),
+        ]),
+      );
+
+      const pulls = await service.listPulls('project-1', 'user-1');
+
+      expect(pulls[0]).toEqual({
+        number: 10,
+        title: 'feat: add GitHub issue list API',
+        state: 'OPEN',
+        htmlUrl: 'https://github.com/creative-semester26/backend/pull/10',
+        assignees: [
+          {
+            githubId: '101',
+            githubLogin: 'gayeong',
+            profileUrl: 'https://avatars.githubusercontent.com/u/101',
+            userId: null,
+          },
+        ],
+      });
+      expect(pulls[1].assignees).toEqual([]);
+    });
+
+    it('권한 확인에 실패하면 GitHub API를 호출하지 않는다', async () => {
+      projectAccess.requireMember.mockRejectedValue(new Error('denied'));
+
+      await expect(service.listPulls('project-1', 'user-1')).rejects.toThrow('denied');
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('Issue/PR state 필터', () => {
+    const requestedUrl = () => (fetchMock.mock.calls[0] as [URL])[0].toString();
+
+    it.each([
+      ['OPEN', 'open'],
+      ['CLOSED', 'closed'],
+    ])('Issue state=%s는 GitHub에 state=%s로 요청한다', async (state, githubState) => {
+      fetchMock.mockResolvedValue(jsonResponse([]));
+
+      await service.listIssues('project-1', 'user-1', state);
+
+      expect(requestedUrl()).toBe(
+        `https://api.github.com/repos/creative-semester26/backend/issues?state=${githubState}&per_page=100`,
+      );
+    });
+
+    it.each([
+      ['OPEN', 'open'],
+      ['CLOSED', 'closed'],
+      ['MERGED', 'closed'],
+    ])('PR state=%s는 GitHub에 state=%s로 요청한다', async (state, githubState) => {
+      fetchMock.mockResolvedValue(jsonResponse([]));
+
+      await service.listPulls('project-1', 'user-1', state);
+
+      expect(requestedUrl()).toBe(
+        `https://api.github.com/repos/creative-semester26/backend/pulls?state=${githubState}&per_page=100`,
+      );
+    });
+
+    it.each([
+      ['MERGED', [3]],
+      ['CLOSED', [2]],
+    ])('PR state=%s는 closed PR을 merged_at으로 나눠 반환한다', async (state, numbers) => {
+      fetchMock.mockResolvedValue(
+        jsonResponse([
+          pullFixture({ number: 2, state: 'closed', merged_at: null }),
+          pullFixture({ number: 3, state: 'closed', merged_at: '2026-10-01T00:00:00Z' }),
+        ]),
+      );
+
+      const pulls = await service.listPulls('project-1', 'user-1', state);
+
+      expect(pulls.map((pull) => pull.number)).toEqual(numbers);
+    });
+
+    it.each([
+      ['Issue에 MERGED', 'issues', 'MERGED'],
+      ['소문자', 'issues', 'open'],
+      ['빈 문자열', 'pulls', ''],
+      ['지원하지 않는 값', 'pulls', 'DRAFT'],
+      ['배열(state 중복 지정)', 'pulls', ['OPEN', 'CLOSED']],
+    ])('%s는 GitHub·DB 조회 없이 400 VALIDATION_ERROR로 처리한다', async (_, target, state) => {
+      const promise =
+        target === 'issues'
+          ? service.listIssues('project-1', 'user-1', state)
+          : service.listPulls('project-1', 'user-1', state);
+
+      await expect(httpErrorOf(promise)).resolves.toEqual({
+        status: 400,
+        errorCode: ErrorCode.VALIDATION_ERROR,
+      });
+      expect(projectAccess.requireMember).not.toHaveBeenCalled();
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('assignee 담당자 매핑', () => {
+    const assignee = (id: number, login: string) => ({
+      id,
+      login,
+      avatar_url: `https://avatars.githubusercontent.com/u/${id}`,
+    });
+
+    it('User.githubId가 일치하는 프로젝트 소유자·멤버만 userId로 매핑하고 나머지는 null이다', async () => {
+      fetchMock.mockResolvedValue(
+        jsonResponse([
+          issueFixture({ number: 1, assignees: [assignee(101, 'member'), assignee(102, 'outsider')] }),
+          issueFixture({ number: 2, assignees: [assignee(101, 'member')] }),
+        ]),
+      );
+      // 102는 미가입이거나 프로젝트 멤버가 아니어서 쿼리 결과에 없다
+      prisma.user.findMany.mockResolvedValue([{ id: 'user-101', githubId: '101' }]);
+
+      const issues = await service.listIssues('project-1', 'user-1');
+
+      expect(prisma.user.findMany).toHaveBeenCalledTimes(1);
+      expect(prisma.user.findMany).toHaveBeenCalledWith({
+        where: {
+          githubId: { in: ['101', '102'] },
+          OR: [
+            { ownedProjects: { some: { id: 'project-1' } } },
+            { memberships: { some: { projectId: 'project-1' } } },
+          ],
+        },
+        select: { id: true, githubId: true },
+      });
+      expect(issues[0].assignees.map(({ githubId, userId }) => ({ githubId, userId }))).toEqual([
+        { githubId: '101', userId: 'user-101' },
+        { githubId: '102', userId: null },
+      ]);
+      expect(issues[1].assignees[0].userId).toBe('user-101');
+    });
+
+    it('PR assignee도 같은 기준으로 매핑한다', async () => {
+      fetchMock.mockResolvedValue(
+        jsonResponse([pullFixture({ assignees: [assignee(101, 'member')] })]),
+      );
+      prisma.user.findMany.mockResolvedValue([{ id: 'user-101', githubId: '101' }]);
+
+      const pulls = await service.listPulls('project-1', 'user-1');
+
+      expect(pulls[0].assignees).toEqual([
+        {
+          githubId: '101',
+          githubLogin: 'member',
+          profileUrl: 'https://avatars.githubusercontent.com/u/101',
+          userId: 'user-101',
+        },
+      ]);
+    });
+
+    it('assignee가 하나도 없으면 사용자 DB를 조회하지 않는다', async () => {
+      fetchMock.mockResolvedValue(jsonResponse([issueFixture(), issueFixture({ number: 2 })]));
+
+      await service.listIssues('project-1', 'user-1');
+
+      expect(prisma.user.findMany).not.toHaveBeenCalled();
+    });
+
+    it('저장소 owner 응답에는 userId를 추가하지 않는다', async () => {
+      fetchMock.mockResolvedValue(jsonResponse([repositoryFixture()]));
+
+      const [repository] = await service.listRepositories('project-1', 'user-1');
+
+      expect(repository.owner).not.toHaveProperty('userId');
+      expect(prisma.user.findMany).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('listRepositories', () => {
+    it('GitHub /user/repos를 affiliation, sort=updated, per_page=100으로 호출한다', async () => {
+      fetchMock.mockResolvedValue(jsonResponse([]));
+
+      await service.listRepositories('project-1', 'user-1');
+
+      expect(projectAccess.requireAdmin).toHaveBeenCalledWith('project-1', 'user-1');
+      expect(users.getGithubAccessToken).toHaveBeenCalledWith('user-1');
+
+      const [url, init] = fetchMock.mock.calls[0] as [URL, RequestInit];
+      expect(url.origin + url.pathname).toBe('https://api.github.com/user/repos');
+      expect(Object.fromEntries(url.searchParams)).toEqual({
+        affiliation: 'owner,collaborator,organization_member',
+        sort: 'updated',
+        per_page: '100',
+      });
+      expect(init.headers).toMatchObject({
+        Accept: 'application/vnd.github+json',
+        Authorization: 'Bearer gho_secret',
+        'X-GitHub-Api-Version': '2022-11-28',
+      });
+    });
+
+    it('개인/private/Organization 저장소를 응답 형태로 변환한다', async () => {
+      fetchMock.mockResolvedValue(
+        jsonResponse([
+          repositoryFixture(),
+          repositoryFixture({
+            id: 1002,
+            name: 'secret-diary',
+            full_name: 'dahye-iris/secret-diary',
+            private: true,
+            html_url: 'https://github.com/dahye-iris/secret-diary',
+          }),
+          repositoryFixture({
+            id: 1003,
+            name: 'backend',
+            full_name: 'creative-semester26/backend',
+            private: true,
+            html_url: 'https://github.com/creative-semester26/backend',
+            owner: {
+              id: 301,
+              login: 'creative-semester26',
+              avatar_url: 'https://avatars.githubusercontent.com/u/301',
+            },
+            permissions: { admin: false, push: true, pull: true },
+          }),
+        ]),
+      );
+
+      const repos = await service.listRepositories('project-1', 'user-1');
+
+      expect(repos).toEqual([
+        {
+          githubId: '1001',
+          name: 'my-notes',
+          fullName: 'dahye-iris/my-notes',
+          private: false,
+          htmlUrl: 'https://github.com/dahye-iris/my-notes',
+          owner: {
+            githubId: '201',
+            githubLogin: 'dahye-iris',
+            profileUrl: 'https://avatars.githubusercontent.com/u/201',
+          },
+          permissions: { admin: true, push: true, pull: true },
+        },
+        {
+          githubId: '1002',
+          name: 'secret-diary',
+          fullName: 'dahye-iris/secret-diary',
+          private: true,
+          htmlUrl: 'https://github.com/dahye-iris/secret-diary',
+          owner: {
+            githubId: '201',
+            githubLogin: 'dahye-iris',
+            profileUrl: 'https://avatars.githubusercontent.com/u/201',
+          },
+          permissions: { admin: true, push: true, pull: true },
+        },
+        {
+          githubId: '1003',
+          name: 'backend',
+          fullName: 'creative-semester26/backend',
+          private: true,
+          htmlUrl: 'https://github.com/creative-semester26/backend',
+          owner: {
+            githubId: '301',
+            githubLogin: 'creative-semester26',
+            profileUrl: 'https://avatars.githubusercontent.com/u/301',
+          },
+          permissions: { admin: false, push: true, pull: true },
+        },
+      ]);
+    });
+
+    it('permissions가 없는 응답은 모두 false로 채운다', async () => {
+      fetchMock.mockResolvedValue(jsonResponse([repositoryFixture({ permissions: undefined })]));
+
+      const [repo] = await service.listRepositories('project-1', 'user-1');
+
+      expect(repo.permissions).toEqual({ admin: false, push: false, pull: false });
+    });
+
+    it('ADMIN 권한이 없으면 토큰 조회와 GitHub API 호출 없이 차단한다', async () => {
+      projectAccess.requireAdmin.mockRejectedValue(
+        new ForbiddenException({
+          errorCode: ErrorCode.PROJECT_ACCESS_DENIED,
+          message: '프로젝트 관리자 권한이 필요합니다.',
+        }),
+      );
+
+      await expect(httpErrorOf(service.listRepositories('project-1', 'user-1'))).resolves.toEqual({
+        status: 403,
+        errorCode: ErrorCode.PROJECT_ACCESS_DENIED,
+      });
+      expect(users.getGithubAccessToken).not.toHaveBeenCalled();
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it('저장소가 아직 연결되지 않은 프로젝트에서도 목록을 조회할 수 있다', async () => {
+      prisma.project.findUnique.mockResolvedValue({ repositoryFullName: null });
+      fetchMock.mockResolvedValue(jsonResponse([repositoryFixture()]));
+
+      const repos = await service.listRepositories('project-1', 'user-1');
+
+      expect(repos.map((repo) => repo.fullName)).toEqual(['dahye-iris/my-notes']);
+      // 연동 저장소 조회(getRepositoryContext)를 거치지 않는다
+      expect(prisma.project.findUnique).not.toHaveBeenCalled();
+    });
+
+    it('GitHub 토큰이 만료되면(401) 기존 규칙대로 403 GITHUB_API_ERROR로 변환한다', async () => {
+      fetchMock.mockResolvedValue(jsonResponse({ message: 'Bad credentials' }, 401));
+
+      await expect(httpErrorOf(service.listRepositories('project-1', 'user-1'))).resolves.toEqual({
+        status: 403,
+        errorCode: ErrorCode.GITHUB_API_ERROR,
+      });
+    });
+
+    it('GitHub에 연결하지 못하면 502 GITHUB_API_ERROR로 변환한다', async () => {
+      fetchMock.mockRejectedValue(new TypeError('fetch failed'));
+
+      await expect(httpErrorOf(service.listRepositories('project-1', 'user-1'))).resolves.toEqual({
+        status: 502,
+        errorCode: ErrorCode.GITHUB_API_ERROR,
+      });
+    });
+  });
+
+  describe('connectRepository', () => {
+    const VALID_NAME = 'dahye-iris/my-notes';
+    const connect = (repositoryFullName: unknown, userId = 'user-1') =>
+      service.connectRepository(
+        'project-1',
+        { repositoryFullName } as { repositoryFullName: string },
+        userId,
+      );
+
+    it('요청자 토큰으로 GET /repos/{owner}/{repo}를 검증하고 GitHub 정식 full_name을 저장한다', async () => {
+      // 입력은 소문자, GitHub 정식 이름은 대소문자가 다르다
+      fetchMock.mockResolvedValue(
+        jsonResponse(repositoryFixture({ name: 'My-Notes', full_name: 'Dahye-Iris/My-Notes' })),
+      );
+
+      const result = await connect('  dahye-iris/my-notes  ');
+
+      expect(projectAccess.requireAdmin).toHaveBeenCalledWith('project-1', 'user-1');
+      expect(users.getGithubAccessToken).toHaveBeenCalledWith('user-1');
+      const [url, init] = fetchMock.mock.calls[0] as [URL, RequestInit];
+      expect(url.toString()).toBe('https://api.github.com/repos/dahye-iris/my-notes');
+      expect(init.headers).toMatchObject({
+        Accept: 'application/vnd.github+json',
+        Authorization: 'Bearer gho_secret',
+        'X-GitHub-Api-Version': '2022-11-28',
+      });
+
+      expect(prisma.project.update).toHaveBeenCalledWith({
+        where: { id: 'project-1' },
+        data: { repositoryFullName: 'Dahye-Iris/My-Notes' },
+        select: { id: true, repositoryFullName: true },
+      });
+      expect(result).toEqual({
+        projectId: 'project-1',
+        repositoryFullName: 'Dahye-Iris/My-Notes',
+        repository: expect.objectContaining({
+          fullName: 'Dahye-Iris/My-Notes',
+          permissions: { admin: true, push: true, pull: true },
+        }),
+      });
+    });
+
+    it('저장소가 아직 연결되지 않은 프로젝트에도 연결할 수 있다', async () => {
+      prisma.project.findUnique.mockResolvedValue({ repositoryFullName: null });
+      fetchMock.mockResolvedValue(jsonResponse(repositoryFixture()));
+
+      await expect(connect(VALID_NAME)).resolves.toMatchObject({ repositoryFullName: 'dahye-iris/my-notes' });
+      // 기존 연동 저장소 조회(getRepositoryContext)를 거치지 않는다
+      expect(prisma.project.findUnique).not.toHaveBeenCalled();
+    });
+
+    it('다른 사용자가 요청하면 그 사용자의 GitHub 토큰을 사용한다', async () => {
+      users.getGithubAccessToken.mockImplementation((id: string) => Promise.resolve(`token-of-${id}`));
+      fetchMock.mockResolvedValue(jsonResponse(repositoryFixture()));
+
+      await connect('dahye-iris/my-notes', 'user-2');
+
+      expect(projectAccess.requireAdmin).toHaveBeenCalledWith('project-1', 'user-2');
+      expect(users.getGithubAccessToken).toHaveBeenCalledWith('user-2');
+      const [, init] = fetchMock.mock.calls[0] as [URL, RequestInit];
+      expect(init.headers).toMatchObject({ Authorization: 'Bearer token-of-user-2' });
+    });
+
+    it.each([undefined, null, '', 'invalid', 'owner/repo/extra', 'owner/re po', 123])(
+      '형식이 잘못된 입력(%p)은 400 VALIDATION_ERROR이며 GitHub를 호출하지 않는다',
+      async (value) => {
+        await expect(httpErrorOf(connect(value))).resolves.toEqual({
+          status: 400,
+          errorCode: ErrorCode.VALIDATION_ERROR,
+        });
+        expect(users.getGithubAccessToken).not.toHaveBeenCalled();
+        expect(fetchMock).not.toHaveBeenCalled();
+        expect(prisma.project.update).not.toHaveBeenCalled();
+      },
+    );
+
+    it('요청 본문이 없어도 400 VALIDATION_ERROR로 처리한다', async () => {
+      await expect(
+        httpErrorOf(service.connectRepository('project-1', undefined, 'user-1')),
+      ).resolves.toEqual({ status: 400, errorCode: ErrorCode.VALIDATION_ERROR });
+    });
+
+    it('프로젝트 ADMIN이 아니면 토큰 조회·GitHub 호출·저장 없이 차단한다', async () => {
+      projectAccess.requireAdmin.mockRejectedValue(
+        new ForbiddenException({
+          errorCode: ErrorCode.PROJECT_ACCESS_DENIED,
+          message: '프로젝트 관리자 권한이 필요합니다.',
+        }),
+      );
+
+      await expect(httpErrorOf(connect(VALID_NAME))).resolves.toEqual({
+        status: 403,
+        errorCode: ErrorCode.PROJECT_ACCESS_DENIED,
+      });
+      expect(users.getGithubAccessToken).not.toHaveBeenCalled();
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(prisma.project.update).not.toHaveBeenCalled();
+    });
+
+    it('프로젝트 ADMIN이어도 GitHub 읽기 권한(pull)이 없으면 연결하지 않는다', async () => {
+      fetchMock.mockResolvedValue(
+        jsonResponse(repositoryFixture({ permissions: { admin: false, push: false, pull: false } })),
+      );
+
+      await expect(httpErrorOf(connect(VALID_NAME))).resolves.toEqual({
+        status: 403,
+        errorCode: ErrorCode.GITHUB_REPOSITORY_NOT_ACCESSIBLE,
+      });
+      expect(prisma.project.update).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      {
+        name: '무효화된 토큰(401)',
+        response: () => jsonResponse({ message: 'Bad credentials' }, 401),
+        expected: { status: 403, errorCode: ErrorCode.GITHUB_TOKEN_INVALID },
+      },
+      {
+        name: 'Organization OAuth App 제한(403)',
+        response: () =>
+          jsonResponse(
+            {
+              message:
+                'Although you appear to have the correct authorization credentials, the `some-org` organization has enabled OAuth App access restrictions, meaning that data access to third-parties is limited.',
+            },
+            403,
+          ),
+        expected: { status: 403, errorCode: ErrorCode.GITHUB_OAUTH_APP_RESTRICTED },
+      },
+      {
+        name: 'SAML SSO 필요(403 + X-GitHub-SSO)',
+        response: () =>
+          jsonResponse({ message: 'Resource protected by organization SAML enforcement.' }, 403, {
+            'X-GitHub-SSO': 'required; url=https://github.com/orgs/some-org/sso',
+          }),
+        expected: { status: 403, errorCode: ErrorCode.GITHUB_SSO_REQUIRED },
+      },
+      {
+        name: '그 밖의 접근 거부(403)',
+        response: () => jsonResponse({ message: 'Forbidden' }, 403),
+        expected: { status: 403, errorCode: ErrorCode.GITHUB_REPOSITORY_NOT_ACCESSIBLE },
+      },
+      {
+        name: '없거나 접근 권한 없는 private 저장소(404)',
+        response: () => jsonResponse({ message: 'Not Found' }, 404),
+        expected: { status: 404, errorCode: ErrorCode.GITHUB_REPOSITORY_NOT_ACCESSIBLE },
+      },
+      {
+        name: 'rate limit(403 + remaining 0)',
+        response: () =>
+          jsonResponse({ message: 'API rate limit exceeded' }, 403, { 'X-RateLimit-Remaining': '0' }),
+        expected: { status: 429, errorCode: ErrorCode.GITHUB_API_ERROR },
+      },
+      {
+        name: 'GitHub 서버 오류(500)',
+        response: () => jsonResponse({ message: 'Server Error' }, 500),
+        expected: { status: 502, errorCode: ErrorCode.GITHUB_API_ERROR },
+      },
+    ])('$name → $expected.status $expected.errorCode, DB는 수정하지 않는다', async ({ response, expected }) => {
+      fetchMock.mockResolvedValue(response());
+
+      await expect(httpErrorOf(connect(VALID_NAME))).resolves.toEqual(expected);
+      expect(prisma.project.update).not.toHaveBeenCalled();
+    });
+
+    it('GitHub에 연결하지 못하면 502 GITHUB_API_ERROR이며 DB는 수정하지 않는다', async () => {
+      fetchMock.mockRejectedValue(new TypeError('fetch failed'));
+
+      await expect(httpErrorOf(connect(VALID_NAME))).resolves.toEqual({
+        status: 502,
+        errorCode: ErrorCode.GITHUB_API_ERROR,
+      });
+      expect(prisma.project.update).not.toHaveBeenCalled();
+    });
+
+    it('저장소 연결용 오류 세분화는 기존 issues 조회 응답을 바꾸지 않는다', async () => {
+      fetchMock.mockResolvedValue(jsonResponse({ message: 'Bad credentials' }, 401));
+
+      await expect(httpErrorOf(service.listIssues('project-1', 'user-1'))).resolves.toEqual({
+        status: 403,
+        errorCode: ErrorCode.GITHUB_API_ERROR,
+      });
+    });
+  });
+});
