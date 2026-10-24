@@ -2,7 +2,7 @@ import { buildTaskTree } from "@/lib/task-tree";
 import { mockMembers, type UserSummary } from "@/lib/domains/member";
 
 /**
- * Task 타입은 팀원 A의 Task API(backend docs/api-tasks.md, 5주차) 응답을 그대로 따른다.
+ * Task 타입은 팀원 A의 Task API(docs/api/api-tasks.md, 5주차) 응답을 그대로 따른다.
  * 화면 문구(미시작·진행 중·완료)는 TASK_STATUS_LABEL로만 바꿔 보여주고, 데이터는 서버 enum을 쓴다.
  */
 export type TaskStatus = "NOT_STARTED" | "IN_PROGRESS" | "DONE";
@@ -16,7 +16,7 @@ export const TASK_STATUS_LABEL: Record<TaskStatus, string> = {
 };
 
 /**
- * 서버가 허용하는 상태 전이(docs/api-tasks.md "허용하는 전이" 표).
+ * 서버가 허용하는 상태 전이(docs/api/api-tasks.md "허용하는 전이" 표).
  * DONE → NOT_STARTED는 진행 이력을 왜곡하므로 막혀 있고, 다시 열 때는 IN_PROGRESS로 간다.
  * 화면은 이 표에 없는 선택지를 처음부터 보여주지 않는다(누르고 나서 400을 받지 않도록).
  */

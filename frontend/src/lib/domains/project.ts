@@ -5,7 +5,7 @@ import { calcProgress } from "@/lib/task-tree";
 export type ProjectVisibility = "PUBLIC" | "PRIVATE";
 
 /**
- * 팀원 A의 프로젝트 API(backend docs/api-projects.md) 응답 형태.
+ * 팀원 A의 프로젝트 API(docs/api/api-projects.md) 응답 형태.
  * 목록·상세·생성 응답에는 myRole·memberCount가 붙지만, 수정(PATCH) 응답에는 없으므로
  * 화면은 수정 응답을 기존 값에 덮어써서 쓴다.
  */

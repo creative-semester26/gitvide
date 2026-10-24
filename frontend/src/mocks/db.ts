@@ -34,7 +34,7 @@ import {
  * 새로고침하면 초기 mock 데이터로 리셋된다 — 데모/개발 환경이므로 의도된 동작.
  *
  * 모든 도메인 타입은 src/lib/domains/*.ts의 것을 그대로 재사용한다. 응답 형태가
- * 백엔드와 확정되면(docs/api-requirements-frontend.md) 이 파일과 handlers.ts만
+ * 백엔드와 확정되면(docs/api/api-requirements-frontend.md) 이 파일과 handlers.ts만
  * 고치면 되도록, 컴포넌트는 항상 handlers.ts가 내려주는 JSON만 알면 된다.
  */
 
@@ -302,7 +302,7 @@ export const db = {
      * GET /api/projects/{id}/progress 응답.
      * 전체 진행률은 완료된 리프 Task 비율이고, Task별 진행률은 리프는 0/100,
      * 상위 Task는 하위 리프 평균이다. 가중치('진행 중'을 0.5로 셀지 등)는 아직
-     * 팀원 B와 확정되지 않았다 — docs/api-requirements-frontend.md 2-1.
+     * 팀원 B와 확정되지 않았다 — docs/api/api-requirements-frontend.md 2-1.
      */
     progress(projectId: string) {
       const tree = buildTaskTree(ensureProjectTasks(projectId));

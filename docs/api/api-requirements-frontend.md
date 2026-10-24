@@ -309,7 +309,7 @@
 
 ## 9. 5주차 확정 결과 — Task API 연동 · 권한 · 팀원 현황
 
-팀원 A의 Task API(backend `docs/api-tasks.md`, PR #3·#4, main `33fe1de`)를 기준으로 프론트를 전환하고,
+팀원 A의 Task API(`docs/api/api-tasks.md`, PR #3·#4, main `33fe1de`)를 기준으로 프론트를 전환하고,
 로컬에 실제 백엔드를 띄워 화면 흐름을 확인했다. 8-4의 팀원 A 이월 항목은 이 절로 모두 정리된다.
 
 ### 9-1. Task 계약 (프론트 반영 완료)
@@ -357,8 +357,8 @@ GitHub OAuth 화면만 건너뛰고(서버와 같은 방식으로 Refresh 토큰
 
 ## 10. 6주차 확정 결과 — GitHub 연동 API · 에러코드 31개 · 로그아웃
 
-팀원 B의 GitHub 연동(backend PR #5·#7, `docs/api-github.md`)과 팀원 A의 로그아웃·에러코드 확정(PR #6,
-`docs/error-codes.md`)을 기준으로, 3주차 명세에 맞춰 두었던 프론트 가정을 대조하고 서비스·타입·목 API를 전환했다.
+팀원 B의 GitHub 연동(backend PR #5·#7, `docs/api/api-github.md`)과 팀원 A의 로그아웃·에러코드 확정(PR #6,
+`docs/api/error-codes.md`)을 기준으로, 3주차 명세에 맞춰 두었던 프론트 가정을 대조하고 서비스·타입·목 API를 전환했다.
 기준 커밋은 backend main `7b4f08a`.
 
 ### 10-1. GitHub 계약 (프론트 반영 완료)
@@ -402,5 +402,5 @@ GitHub 데이터는 팀 저장소 `creative-semester26/backend`(실제 PR 7건)�
 ### 10-5. 전달 사항
 
 - **팀원 B**: Issue/PR 응답에 `createdAt`·`updatedAt`(PR은 `mergedAt`)을 추가해 주면 Dashboard 최근 활동을 "최근 갱신순"으로 바꿀 수 있다(지금은 번호순). 매핑 API는 3주차 명세 형태(`POST /tasks/:taskId/github-links`, `GET /projects/:id/github-links`, 해제)를 유지하면 프론트 수정 없이 연결된다.
-- **팀원 A**: 로그아웃 문서(`handoff-week3-auth.md`)에 "프론트는 `credentials: 'include'`로 호출해야 한다"를 한 줄 추가하면 같은 실수를 막을 수 있다. 6주차 PR에서 정리해 준 에러코드 문서(`docs/error-codes.md`)는 프론트 대응표와 테스트로 맞췄다.
+- **팀원 A**: 로그아웃 문서(`handoff-week3-auth.md`)에 "프론트는 `credentials: 'include'`로 호출해야 한다"를 한 줄 추가하면 같은 실수를 막을 수 있다. 6주차 PR에서 정리해 준 에러코드 문서(`docs/api/error-codes.md`)는 프론트 대응표와 테스트로 맞췄다.
 - **팀원 D**: GitHub 연결·Issue/PR 화면을 새 타입에 맞추는 데 필요한 부분만 고쳤다(설명·언어·별·라벨·날짜 제거, 담당자 배열, 연결 상태 판단, MEMBER 안내, 매핑 준비 중). 연결 화면의 "GitHub 계정 연동됨" 문구는 실제 연동 여부(`/users/me`의 `githubConnected`)와 무관하게 고정되어 있어 7주차 실 API 재검증 때 함께 봐 주면 좋겠다.

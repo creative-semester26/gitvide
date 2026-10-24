@@ -142,7 +142,7 @@ export const handlers = [
       if (body.name !== undefined) patch.name = body.name.trim();
       if (body.description !== undefined) patch.description = body.description.trim();
       // 서버는 PATCH로 받은 저장소 이름을 형식만 검사한다. 연결은 PUT .../github/repository를,
-      // PATCH는 연결 해제(null)에만 쓴다(backend docs/api-github.md "알려진 한계").
+      // PATCH는 연결 해제(null)에만 쓴다(docs/api/api-github.md "알려진 한계").
       if (body.repositoryFullName !== undefined) {
         const name = body.repositoryFullName?.trim() ?? null;
         if (name !== null && !REPOSITORY_FULL_NAME.test(name)) {
@@ -176,7 +176,7 @@ export const handlers = [
     return ok(db.projects.progress(projectId));
   }),
 
-  // --- Tasks (팀원 A docs/api-tasks.md, 5주차) ---
+  // --- Tasks (팀원 A docs/api/api-tasks.md, 5주차) ---
   // 규칙(전이 표·하위 완료·깊이·순환·상위 자동 반영)은 db.tasks가 서버와 같게 검사한다.
   http.get("*/api/projects/:id/tasks", ({ params }) => {
     const projectId = params.id as string;
@@ -279,7 +279,7 @@ export const handlers = [
     });
   }),
 
-  // --- GitHub (팀원 B 6주차 구현, backend docs/api-github.md) ---
+  // --- GitHub (팀원 B 6주차 구현, docs/api/api-github.md) ---
   // 연결할 수 있는 저장소 목록. 프로젝트 OWNER·ADMIN만.
   http.get("*/api/projects/:id/github/repos", ({ params }) => {
     return handle(() => {

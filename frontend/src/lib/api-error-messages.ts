@@ -3,7 +3,7 @@ import { ApiError } from "@/lib/api";
 /**
  * 백엔드 ErrorCode(src/common/constants/error-code.ts)를 화면 문구로 옮긴다.
  * 4주차에 백엔드 구현 기준으로 코드 목록을 확정했고, 6주차에 팀원 A가 확정한 31개
- * (backend docs/error-codes.md)에 맞췄다.
+ * (docs/api/error-codes.md)에 맞췄다.
  *
  * 여기 없는 코드는 서버가 내려준 message를 그대로 쓴다. VALIDATION_ERROR처럼 서버 문구가
  * 더 구체적인 코드("프로젝트 이름을 입력해 주세요")는 일부러 넣지 않았다.
@@ -29,7 +29,7 @@ export const API_ERROR_MESSAGES: Record<string, string> = {
   PROJECT_MEMBER_NOT_FOUND: "프로젝트 멤버를 찾을 수 없어요",
   PROJECT_MEMBER_ALREADY_EXISTS: "이미 프로젝트에 참여 중인 사용자예요",
   INVALID_MEMBER_ROLE: "멤버 역할은 관리자 또는 멤버만 지정할 수 있어요",
-  // Task (팀원 A 5주차 docs/api-tasks.md). AI 생성과 직접 추가·이동 모두 같은 깊이 제한을 쓴다.
+  // Task (팀원 A 5주차 docs/api/api-tasks.md). AI 생성과 직접 추가·이동 모두 같은 깊이 제한을 쓴다.
   TASK_NOT_FOUND: "Task를 찾을 수 없어요",
   TASK_TREE_TOO_DEEP: "Task는 최대 5단계까지만 만들 수 있어요",
   TASK_PARENT_INVALID: "그 위치로는 Task를 옮길 수 없어요",
@@ -39,7 +39,7 @@ export const API_ERROR_MESSAGES: Record<string, string> = {
   // AI Task 생성 (팀원 B)
   AI_RATE_LIMIT_EXCEEDED: "AI 호출 한도를 초과했어요. 1분 정도 뒤에 다시 시도해주세요",
   // GitHub 연동 (팀원 B 6주차 구현). 원인별 코드는 저장소 연결에서만 오고,
-  // 목록·Issue·PR 조회 실패는 모두 GITHUB_API_ERROR다(backend docs/api-github.md).
+  // 목록·Issue·PR 조회 실패는 모두 GITHUB_API_ERROR다(docs/api/api-github.md).
   GITHUB_API_ERROR: "GitHub 요청에 실패했어요. 잠시 후 다시 시도해주세요",
   GITHUB_TOKEN_INVALID: "GitHub 연동이 만료되었어요. 다시 로그인해주세요",
   GITHUB_OAUTH_APP_RESTRICTED:

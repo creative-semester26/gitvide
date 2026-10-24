@@ -11,7 +11,7 @@ import type {
 
 /**
  * 프로젝트·멤버·Task 호출을 모아 둔다. 화면이 경로 문자열을 직접 쓰지 않도록 하는 것이 목적이다.
- * 프로젝트·멤버는 팀원 A의 docs/api-projects.md(4주차), Task는 docs/api-tasks.md(5주차) 기준이다.
+ * 프로젝트·멤버는 팀원 A의 docs/api/api-projects.md(4주차), Task는 docs/api/api-tasks.md(5주차) 기준이다.
  */
 
 /** POST /projects/:projectId/tasks. 상태는 서버가 항상 NOT_STARTED로 만든다. */

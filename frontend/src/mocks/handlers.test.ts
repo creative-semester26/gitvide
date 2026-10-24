@@ -372,7 +372,7 @@ describe("Access 토큰 재발급 (목)", () => {
 });
 
 /**
- * 팀원 A의 Task API(backend docs/api-tasks.md, PR #3·#4) 계약. 목 API가 서버와 같은 규칙으로
+ * 팀원 A의 Task API(docs/api/api-tasks.md, PR #3·#4) 계약. 목 API가 서버와 같은 규칙으로
  * 거부해야 화면이 실제 서버에서 처음 보는 오류가 없다.
  */
 describe("Task API (팀원 A 5주차 계약)", () => {

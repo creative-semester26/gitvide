@@ -8,8 +8,16 @@ GitHub를 쓰는 소규모 개발팀을 위한 AI Task 분해 + 진행도 자동
 gitvide/
 ├── frontend/   # Next.js 프론트엔드 (구 creative-semester26/front)
 ├── backend/    # NestJS + Prisma 백엔드 (구 creative-semester26/backend)
-└── shared/     # frontend/backend 공용 코드 (예정)
+├── shared/     # frontend/backend 공용 코드 (예정)
+├── docs/       # 프로젝트 공용 문서
+│   ├── project/   # PRD, 로드맵, 추가 기능 아이디어
+│   ├── api/       # API 명세, 공통 에러코드, 프론트 API 요구사항
+│   └── handoff/   # 팀원 간 연동 안내
+└── materials/  # 보고서·발표용 이미지 (팀원별 member-a~d, 공용 common)
 ```
+
+프론트·백엔드 내부에서만 보는 문서는 각각 `frontend/docs/`(타이포그래피, 와이어프레임),
+`backend/docs/`(아키텍처, ERD)에 둔다.
 
 ## 로컬 실행
 

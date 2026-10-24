@@ -29,7 +29,7 @@ const NO_ASSIGNEE = "__none__";
 
 /**
  * 제목과 담당자만 받는다. 상태는 서버가 생성 시 항상 NOT_STARTED로 두고, 바꿀 때는 전용
- * 상태 API를 써야 해서(팀원 A docs/api-tasks.md) Task Tree 상세 패널에서 따로 바꾼다.
+ * 상태 API를 써야 해서(팀원 A docs/api/api-tasks.md) Task Tree 상세 패널에서 따로 바꾼다.
  * Issue/PR 연결도 Task API의 필드가 아니라 매핑 API라 GitHub Issue/PR 화면에서 한다.
  */
 export type TaskFormValues = {

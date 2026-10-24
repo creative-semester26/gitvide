@@ -2,7 +2,7 @@
  * 서버가 내려주는 ISO 8601 시각을 화면 문구로 바꾼다.
  *
  * 서버에서 "2시간 전" 같은 문자열을 받으면 화면에 오래 머무는 동안 값이 갱신되지 않으므로,
- * 시각은 ISO로 받고 변환은 프론트에서 한다(docs/api-requirements-frontend.md 3).
+ * 시각은 ISO로 받고 변환은 프론트에서 한다(docs/api/api-requirements-frontend.md 3).
  */
 
 const MINUTE = 60 * 1000;

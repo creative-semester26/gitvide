@@ -1,10 +1,10 @@
 /**
- * GitHub 연동 도메인 타입. 팀원 B의 6주차 구현(backend docs/api-github.md, PR #5·#7)을 따른다.
+ * GitHub 연동 도메인 타입. 팀원 B의 6주차 구현(docs/api/api-github.md, PR #5·#7)을 따른다.
  * - Repository: GET /projects/:projectId/github/repos
  * - RepositoryConnection: PUT /projects/:projectId/github/repository
  * - GithubItem: GET .../github/issues, GET .../github/pulls
  *
- * 3주차 명세를 기준으로 만들었던 타입과 달라진 점(6주차 대조, docs/api-requirements-frontend.md 10절):
+ * 3주차 명세를 기준으로 만들었던 타입과 달라진 점(6주차 대조, docs/api/api-requirements-frontend.md 10절):
  * - state는 대문자(OPEN·CLOSED·MERGED)다.
  * - 담당자는 이름 문자열 하나가 아니라 GitHub 계정 배열(assignees)이고, 프로젝트 멤버면 userId가 붙는다.
  * - labels·createdAt·updatedAt이 없다. 그래서 Dashboard 최근 활동은 시각 대신 번호로 정렬한다.

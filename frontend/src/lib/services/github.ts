@@ -12,7 +12,7 @@ import { mergeRecentActivity, DEFAULT_ACTIVITY_LIMIT } from "@/lib/github-activi
 
 /**
  * GitHub 연동 API 호출을 한곳에 모은다. 화면은 경로 문자열을 직접 쓰지 않는다.
- * Repository·Issue·PR은 팀원 B의 6주차 구현(backend docs/api-github.md) 기준이다.
+ * Repository·Issue·PR은 팀원 B의 6주차 구현(docs/api/api-github.md) 기준이다.
  * 매핑·동기화는 아직 서버에 없어(팀원 B 7·9주차) 3주차 명세 기준 목업 경로로 남아 있다.
  *
  * 목록은 모두 GitHub API 첫 페이지(최대 100개)까지만 온다. 페이지 파라미터는 없다.

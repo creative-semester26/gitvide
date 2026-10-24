@@ -1,5 +1,5 @@
 /**
- * 멤버 타입은 팀원 A의 GET /projects/:projectId/members 응답(backend docs/api-projects.md)을
+ * 멤버 타입은 팀원 A의 GET /projects/:projectId/members 응답(docs/api/api-projects.md)을
  * 그대로 따른다. 서버는 역할과 공개 프로필만 내려주고 담당 건수·완료율 같은 진행 지표는 없다.
  * 진행 지표는 프론트가 Task의 assignee로 산출한다(src/lib/member-stats.ts, 5주차 확정).
  */

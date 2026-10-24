@@ -18,11 +18,11 @@ GitHub를 쓰는 소규모 개발팀을 위한 AI Task 분해 + 진행도 자동
 - `tasks` — Task Tree CRUD/상태 관리 (팀원 A ↔ 팀원 B 경계: 진행률 계산·Issue 매핑 로직은 팀원 B)
 - `github-link` — Task/Project ↔ GitHub Issue/PR 매핑 데이터 저장
 
-프로젝트 CRUD, 멤버 관리, 권한별 호출 방법은 [프로젝트 관리 API 문서](docs/api-projects.md)를 참고합니다.
+프로젝트 CRUD, 멤버 관리, 권한별 호출 방법은 [프로젝트 관리 API 문서](../docs/api/api-projects.md)를 참고합니다.
 
-Task CRUD, 상태 전이 규칙은 [Task 관리 API 문서](docs/api-tasks.md)를 참고합니다.
+Task CRUD, 상태 전이 규칙은 [Task 관리 API 문서](../docs/api/api-tasks.md)를 참고합니다.
 
-전체 에러 코드와 프론트 처리 방법은 [공통 에러 코드 문서](docs/error-codes.md)를 참고합니다.
+전체 에러 코드와 프론트 처리 방법은 [공통 에러 코드 문서](../docs/api/error-codes.md)를 참고합니다.
 
 자세한 엔터티/관계는 [docs/erd.md](docs/erd.md), 모듈 간 흐름은 [docs/architecture.md](docs/architecture.md) 참고.
 
@@ -62,7 +62,7 @@ node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
 ## 인증
 
 GitHub OAuth 로그인과 토큰 정책은 [docs/architecture.md](docs/architecture.md),
-프론트엔드/팀원 연동 방법은 [docs/handoff-week3-auth.md](docs/handoff-week3-auth.md) 참고.
+프론트엔드/팀원 연동 방법은 [docs/handoff/handoff-week3-auth.md](../docs/handoff/handoff-week3-auth.md) 참고.
 
 ## 공통 API 응답 형식
 

@@ -1,6 +1,6 @@
 /**
  * MSW 핸들러가 감싸는 공통 응답 형식({ success, data, message })을 파싱하는 fetch 래퍼.
- * docs/api-requirements-frontend.md 4-1 참고. 실제 백엔드도 같은 형식을 따르기로
+ * docs/api/api-requirements-frontend.md 4-1 참고. 실제 백엔드도 같은 형식을 따르기로
  * 협의되었으므로, 나중에 MSW를 걷어내도 이 래퍼는 그대로 재사용한다.
  *
  * 실패 응답은 팀원 A가 정의한 { success: false, errorCode, message } 형식이다.

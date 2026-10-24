@@ -271,7 +271,7 @@ describe("Access 토큰 재발급", () => {
 /**
  * 백엔드 ErrorCode enum(backend/src/common/constants/error-code.ts, 6주차 main 7b4f08a 기준 —
  * 팀원 A의 공통 에러 코드 확정 PR #6, 팀원 B의 GitHub 연동 PR #5·#7 병합 후, 31개).
- * 백엔드에 코드가 추가되면 이 목록도 함께 갱신한다(backend docs/error-codes.md와 같은 목록).
+ * 백엔드에 코드가 추가되면 이 목록도 함께 갱신한다(docs/api/error-codes.md와 같은 목록).
  */
 const BACKEND_ERROR_CODES = [
   "VALIDATION_ERROR",

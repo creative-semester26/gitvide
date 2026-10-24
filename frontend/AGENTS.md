@@ -13,7 +13,37 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 GitHub를 쓰는 소규모 개발팀을 위한 AI Task 분해 + 진행도 자동화 Dashboard.
 세종창의학기제 팀 프로젝트로, 팀원 A(Backend·인증/프로젝트 관리), B(Backend·GitHub 연동/AI/진행률),
 C(Frontend·Dashboard 및 핵심 화면), D(Frontend·UI/UX 및 GitHub 연동 화면) 4인이 역할을 나눠 개발한다.
-프로젝트 전체 배경·목표·역할 분담은 `docs/prd.md`, 주차별 계획은 `docs/roadmap.md` 참고.
+프로젝트 전체 배경·목표·역할 분담은 루트 `../docs/project/prd.md`, 주차별 계획은 `../docs/project/roadmap.md` 참고.
+
+이 디렉터리는 모노레포(`gitvide/`)의 `frontend/`다. 형제 디렉터리로 `backend/`(NestJS)와 `shared/`가 있다.
+
+## 명령어
+
+- `npm run dev` — 개발 서버(기본 목 API 모드). 실제 백엔드에 붙이려면 `.env.example` 참고:
+  백엔드를 `PORT=4000`으로 띄우고 `NEXT_PUBLIC_API_BASE_URL=http://localhost:4000` 설정
+- `npm run build` — 빌드 + 타입체크 (변경 후 검증 기준)
+- `npm run lint` — ESLint
+- `npm test` — Vitest 전체 1회 실행 (jsdom, `src/**/*.test.{ts,tsx}`, 테스트는 대상 파일 옆에 둔다)
+- 단일 파일: `npx vitest run src/lib/task-tree.test.ts` / 이름으로: `npx vitest run -t "테스트 이름"` / 워치: `npx vitest`
+
+## 요청·인증 흐름 (여러 파일에 걸친 구조)
+
+- 화면 → `src/lib/services/*` → `src/lib/api.ts`의 `apiGet/apiPost/...` 순서로만 호출한다. 경로는 항상
+  목 API 기준(`/api/projects/...`)으로 쓰고, 실제 백엔드 모드에서는 `resolveApiUrl`이 `/api` 접두사를 떼고
+  base URL을 붙인다. 화면·서비스 코드는 모드를 몰라도 된다.
+- 응답은 공통 형식 `{ success, data, message }` / 실패 시 `{ success: false, errorCode, message }`.
+  실패는 `ApiError`(`code`, `status`)로 던지고 화면은 `err.is("TOKEN_EXPIRED")`처럼 분기한다.
+  사용자용 문구는 `src/lib/api-error-messages.ts`.
+- Access 토큰은 메모리에만 둔다. `TOKEN_EXPIRED`/`TOKEN_MISSING`이면 Refresh 쿠키로 한 번 재발급 후
+  재시도하며, 동시 재발급은 하나의 Promise를 공유한다(서버가 Refresh 토큰을 회전시키므로 필수).
+- 목 API 모드: `src/instrumentation-client.ts`가 MSW 워커를 시작하고, `apiFetch`는 매 요청 전
+  `ensureWorkerStarted()`를 await 한다. 목 DB(`src/mocks/db.ts`)는 새로고침하면 초기화되며,
+  로그인 여부는 `src/lib/session.ts`(sessionStorage)로 판단한다. 실제 모드는 토큰 기준(`authApi.ensureSignedIn`).
+- `AuthGuard`는 하이드레이션 불일치를 피하려고 첫 렌더를 항상 "확인 중"으로 그린다. 브라우저 저장소를
+  첫 렌더에서 바로 읽지 않는다.
+- 역할별 버튼 노출은 `src/lib/permissions.ts`(백엔드 권한 표를 그대로 옮김). 화면은 숨기기만 하고 최종 판단은 서버(403)가 한다.
+- API를 추가·변경할 때는 `services/` + `mocks/handlers.ts`·`db.ts` + `mocks/handlers.test.ts`를 함께 맞추고,
+  프론트가 기대하는 계약은 루트 `../docs/api/api-requirements-frontend.md`에 반영한다.
 
 ## 기술 스택
 
@@ -46,14 +76,15 @@ C(Frontend·Dashboard 및 핵심 화면), D(Frontend·UI/UX 및 GitHub 연동 �
 - `src/lib/domains/` — 도메인 타입과 목 데이터. `src/lib/services/` — API 호출 서비스 계층(화면은 이 계층만 부른다)
 - `src/lib/api.ts` — 공통 API 계층(토큰·재발급·에러). `src/lib/task-tree.ts` — Task 트리 변환/집계 순수 함수
 - `src/mocks/` — MSW 핸들러와 인메모리 목 DB
-- `docs/` — PRD, 로드맵, 와이어프레임, 발표 템플릿
+- `docs/` — 프론트 전용 문서(타이포그래피, 와이어프레임). 프로젝트 공용 문서(PRD·로드맵·API 명세·에러코드)는 루트 `../docs/`,
+  발표·보고서 이미지는 루트 `../materials/`(팀원별 `member-a`~`member-d`, 공용 `common`)에 둔다
 
-## docs/ 최신화 규칙
+## 공용 문서 최신화 규칙
 
-- **`docs/prd.md`, `docs/roadmap.md`는 살아있는 문서다.** 스코프·역할 분담·우선순위·주차별 계획이
+- **`../docs/project/prd.md`, `../docs/project/roadmap.md`는 살아있는 문서다.** 스코프·역할 분담·우선순위·주차별 계획이
   바뀌면 코드 작업과 별개로 반드시 함께 갱신한다. 특히 다음 상황에서는 갱신 여부를 사용자에게 확인한다.
-  - MVP/Plus 범위가 바뀌거나 담당 역할이 재조정될 때 → `docs/prd.md`
-  - 특정 주차의 계획·완료 여부가 실제와 달라졌을 때 → `docs/roadmap.md`
+  - MVP/Plus 범위가 바뀌거나 담당 역할이 재조정될 때 → `../docs/project/prd.md`
+  - 특정 주차의 계획·완료 여부가 실제와 달라졌을 때 → `../docs/project/roadmap.md`
 - 오래된 정보를 그대로 두고 새 기능을 코드에만 반영하지 않는다. 문서와 코드가 어긋나면 신뢰할 수 없는
   문서가 된다.
 
