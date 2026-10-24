@@ -181,30 +181,99 @@ function checkNewBranch(name) {
 
 const RISKY_GIT = /\bgit\b[\s\S]*\b(push|commit|merge|checkout|switch|branch|worktree)\b/;
 
-// heredoc 본문(<<EOF ... EOF)은 명령이 아니라 데이터(커밋 메시지, 파일 내용)이므로 검사에서 뺀다.
-// 그대로 두면 커밋 메시지에 "git push -f"라는 글자만 있어도 막힌다.
-function stripHeredocs(command) {
+// 받은 입력을 실행하지 않고 데이터로만 쓰는 명령. 이 명령이 받는 heredoc 본문만 검사에서 뺀다.
+const DATA_CONSUMERS = new Set(["git", "cat", "tee"]);
+// 문자열이나 입력을 명령으로 실행하는 것들. 이것들이 명령으로 쓰이면 내용을 해석할 수 없다.
+const EXECUTORS = new Set(["sh", "bash", "zsh", "dash", "ksh", "eval", "source", ".", "xargs"]);
+
+// 한 줄에서 셸이 실제로 heredoc으로 해석하는 << 위치를 찾는다.
+// 작은따옴표·큰따옴표 안의 <<는 글자일 뿐이지만, 큰따옴표 안이라도 $(...) 안에서는 heredoc이 된다
+// (git commit -m "$(cat <<'EOF' ... )" 형태). <<<(here-string)는 heredoc이 아니다.
+function findHeredoc(line) {
+  const stack = [];
+  for (let i = 0; i < line.length; i++) {
+    const top = stack[stack.length - 1];
+    const ch = line[i];
+    if (top === "'") {
+      if (ch === "'") stack.pop();
+      continue;
+    }
+    if (ch === "\\") {
+      i++;
+      continue;
+    }
+    if (top === '"') {
+      if (ch === '"') stack.pop();
+      else if (ch === "$" && line[i + 1] === "(") {
+        stack.push("$(");
+        i++;
+      }
+      continue;
+    }
+    if (ch === "'" || ch === '"') stack.push(ch);
+    else if (ch === "$" && line[i + 1] === "(") {
+      stack.push("$(");
+      i++;
+    } else if (ch === "(" && top === "$(") stack.push("(");
+    else if (ch === ")" && (top === "$(" || top === "(")) stack.pop();
+    else if (ch === "<" && line[i + 1] === "<" && line[i + 2] !== "<" && line[i - 1] !== "<") {
+      const m = line.slice(i + 2).match(/^-?\s*(['"]?)([A-Za-z_][A-Za-z0-9_]*)\1/);
+      if (!m) return null;
+      const before = line.slice(0, i).split(/&&|\|\||;|\||\$\(|\(/).pop().trim();
+      const consumer = path.basename(before.split(/\s+/)[0] || "");
+      const after = line.slice(i + 2 + m[0].length);
+      return { delim: m[2], consumer, pipedOn: /\|/.test(after) };
+    }
+  }
+  return null;
+}
+
+// heredoc 본문은 데이터(커밋 메시지, 파일 내용)일 때만 검사에서 뺀다. 그대로 두면 커밋 메시지에
+// "git push -f"라는 글자만 있어도 막힌다. 셸이 받거나(bash <<EOF) 다른 명령으로 넘기면(cat <<EOF | sh)
+// 본문이 실제 명령이므로 그대로 두고, 끝 표시를 못 찾아도 그대로 둬서 전체를 검사한다.
+function stripDataHeredocs(command) {
   const lines = command.split("\n");
   const out = [];
   for (let i = 0; i < lines.length; i++) {
     out.push(lines[i]);
-    const m = lines[i].match(/<<-?\s*(['"]?)([A-Za-z_][A-Za-z0-9_]*)\1/);
-    if (!m) continue;
-    const end = lines.findIndex((l, j) => j > i && l.trim() === m[2]);
-    if (end === -1) break; // 끝 표시가 없으면 나머지 전체가 본문
+    const h = findHeredoc(lines[i]);
+    if (!h || !DATA_CONSUMERS.has(h.consumer) || h.pipedOn) continue;
+    const end = lines.findIndex((l, j) => j > i && l.trim() === h.delim);
+    if (end === -1) continue;
     i = end;
   }
   return out.join("\n");
 }
 
+// $(...)와 백틱 안쪽 내용을 꺼낸다.
+function substitutions(command) {
+  const inner = [];
+  for (let i = command.indexOf("$("); i !== -1; i = command.indexOf("$(", i + 2)) {
+    let depth = 0;
+    for (let j = i + 1; j < command.length; j++) {
+      if (command[j] === "(") depth++;
+      else if (command[j] === ")" && --depth === 0) {
+        inner.push(command.slice(i + 2, j));
+        break;
+      }
+    }
+  }
+  for (const m of command.matchAll(/`([^`]*)`/g)) inner.push(m[1]);
+  return inner;
+}
+
 function checkBash(input) {
   const rawCommand = input.tool_input?.command;
   if (!rawCommand) return;
-  const command = stripHeredocs(rawCommand);
+  const command = stripDataHeredocs(rawCommand);
 
-  // $(...)·백틱·eval·sh -c 안의 명령은 안전하게 해석할 수 없으므로, 위험한 git 명령이 들어 있으면 막는다.
-  if (/\$\(|`|\beval\b|\b(ba|z)?sh\s+-c\b/.test(command) && RISKY_GIT.test(command)) {
-    block("명령 치환·eval·sh -c 안의 git 명령은 검사할 수 없다. 단순한 git 명령으로 나눠서 실행한다.");
+  // 명령 치환 안쪽, 또는 셸·eval·xargs가 실행할 내용은 토큰 단위로 해석할 수 없으므로,
+  // 위험한 git 명령이 들어 있으면 막는다(fail closed).
+  const unparseable =
+    substitutions(command).some((s) => RISKY_GIT.test(s)) ||
+    (segments(command).some((seg) => EXECUTORS.has(path.basename(seg[0]))) && RISKY_GIT.test(command));
+  if (unparseable) {
+    block("명령 치환·eval·셸 실행 안의 git 명령은 검사할 수 없다. 단순한 git 명령으로 나눠서 실행한다.");
   }
 
   for (const seg of segments(command)) {
