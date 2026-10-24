@@ -103,6 +103,9 @@ Conventional Commits 접두어 + 한국어로 쓴다.
 
 ## 7. 환경
 
+- AI 에이전트(Claude Code 등)는 **저장소 루트, `frontend/`, `backend/` 중 한 곳에서 실행**한다.
+  Claude Code는 실행한 폴더의 `.claude/settings.json`만 읽어서, 그 밖의 폴더(`docs/`, `materials/` 등)에서
+  실행하면 브랜치 보호 훅이 걸리지 않는다.
 - Node 버전은 루트 `.nvmrc`를 따른다 (`nvm use`).
 - 줄바꿈은 루트 `.gitattributes`에서 LF로 통일한다. Windows에서도 따로 설정할 필요 없다.
 - `.env`, `.env.local`은 커밋하지 않는다. 새 환경변수는 `.env.example`에 추가한다.

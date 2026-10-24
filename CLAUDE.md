@@ -4,3 +4,4 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 @AGENTS.md
 @CONTRIBUTING.md
+@materials/README.md
