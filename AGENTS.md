@@ -1,0 +1,39 @@
+# GitVide
+
+GitHub를 쓰는 소규모 개발팀을 위한 AI Task 분해 + 진행도 자동화 Dashboard.
+세종창의학기제 팀 프로젝트로, 팀원 A~D 4인이 역할을 나눠 개발하는 모노레포다.
+
+- `frontend/` — Next.js 프론트엔드. 작업 전 [frontend/AGENTS.md](frontend/AGENTS.md)를 읽는다.
+- `backend/` — NestJS + Prisma 백엔드. 실행·구조는 [backend/README.md](backend/README.md) 참고.
+- `shared/` — frontend/backend 공용 코드 자리(예정). 문서는 넣지 않는다.
+- `docs/` — 프로젝트 공용 문서. `materials/` — 보고서·발표용 이미지.
+
+## 협업 규칙
+
+**작업을 시작하기 전에 [CONTRIBUTING.md](CONTRIBUTING.md)를 읽고 따른다.**
+브랜치, 작업 시작 전 동기화, 병합 절차, 커밋 메시지 형식, 충돌 주의 파일, 문서 위치가 정리되어 있다.
+
+## 에이전트 규칙
+
+- **작업 브랜치를 먼저 확인한다.** 파일을 고치기 전에 `git branch --show-current`로 현재 브랜치가
+  `member-a`~`member-d`(또는 그 뒤에 `-작업명`)인지 확인한다. `main`, `develop` 등 다른 브랜치라면 고치지 말고
+  사용자에게 어느 팀원 브랜치에서 작업할지 묻는다.
+- **오랜만에 시작하는 작업이면** CONTRIBUTING.md 2번 절차(fetch → develop pull → 내 브랜치에 merge)를
+  먼저 제안한다. 원격 상태를 바꾸는 명령은 사용자 확인 후 실행한다.
+- **커밋·푸시·병합은 사용자가 명시적으로 요청할 때만 한다.** 메시지는 CONTRIBUTING.md 4번 형식을 따른다.
+- 강제 푸시, `--no-verify`, 다른 팀원 브랜치 수정은 하지 않는다.
+- `.env`, `.env.local`은 읽거나 고치지 않는다. 필요한 값은 `.env.example`과 사용자에게 확인한다.
+- 범위·역할·주차 계획이 바뀌는 작업이면 `docs/project/prd.md`, `docs/project/roadmap.md` 갱신 여부를
+  사용자에게 확인한다. API를 바꾸면 `docs/api/` 명세도 함께 고친다.
+- 변경 후에는 바뀐 패키지에서 검증한다 — frontend: `npm run build`·`npm test`·`npm run lint`, backend: `npm test`.
+
+## 하네스
+
+`.claude/hooks/guard.mjs`와 설정 파일이 Claude Code에서 아래를 강제한다. Claude Code는 실행한 폴더의
+`.claude/settings.json`만 읽으므로, 루트·`frontend/`·`backend/`에 같은 내용의 설정을 두고 훅 스크립트는
+루트 것 하나를 함께 쓴다. 규칙을 바꾸면 CONTRIBUTING.md, 이 파일, 훅 스크립트, 설정 3곳을 함께 고친다.
+
+- `member-a`~`member-d`로 시작하지 않는 브랜치(`main`, `develop` 포함)에서 파일 편집 차단
+- 규칙에 맞지 않는 이름의 브랜치 생성, 강제 푸시, `--no-verify` 차단
+- `git commit`, `git push`, `git merge`는 실행 전에 매번 사용자 확인
+- `.env`, `.env.local` 읽기·수정 차단

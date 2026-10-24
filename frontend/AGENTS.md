@@ -16,6 +16,8 @@ C(Frontend·Dashboard 및 핵심 화면), D(Frontend·UI/UX 및 GitHub 연동 �
 프로젝트 전체 배경·목표·역할 분담은 루트 `../docs/project/prd.md`, 주차별 계획은 `../docs/project/roadmap.md` 참고.
 
 이 디렉터리는 모노레포(`gitvide/`)의 `frontend/`다. 형제 디렉터리로 `backend/`(NestJS)와 `shared/`가 있다.
+브랜치·커밋·병합·문서 최신화 같은 공통 규칙은 루트 `../AGENTS.md`와 `../CONTRIBUTING.md`를 따른다.
+이 파일에는 프론트엔드에만 해당하는 내용만 둔다.
 
 ## 명령어
 
@@ -79,18 +81,9 @@ C(Frontend·Dashboard 및 핵심 화면), D(Frontend·UI/UX 및 GitHub 연동 �
 - `docs/` — 프론트 전용 문서(타이포그래피, 와이어프레임). 프로젝트 공용 문서(PRD·로드맵·API 명세·에러코드)는 루트 `../docs/`,
   발표·보고서 이미지는 루트 `../materials/`(팀원별 `member-a`~`member-d`, 공용 `common`)에 둔다
 
-## 공용 문서 최신화 규칙
-
-- **`../docs/project/prd.md`, `../docs/project/roadmap.md`는 살아있는 문서다.** 스코프·역할 분담·우선순위·주차별 계획이
-  바뀌면 코드 작업과 별개로 반드시 함께 갱신한다. 특히 다음 상황에서는 갱신 여부를 사용자에게 확인한다.
-  - MVP/Plus 범위가 바뀌거나 담당 역할이 재조정될 때 → `../docs/project/prd.md`
-  - 특정 주차의 계획·완료 여부가 실제와 달라졌을 때 → `../docs/project/roadmap.md`
-- 오래된 정보를 그대로 두고 새 기능을 코드에만 반영하지 않는다. 문서와 코드가 어긋나면 신뢰할 수 없는
-  문서가 된다.
-
 ## 작업 규약
 
-- AI 에이전트는 git 커밋 및 푸시를 임의로 진행하지 않는다. 커밋/푸시는 반드시 사용자의 명시적 요청이 있을 때만 수행한다.
+- 커밋·푸시, PRD·로드맵 최신화 규칙은 루트 `../AGENTS.md`를 따른다.
 - 새 shadcn 컴포넌트를 추가할 때는 `npx shadcn@latest add <name>`을 쓰고, 설치된 API가 일반 shadcn
   문서와 다를 수 있으니 실제 생성된 파일을 확인한 뒤 사용한다(위 `Button` 사례 참고).
 - 변경 후에는 `npm run build`(타입체크 포함)로 검증한다.

@@ -19,6 +19,11 @@ gitvide/
 프론트·백엔드 내부에서만 보는 문서는 각각 `frontend/docs/`(타이포그래피, 와이어프레임),
 `backend/docs/`(아키텍처, ERD)에 둔다.
 
+## 협업 규칙
+
+브랜치(`develop`, `member-a`~`member-d`), 작업 시작 전 동기화, 병합 절차, 커밋 메시지 형식은
+[CONTRIBUTING.md](CONTRIBUTING.md)를 따른다. AI 에이전트용 규칙은 [AGENTS.md](AGENTS.md)에 있다.
+
 ## 로컬 실행
 
 ### Backend
