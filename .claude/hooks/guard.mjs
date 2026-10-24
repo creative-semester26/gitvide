@@ -217,12 +217,19 @@ function findHeredoc(line) {
     } else if (ch === "(" && top === "$(") stack.push("(");
     else if (ch === ")" && (top === "$(" || top === "(")) stack.pop();
     else if (ch === "<" && line[i + 1] === "<" && line[i + 2] !== "<" && line[i - 1] !== "<") {
-      const m = line.slice(i + 2).match(/^-?\s*(['"]?)([A-Za-z_][A-Za-z0-9_]*)\1/);
-      if (!m) return null;
+      // 끝 표시는 셸처럼 공백이나 ;&|<>() 전까지를 한 단어로 읽고 따옴표만 걷어낸다.
+      // 예: <<E-OF의 끝 표시는 "E"가 아니라 "E-OF"다. 이상한 글자가 남으면 판단하지 않는다(null).
+      const rest = line.slice(i + 2);
+      const dash = rest.startsWith("-");
+      const wm = rest.slice(dash ? 1 : 0).match(/^\s*([^\s;&|<>()]+)/);
+      if (!wm) return null;
+      const delim = wm[1].replace(/['"]/g, "");
+      if (!/^[A-Za-z0-9_.-]+$/.test(delim)) return null;
       const before = line.slice(0, i).split(/&&|\|\||;|\||\$\(|\(/).pop().trim();
       const consumer = path.basename(before.split(/\s+/)[0] || "");
-      const after = line.slice(i + 2 + m[0].length);
-      return { delim: m[2], consumer, pipedOn: /\|/.test(after) };
+      // | 로 넘기거나 <( >( 프로세스 치환이 있는 줄은 본문이 실행될 수 있다.
+      const risky = /\|/.test(rest) || /[<>]\(/.test(line);
+      return { delim, dash, consumer, risky };
     }
   }
   return null;
@@ -237,8 +244,9 @@ function stripDataHeredocs(command) {
   for (let i = 0; i < lines.length; i++) {
     out.push(lines[i]);
     const h = findHeredoc(lines[i]);
-    if (!h || !DATA_CONSUMERS.has(h.consumer) || h.pipedOn) continue;
-    const end = lines.findIndex((l, j) => j > i && l.trim() === h.delim);
+    if (!h || !DATA_CONSUMERS.has(h.consumer) || h.risky) continue;
+    // 셸은 끝 표시와 정확히 같은 줄에서만 본문을 끝낸다(<<-이면 앞쪽 탭만 무시).
+    const end = lines.findIndex((l, j) => j > i && (h.dash ? l.replace(/^\t+/, "") : l) === h.delim);
     if (end === -1) continue;
     i = end;
   }
@@ -269,9 +277,15 @@ function checkBash(input) {
 
   // 명령 치환 안쪽, 또는 셸·eval·xargs가 실행할 내용은 토큰 단위로 해석할 수 없으므로,
   // 위험한 git 명령이 들어 있으면 막는다(fail closed).
+  // 실행기가 있으면 데이터 heredoc도 실행될 수 있으므로(eval "$(cat <<EOF ...)"), heredoc을 빼기 전의
+  // 원래 명령 전체를 본다. 실행기는 첫 단어만이 아니라 모든 단어에서 찾는다(env bash -c, sudo sh -c,
+  // >(bash)). heredoc을 뺀 명령의 토큰으로 찾으므로, 따옴표로 묶인 커밋 메시지 속 "bash" 같은 단어나
+  // heredoc 본문 속 단어는 실행기로 오인하지 않는다.
+  const executorPresent = segments(command).some((seg) =>
+    seg.some((w) => EXECUTORS.has(path.basename(w.replace(/^[<>$]?\(+/, "").replace(/\)+$/, ""))))
+  );
   const unparseable =
-    substitutions(command).some((s) => RISKY_GIT.test(s)) ||
-    (segments(command).some((seg) => EXECUTORS.has(path.basename(seg[0]))) && RISKY_GIT.test(command));
+    substitutions(command).some((s) => RISKY_GIT.test(s)) || (executorPresent && RISKY_GIT.test(rawCommand));
   if (unparseable) {
     block("명령 치환·eval·셸 실행 안의 git 명령은 검사할 수 없다. 단순한 git 명령으로 나눠서 실행한다.");
   }
