@@ -4,6 +4,9 @@
 // - Bash: 규칙에 맞지 않는 브랜치 이름 생성, 강제 푸시, --no-verify 차단
 // 차단할 때는 exit 2 + stderr로 이유를 알려 에이전트가 사용자에게 전달하게 한다.
 // Windows 팀원도 같은 동작을 하도록 bash가 아니라 Node로 작성했다.
+//
+// 에이전트의 실수를 막는 장치이지 완전한 보안 경계는 아니다. 셸로 파일을 직접 쓰는 경우 등은
+// 편집 검사를 거치지 않는다.
 
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
@@ -28,6 +31,8 @@ function readStdin() {
     process.stdin.on("end", () => resolve(data));
   });
 }
+
+// ---------- 파일 편집 ----------
 
 // 새 파일은 아직 폴더가 없을 수 있으니, 존재하는 가장 가까운 상위 폴더에서 git을 실행한다.
 function existingDir(p) {
@@ -66,13 +71,102 @@ function checkEdit(input, cwd) {
   }
 }
 
-// 명령을 ; && || | 기준으로 나눠 git 명령 단위로 본다.
-function gitSegments(command) {
-  return command
-    .split(/&&|\|\||;|\||\n/)
-    .map((s) => s.trim())
-    .filter((s) => /^git(\s|$)/.test(s) || /\sgit\s/.test(` ${s}`))
-    .map((s) => s.slice(s.indexOf("git")).split(/\s+/));
+// ---------- Bash 명령 ----------
+
+// 따옴표를 인식해 토큰으로 나누고, ; && || | 줄바꿈을 명령 구분자로 돌려준다.
+// 커밋 메시지 안의 "-n" 같은 글자를 옵션으로 오인하지 않기 위해서다.
+function tokenize(command) {
+  const out = [];
+  let cur = "";
+  let has = false;
+  let quote = null;
+  const push = () => {
+    if (has) out.push({ word: cur });
+    cur = "";
+    has = false;
+  };
+  for (let i = 0; i < command.length; i++) {
+    const ch = command[i];
+    if (quote) {
+      if (ch === quote) quote = null;
+      else if (ch === "\\" && quote === '"' && i + 1 < command.length) cur += command[++i];
+      else cur += ch;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      has = true;
+    } else if (ch === "\\" && i + 1 < command.length) {
+      cur += command[++i];
+      has = true;
+    } else if (/\s/.test(ch) && ch !== "\n") {
+      push();
+    } else if (ch === "\n" || ch === ";" || ch === "&" || ch === "|") {
+      push();
+      if ((ch === "&" || ch === "|") && command[i + 1] === ch) i++;
+      out.push({ sep: true });
+    } else {
+      cur += ch;
+      has = true;
+    }
+  }
+  push();
+  return out;
+}
+
+function segments(command) {
+  const segs = [[]];
+  for (const t of tokenize(command)) {
+    if (t.sep) segs.push([]);
+    else segs[segs.length - 1].push(t.word);
+  }
+  return segs.filter((s) => s.length);
+}
+
+// git의 전역 옵션 중 값을 따로 받는 것. 이 옵션들을 건너뛰어야 하위 명령을 바르게 읽는다.
+const GLOBAL_OPTS_WITH_VALUE = new Set(["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env", "--exec-path"]);
+
+// 하위 명령별로 값을 붙여 받는 짧은 옵션. "-mfix"를 m,f,i,x로 쪼개지 않게 여기서 멈춘다.
+const SHORT_VALUE_OPTS = {
+  commit: "mFCct",
+  push: "o",
+  checkout: "bB",
+  switch: "cC",
+  worktree: "bB",
+  branch: "",
+};
+
+// 세그먼트에서 git 명령을 찾아 { sub, opts }로 만든다. git이 아니면 null.
+function parseGit(seg) {
+  const gi = seg.findIndex((w) => w === "git" || /[\\/]git(\.exe)?$/.test(w));
+  if (gi === -1) return null;
+  let i = gi + 1;
+  while (i < seg.length && seg[i].startsWith("-")) {
+    const w = seg[i];
+    i += GLOBAL_OPTS_WITH_VALUE.has(w) ? 2 : 1;
+  }
+  const sub = seg[i];
+  if (!sub) return null;
+  const rawOpts = seg.slice(i + 1);
+  const valueOpts = SHORT_VALUE_OPTS[sub] ?? "";
+
+  // 붙여 쓴 짧은 옵션(-nm, -uf)을 하나씩 나눈다. 값을 받는 옵션을 만나면 그 뒤는 값으로 본다.
+  const opts = [];
+  for (const w of rawOpts) {
+    if (/^-[A-Za-z]{2,}/.test(w)) {
+      for (let k = 1; k < w.length; k++) {
+        opts.push(`-${w[k]}`);
+        if (valueOpts.includes(w[k])) {
+          const rest = w.slice(k + 1);
+          if (rest) opts.push(rest);
+          break;
+        }
+      }
+    } else {
+      opts.push(w);
+    }
+  }
+  return { sub, opts };
 }
 
 function checkNewBranch(name) {
@@ -85,30 +179,47 @@ function checkNewBranch(name) {
   }
 }
 
-// 옵션 뒤에 오는 첫 번째 위치 인자를 찾는다.
-function firstArgAfter(tokens, index) {
-  for (let i = index; i < tokens.length; i++) {
-    if (!tokens[i].startsWith("-")) return tokens[i];
+const RISKY_GIT = /\bgit\b[\s\S]*\b(push|commit|merge|checkout|switch|branch|worktree)\b/;
+
+// heredoc 본문(<<EOF ... EOF)은 명령이 아니라 데이터(커밋 메시지, 파일 내용)이므로 검사에서 뺀다.
+// 그대로 두면 커밋 메시지에 "git push -f"라는 글자만 있어도 막힌다.
+function stripHeredocs(command) {
+  const lines = command.split("\n");
+  const out = [];
+  for (let i = 0; i < lines.length; i++) {
+    out.push(lines[i]);
+    const m = lines[i].match(/<<-?\s*(['"]?)([A-Za-z_][A-Za-z0-9_]*)\1/);
+    if (!m) continue;
+    const end = lines.findIndex((l, j) => j > i && l.trim() === m[2]);
+    if (end === -1) break; // 끝 표시가 없으면 나머지 전체가 본문
+    i = end;
   }
-  return null;
+  return out.join("\n");
 }
 
 function checkBash(input) {
-  const command = input.tool_input?.command;
-  if (!command) return;
+  const rawCommand = input.tool_input?.command;
+  if (!rawCommand) return;
+  const command = stripHeredocs(rawCommand);
 
-  for (const t of gitSegments(command)) {
-    const sub = t[1];
-    const opts = t.slice(2);
+  // $(...)·백틱·eval·sh -c 안의 명령은 안전하게 해석할 수 없으므로, 위험한 git 명령이 들어 있으면 막는다.
+  if (/\$\(|`|\beval\b|\b(ba|z)?sh\s+-c\b/.test(command) && RISKY_GIT.test(command)) {
+    block("명령 치환·eval·sh -c 안의 git 명령은 검사할 수 없다. 단순한 git 명령으로 나눠서 실행한다.");
+  }
 
-    if (opts.includes("--no-verify")) {
-      block("--no-verify로 git 훅을 건너뛸 수 없다.");
+  for (const seg of segments(command)) {
+    const g = parseGit(seg);
+    if (!g) continue;
+    const { sub, opts } = g;
+
+    if (opts.includes("--no-verify") || (sub === "commit" && opts.includes("-n"))) {
+      block("--no-verify(-n)로 git 훅을 건너뛸 수 없다.");
     }
 
     if (sub === "push") {
-      const forced =
-        opts.some((o) => o === "-f" || o === "--force" || o.startsWith("--force-with-lease") || o === "--force-if-includes") ||
-        opts.some((o) => /^\+/.test(o));
+      const forced = opts.some(
+        (o) => o === "-f" || o.startsWith("--force") || (/^\+/.test(o) && o.length > 1)
+      );
       if (forced) block("강제 푸시는 금지되어 있다. 충돌은 develop을 내 브랜치에 merge해서 해결한다.");
     }
 
@@ -116,20 +227,19 @@ function checkBash(input) {
       const flags = sub === "checkout" ? ["-b", "-B"] : ["-c", "-C", "--create", "--force-create"];
       const i = opts.findIndex((o) => flags.includes(o));
       if (i !== -1) checkNewBranch(opts[i + 1]);
+      const eq = opts.find((o) => /^--(force-)?create=/.test(o));
+      if (eq) checkNewBranch(eq.split("=")[1]);
     }
 
     if (sub === "branch") {
       const readOnly = ["-d", "-D", "--delete", "-l", "--list", "-a", "-r", "--all", "--remotes",
-        "--show-current", "-v", "-vv", "--merged", "--no-merged", "--contains", "-u", "--set-upstream-to", "--unset-upstream"];
-      if (opts.some((o) => readOnly.includes(o))) continue;
+        "--show-current", "-v", "-vv", "--merged", "--no-merged", "--contains", "-u", "--set-upstream-to",
+        "--unset-upstream"];
+      if (opts.some((o) => readOnly.includes(o) || o.startsWith("--set-upstream-to="))) continue;
       const mi = opts.findIndex((o) => ["-m", "-M", "--move", "-c", "-C", "--copy"].includes(o));
-      if (mi !== -1) {
-        // git branch -m [old] new → 마지막 위치 인자가 새 이름
-        const names = opts.slice(mi + 1).filter((o) => !o.startsWith("-"));
-        checkNewBranch(names[names.length - 1]);
-      } else {
-        checkNewBranch(firstArgAfter(opts, 0));
-      }
+      const names = opts.slice(mi + 1).filter((o) => !o.startsWith("-"));
+      // git branch -m [old] new → 마지막 위치 인자가 새 이름. git branch <name> [start] → 첫 위치 인자.
+      checkNewBranch(mi !== -1 ? names[names.length - 1] : names[0]);
     }
 
     if (sub === "worktree" && opts[0] === "add") {
@@ -138,6 +248,8 @@ function checkBash(input) {
     }
   }
 }
+
+// ---------- 실행 ----------
 
 const raw = await readStdin();
 let input;
