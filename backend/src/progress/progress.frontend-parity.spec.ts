@@ -1,39 +1,11 @@
-import { readFileSync } from 'fs';
-import { resolve } from 'path';
 import { TaskStatus } from '@prisma/client';
-import * as ts from 'typescript';
-import { calculateProjectProgress, ProgressTaskInput } from './progress.calculator';
+import { calculateProjectProgress } from './progress.calculator';
+import { FlatTask, loadFrontendTaskTree } from './fixtures/frontend-task-tree';
 
 /**
  * 프론트 frontend/src/lib/task-tree.ts의 calcProgress·countLeafStatuses·calcTaskProgressRates와
  * 백엔드 calculateProjectProgress가 같은 Task 데이터에서 같은 값을 내는지 비교한다.
- * 프론트 파일은 고치지 않고 원본 소스를 그대로 트랜스파일해 불러온다.
  */
-
-type FlatTask = ProgressTaskInput & Record<string, unknown>;
-type TreeTask = FlatTask & { children: TreeTask[] };
-interface FrontendTaskTree {
-  buildTaskTree(tasks: FlatTask[]): TreeTask[];
-  calcProgress(tree: TreeTask[]): number;
-  countLeafStatuses(tree: TreeTask[]): Record<TaskStatus, number>;
-  calcTaskProgressRates(tree: TreeTask[]): Array<{ taskId: string; progressRate: number }>;
-}
-
-const FRONTEND_TASK_TREE = resolve(__dirname, '../../../frontend/src/lib/task-tree.ts');
-
-function loadFrontendTaskTree(): FrontendTaskTree {
-  const { outputText } = ts.transpileModule(readFileSync(FRONTEND_TASK_TREE, 'utf8'), {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021 },
-  });
-  // 진행률 함수가 쓰지 않는 값 import(@/lib/domains/task의 상태 전이 표)는 빈 값으로 대신한다.
-  const fakeRequire = (name: string) => {
-    if (name === '@/lib/domains/task') return { ALLOWED_STATUS_TRANSITIONS: {} };
-    throw new Error(`frontend task-tree.ts가 예상하지 못한 모듈을 불러온다: ${name}`);
-  };
-  const module = { exports: {} as FrontendTaskTree };
-  new Function('require', 'module', 'exports', outputText)(fakeRequire, module, module.exports);
-  return module.exports;
-}
 
 const frontend = loadFrontendTaskTree();
 

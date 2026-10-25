@@ -245,6 +245,41 @@ Task와 연결된 저장소의 Issue/PR을 연결합니다. 경로·필드는 �
 | 404 | `LINK_NOT_FOUND` | 해제할 매핑 없음 |
 | 403 / 404 / 429 / 502 | `GITHUB_API_ERROR` | GitHub 토큰 무효·저장소 접근 거부 / 저장소 없음 / 호출 한도 초과 / GitHub 오류 (Issue/PR 조회와 같은 규칙) |
 
+## 진행률 (Dashboard)
+
+`GET /projects/:projectId/progress` — 프로젝트 멤버(OWNER·ADMIN·MEMBER) 누구나 조회합니다. GitHub를 호출하지 않으며 DB를 읽기만 합니다.
+
+```json
+{
+  "projectProgress": 60,
+  "leafCounts": { "total": 5, "notStarted": 1, "inProgress": 1, "done": 3 },
+  "tasks": [
+    { "taskId": "task-a", "progressRate": 67 },
+    { "taskId": "task-a-1", "progressRate": 100 }
+  ]
+}
+```
+
+- `projectProgress`: 완료 리프 Task 수 ÷ 전체 리프 Task 수 × 100을 `Math.round`한 0~100 정수. 리프가 없으면 `0`.
+- `leafCounts`: 리프 Task(하위 Task가 없는 Task)의 상태별 개수. `total = notStarted + inProgress + done`.
+- `tasks`: 프로젝트의 모든 Task를 트리 순서(부모 → 자식, 형제는 생성 순서)로. 리프는 `0` 또는 `100`, 상위 Task는 하위 리프 전체 중 완료 비율입니다(바로 아래 자식 평균이 아님).
+
+계산 규칙:
+
+- 리프만 셉니다. 상위 Task는 자기 상태와 상관없이 집계하지 않습니다(중복 집계 방지).
+- 완료는 Task 상태 `DONE`만입니다. `IN_PROGRESS`는 부분 가중치 없이 미완료로 셉니다.
+- 연결된 Issue/PR 상태(`CLOSED`·`MERGED`)로 Task를 완료 처리하지 않습니다. GitHub 상태를 Task 상태에 반영하는 것은 동기화(9주차)의 몫이며, 동기화가 Task 상태를 바꾸면 진행률은 이 규칙으로 따라갑니다.
+- 부모가 프로젝트에 없는 Task는 최상위로 봅니다(Task 트리 조회와 같은 규칙).
+- 프론트 `calcProgress`·`calcTaskProgressRates`(`frontend/src/lib/task-tree.ts`)와 같은 결과를 냅니다(`backend/src/progress/progress.frontend-parity.spec.ts`).
+
+| 상태 | errorCode | 상황 |
+|---|---|---|
+| 401 | `TOKEN_MISSING` / `TOKEN_INVALID` / `TOKEN_EXPIRED` | 인증 실패 |
+| 403 | `PROJECT_ACCESS_DENIED` | 프로젝트 멤버가 아님 |
+| 404 | `PROJECT_NOT_FOUND` | 프로젝트 없음 |
+
+- Task 응답의 `progressRate` 컬럼(캐시)은 이 API가 갱신하지 않아 `0`으로 남습니다. Task별 진행률은 이 API의 `tasks`를 사용하세요.
+
 ## 알려진 한계
 
 - **매핑에는 저장소 정보가 저장되지 않습니다.** `GithubLink`에 저장소 컬럼이 없어, 프로젝트의 연결 저장소를 다른 저장소로 바꾸면 기존 매핑의 번호는 이전 저장소 기준으로 남습니다. 저장소를 바꾼 뒤에는 매핑을 정리해야 합니다(스키마 보강은 팀원 A와 협의 대상).
