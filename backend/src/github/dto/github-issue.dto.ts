@@ -15,6 +15,8 @@ export interface GithubIssueResponse {
   assignees?: GithubUserResponse[] | null;
   /** Issues API는 PR도 함께 돌려주며, PR인 항목에만 이 필드가 있다 */
   pull_request?: unknown;
+  /** 예: https://api.github.com/repos/owner/repo. 단건 조회에서 소속 저장소 확인에 쓴다 */
+  repository_url?: string;
 }
 
 /** 필드명은 UserProfileDto(githubId/githubLogin/profileUrl)와 맞춘다 */

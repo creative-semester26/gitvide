@@ -1,6 +1,8 @@
 import { GithubLink, GithubLinkState, GithubLinkType, Project, Task } from '@prisma/client';
 import { ErrorCode } from '../common/constants/error-code';
+import { GithubService } from '../github/github.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { ProjectAccessService } from '../project-access/project-access.service';
 import { CreateGithubLinkInput, GithubLinkService } from './github-link.service';
 
 const projectFixture = (overrides: Partial<Project> = {}): Project =>
@@ -82,7 +84,12 @@ describe('GithubLinkService', () => {
     prisma.project.findUnique.mockResolvedValue(projectFixture());
     prisma.task.findUnique.mockResolvedValue(taskFixture());
 
-    service = new GithubLinkService(prisma as unknown as PrismaService);
+    // 저장·조회 로직만 검증하므로 권한·GitHub 의존성은 쓰지 않는다(매핑 API는 github-link.mapping.spec.ts)
+    service = new GithubLinkService(
+      prisma as unknown as PrismaService,
+      {} as ProjectAccessService,
+      {} as GithubService,
+    );
   });
 
   describe('createLink', () => {
@@ -228,6 +235,7 @@ describe('GithubLinkService', () => {
       expect(prisma.project.findUnique).toHaveBeenCalledWith({ where: { id: 'project-42' } });
       expect(prisma.githubLink.findMany).toHaveBeenCalledWith({
         where: { projectId: 'project-42' },
+        orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
       });
     });
   });
@@ -291,6 +299,7 @@ describe('GithubLinkService', () => {
       expect(prisma.task.findUnique).toHaveBeenCalledWith({ where: { id: 'task-7' } });
       expect(prisma.githubLink.findMany).toHaveBeenCalledWith({
         where: { projectId: 'project-42', taskId: 'task-7' },
+        orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
       });
     });
   });

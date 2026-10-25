@@ -168,7 +168,87 @@ Repository·Issue·PR 목록은 모두 GitHub API의 **첫 페이지(최대 100�
 | 404 | `GITHUB_API_ERROR` | 저장소가 없거나 접근 권한 없음 |
 | 429 / 502 | `GITHUB_API_ERROR` | 호출 한도 초과 / GitHub 오류 |
 
+## Task – Issue/PR 매핑
+
+Task와 연결된 저장소의 Issue/PR을 연결합니다. 경로·필드는 프론트 3주차 명세(목 API)를 그대로 따릅니다.
+
+| 작업 | 경로 | 프로젝트 권한 |
+|---|---|---|
+| 매핑 등록 | `POST /tasks/:taskId/github-links` | OWNER, ADMIN, MEMBER (Task가 속한 프로젝트 기준) |
+| Task 매핑 조회 | `GET /tasks/:taskId/github-links` | OWNER, ADMIN, MEMBER |
+| 프로젝트 전체 매핑 조회 | `GET /projects/:projectId/github-links` | OWNER, ADMIN, MEMBER |
+| 매핑 해제 | `DELETE /projects/:projectId/github-links/:linkId` | OWNER, ADMIN, MEMBER |
+
+### 매핑 등록
+
+`POST /tasks/:taskId/github-links`
+
+```json
+{ "itemType": "issue", "githubItemNumber": 12 }
+```
+
+- `itemType`: `issue` | `pr` (**소문자**. 프론트 명세 기준이며 `state` 값과 달리 대문자는 400)
+- `githubItemNumber`: 양의 정수(JSON number)
+
+처리 순서:
+
+1. 입력값 검증 (DB·GitHub 조회 전)
+2. Task 존재 확인 → 없으면 `TASK_NOT_FOUND`
+3. Task가 속한 프로젝트의 멤버 확인, 연결된 저장소 확인, 요청자 GitHub 토큰 조회 (Issue/PR 목록 조회와 같은 기준)
+4. 같은 프로젝트에 같은 Issue/PR 매핑이 있는지 확인 → 있으면 `LINK_ALREADY_EXISTS` (GitHub 호출 전)
+5. 요청자 GitHub 토큰으로 `GET /repos/{owner}/{repo}/issues/{n}` 또는 `/pulls/{n}` 호출해 존재·유형·소속 저장소 확인
+6. 중복을 다시 확인하고 저장 (Serializable 트랜잭션, 동시 요청 대비)
+
+응답 (`201`):
+
+```json
+{
+  "id": "cm2...",
+  "projectId": "cm1...",
+  "taskId": "cm3...",
+  "itemType": "issue",
+  "githubItemNumber": 12,
+  "githubState": "OPEN",
+  "lastSyncedAt": "2026-10-25T01:00:00.000Z"
+}
+```
+
+- `githubState`: 등록 시점에 GitHub에서 확인한 상태(`OPEN` | `CLOSED` | `MERGED`). 이후 변화는 동기화(9주차)에서 반영합니다.
+- `lastSyncedAt`: 등록한 시각. API 이전에 저장된 매핑은 `null`일 수 있습니다.
+- **같은 Issue/PR은 프로젝트 안에서 Task 하나에만** 매핑됩니다. 다른 Task로 옮기려면 해제 후 다시 등록합니다.
+- Task를 삭제하면 매핑은 `taskId: null`인 프로젝트 단위 매핑으로 남으며([api-tasks.md](api-tasks.md)), 이것도 중복으로 봅니다.
+
+### 매핑 조회
+
+`GET /projects/:projectId/github-links`, `GET /tasks/:taskId/github-links`
+
+등록 응답과 같은 형식의 배열을 먼저 등록한 순서로 반환합니다. 없으면 `[]`. DB에 저장된 값만 읽고 GitHub를 호출하지 않습니다. 프로젝트 전체 조회에는 `taskId: null` 매핑도 포함됩니다.
+
+### 매핑 해제
+
+`DELETE /projects/:projectId/github-links/:linkId` → `data: null`
+
+매핑만 지우며 GitHub의 Issue/PR은 바뀌지 않습니다. 다른 프로젝트의 매핑 id는 `LINK_NOT_FOUND`입니다.
+
+### 오류
+
+| HTTP | errorCode | 의미 |
+|---:|---|---|
+| 400 | `VALIDATION_ERROR` | `itemType`·`githubItemNumber` 형식 오류 |
+| 403 | `PROJECT_ACCESS_DENIED` | 프로젝트 멤버가 아님 |
+| 404 | `TASK_NOT_FOUND` | Task 없음 |
+| 404 | `PROJECT_NOT_FOUND` | 프로젝트 없음 (조회·해제) |
+| 404 | `NOT_FOUND` | 프로젝트에 연결된 저장소가 없음 (등록) |
+| 404 | `USER_NOT_FOUND` | 저장된 GitHub 토큰 없음 (등록) |
+| 404 | `GITHUB_ITEM_NOT_FOUND` | 저장소에 해당 번호가 없음, 삭제됨, Issue로 요청했는데 PR(또는 반대), 다른 저장소로 이동된 Issue |
+| 409 | `LINK_ALREADY_EXISTS` | 같은 Issue/PR이 이미 매핑됨 |
+| 404 | `LINK_NOT_FOUND` | 해제할 매핑 없음 |
+| 403 / 404 / 429 / 502 | `GITHUB_API_ERROR` | GitHub 토큰 무효·저장소 접근 거부 / 저장소 없음 / 호출 한도 초과 / GitHub 오류 (Issue/PR 조회와 같은 규칙) |
+
 ## 알려진 한계
+
+- **매핑에는 저장소 정보가 저장되지 않습니다.** `GithubLink`에 저장소 컬럼이 없어, 프로젝트의 연결 저장소를 다른 저장소로 바꾸면 기존 매핑의 번호는 이전 저장소 기준으로 남습니다. 저장소를 바꾼 뒤에는 매핑을 정리해야 합니다(스키마 보강은 팀원 A와 협의 대상).
+- 중복 방지는 DB 유니크 제약이 아니라 Serializable 트랜잭션으로 처리합니다. 스키마에 `@@unique([projectId, type, issuePrNumber])`를 추가하면 DB 수준에서도 보장할 수 있습니다(마이그레이션 필요, 협의 대상).
 
 - **기존 `PATCH /projects/:projectId`는 GitHub 검증을 거치지 않습니다.** `repositoryFullName`을 형식 검사만 하고 저장하므로, 이 경로로 연결하면 존재하지 않거나 접근할 수 없는 저장소도 저장될 수 있습니다(`POST /projects`도 동일). 저장소 **연결**에는 `PUT /projects/:projectId/github/repository`를 사용하고, PATCH는 연결 **해제**(`null`)에만 사용하세요. PATCH에서 검증을 강제하는 것은 프로젝트 관리 모듈 담당자와 협의 후 진행합니다.
 - 연결 시점에 검증한 권한은 연결한 사용자 기준이며, 이후 권한 변경·토큰 철회·Organization 정책 변경은 Issue/PR 조회 시점에 오류로 드러납니다.
