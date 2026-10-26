@@ -167,7 +167,7 @@ export const handlers = [
     });
   }),
 
-  // 진행률 조회 (B 명세 ⑨). Dashboard는 프론트 계산 대신 이 값을 사용한다.
+  // 진행률 조회 (팀원 B 8주차 구현). Dashboard는 프론트 계산 대신 이 값을 사용한다.
   http.get("*/api/projects/:id/progress", ({ params }) => {
     const projectId = params.id as string;
     if (!db.projects.get(projectId)) {
@@ -350,8 +350,7 @@ export const handlers = [
     return ok(db.github.sync(projectId), "GitHub 활동을 최신 상태로 동기화했어요");
   }),
 
-  // [서버 미구현, 팀원 B 7주차] Task-Issue/PR 매핑 — 3주차 명세 기준 목업.
-  // 백엔드 GithubLinkService에 저장·조회 로직은 있으나 컨트롤러에 엔드포인트가 없다.
+  // Task-Issue/PR 매핑 (팀원 B 8주차 구현, docs/api/api-github.md)
   // 매핑 등록
   http.post("*/api/tasks/:taskId/github-links", async ({ params, request }) => {
     const taskId = params.taskId as string;
@@ -364,7 +363,13 @@ export const handlers = [
     };
     const itemType = body.itemType;
     const number = body.githubItemNumber;
-    if (!itemType || typeof number !== "number") {
+    // 서버처럼 itemType은 소문자만 받는다(Issue/PR 상태 값과 달리 대문자는 400).
+    if (
+      (itemType !== "issue" && itemType !== "pr") ||
+      typeof number !== "number" ||
+      !Number.isInteger(number) ||
+      number <= 0
+    ) {
       return fail("VALIDATION_ERROR", "매핑할 항목 정보가 올바르지 않아요");
     }
     if (!db.github.findItem(projectId, itemType, number)) {
@@ -386,12 +391,12 @@ export const handlers = [
     return ok(link, "Task에 매핑했어요");
   }),
 
-  // [요청 예정] 프로젝트 전체 매핑 조회. Issue 목록 화면이 Task별로 N번 호출하지 않으려면 필요하다.
+  // 프로젝트 전체 매핑 조회. 삭제된 Task의 매핑(taskId: null)도 포함한다.
   http.get("*/api/projects/:id/github-links", ({ params }) => {
     return ok(db.github.listLinks(params.id as string));
   }),
 
-  // [요청 예정] 매핑 해제. 화면에 해제 동작이 있으나 명세에는 없다.
+  // 매핑 해제
   http.delete("*/api/projects/:id/github-links/:linkId", ({ params }) => {
     const removed = db.github.removeLink(
       params.id as string,

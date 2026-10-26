@@ -395,6 +395,8 @@ export function TaskTree({
   const canDelete = permissions.canDeleteTask(myRole);
   const linksByTask = new Map<string, TaskGithubLink[]>();
   for (const link of links) {
+    // 삭제된 Task의 매핑(taskId: null)은 트리에 붙일 곳이 없다.
+    if (!link.taskId) continue;
     linksByTask.set(link.taskId, [...(linksByTask.get(link.taskId) ?? []), link]);
   }
 
