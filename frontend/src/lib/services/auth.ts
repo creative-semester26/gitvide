@@ -44,6 +44,11 @@ export const authApi = {
     return resolveApiUrl("/api/auth/github");
   },
 
+  /** 실제 GitHub 로그인 시작. 백엔드가 GitHub 인가 페이지로 보낸다. */
+  redirectToGithubLogin() {
+    window.location.assign(this.githubLoginUrl());
+  },
+
   /** POST /auth/refresh. 성공하면 이후 요청에 Authorization 헤더가 붙는다. */
   refresh() {
     return refreshAccessToken();
