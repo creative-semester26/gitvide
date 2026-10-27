@@ -37,10 +37,16 @@ export type UpdateTaskInput = {
 /** PATCH /projects/:projectId 응답. 목록·상세와 달리 myRole·memberCount가 없다. */
 export type ProjectFields = Omit<Project, "myRole" | "memberCount" | "taskCount" | "progress">;
 
-/** GET /api/projects/{id}/progress 응답 (팀원 B 명세 ⑨). */
+/**
+ * GET /api/projects/{id}/progress 응답. 팀원 B의 8주차 구현(docs/api/api-github.md "진행률 (Dashboard)").
+ * 프론트 calcProgress·calcTaskProgressRates와 같은 규칙이다(백엔드 progress.frontend-parity.spec.ts).
+ */
 export type ProjectProgress = {
-  /** 0~100 정수 */
+  /** 0~100 정수. 리프 Task가 없으면 0 */
   projectProgress: number;
+  /** 리프 Task의 상태별 개수. total = notStarted + inProgress + done */
+  leafCounts: { total: number; notStarted: number; inProgress: number; done: number };
+  /** 트리 순서(부모 → 자식). 리프는 0 또는 100, 상위 Task는 하위 리프 기준 */
   tasks: Array<{ taskId: string; progressRate: number }>;
 };
 
@@ -82,7 +88,7 @@ export const projectApi = {
     return apiGet<Task[]>(`/api/projects/${projectId}/tasks`);
   },
 
-  /** 진행률은 서버가 계산한 정수를 그대로 쓴다(프론트 임시 계산 대체). */
+  /** 진행률은 서버가 계산한 정수를 그대로 쓴다. 프로젝트 멤버면 누구나 조회할 수 있다. */
   progress(projectId: string) {
     return apiGet<ProjectProgress>(`/api/projects/${projectId}/progress`);
   },

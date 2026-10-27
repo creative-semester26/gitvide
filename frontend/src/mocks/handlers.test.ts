@@ -4,8 +4,14 @@ import { handlers } from "@/mocks/handlers";
 import { resetDb } from "@/mocks/db";
 import type { ApiResponse } from "@/lib/api";
 import type { FlatTask, Task, TaskStatusUpdateResult } from "@/lib/domains/task";
-import type { GithubItem, Repository, RepositoryConnection } from "@/lib/domains/github";
+import type {
+  GithubItem,
+  Repository,
+  RepositoryConnection,
+  TaskGithubLink,
+} from "@/lib/domains/github";
 import type { Project } from "@/lib/domains/project";
+import type { ProjectProgress } from "@/lib/services/project";
 import { flattenTaskTree } from "@/lib/task-tree";
 
 /**
@@ -46,12 +52,9 @@ async function call<T>(
   return { status: res.status, body: (await res.json()) as ApiResponse<T> };
 }
 
-describe("진행률 조회 (명세 ⑨)", () => {
+describe("진행률 조회 (팀원 B 8주차 구현)", () => {
   it("전체 진행률 정수와 Task별 진행률을 함께 내려준다", async () => {
-    const { body } = await call<{
-      projectProgress: number;
-      tasks: Array<{ taskId: string; progressRate: number }>;
-    }>("/api/projects/1/progress");
+    const { body } = await call<ProjectProgress>("/api/projects/1/progress");
 
     expect(body.success).toBe(true);
     if (!body.success) return;
@@ -59,6 +62,22 @@ describe("진행률 조회 (명세 ⑨)", () => {
     expect(body.data.tasks.length).toBeGreaterThan(0);
     expect(body.data.tasks[0]).toHaveProperty("taskId");
     expect(body.data.tasks[0]).toHaveProperty("progressRate");
+  });
+
+  it("리프 상태별 개수를 함께 주고, 전체 진행률은 그 개수로 계산한 값과 같다", async () => {
+    const { body } = await call<ProjectProgress>("/api/projects/1/progress");
+    if (!body.success) throw new Error("실패 응답");
+    const { total, notStarted, inProgress, done } = body.data.leafCounts;
+
+    expect(total).toBe(notStarted + inProgress + done);
+    expect(body.data.projectProgress).toBe(Math.round((done / total) * 100));
+  });
+
+  it("Task가 없는 프로젝트는 0%와 빈 개수를 준다", async () => {
+    const { body } = await call<ProjectProgress>("/api/projects/2/progress");
+    if (!body.success) throw new Error("실패 응답");
+    expect(body.data.projectProgress).toBe(0);
+    expect(body.data.leafCounts).toEqual({ total: 0, notStarted: 0, inProgress: 0, done: 0 });
   });
 
   it("없는 프로젝트는 PROJECT_NOT_FOUND 404", async () => {
@@ -203,14 +222,53 @@ describe("Issue / PR 목록 (팀원 B 6주차)", () => {
   });
 });
 
-describe("Task-Issue/PR 매핑 (서버 미구현 — 3주차 명세 기준 목업)", () => {
+describe("Task-Issue/PR 매핑 (팀원 B 8주차 구현)", () => {
   it("Task id와 항목 번호로 매핑을 등록한다", async () => {
-    const { body } = await call<{ taskId: string; githubState: string }>(
+    const { body } = await call<TaskGithubLink>(
       "/api/tasks/t1-2/github-links",
       json("POST", { itemType: "issue", githubItemNumber: 24 })
     );
-    expect(body.success && body.data.taskId).toBe("t1-2");
-    expect(body.success && body.data.githubState).toBe("OPEN");
+    if (!body.success) throw new Error("실패 응답");
+    expect(body.data).toMatchObject({
+      projectId: "1",
+      taskId: "t1-2",
+      itemType: "issue",
+      githubItemNumber: 24,
+      githubState: "OPEN",
+    });
+  });
+
+  it("itemType은 소문자만 받는다 (대문자는 VALIDATION_ERROR 400)", async () => {
+    const { status, body } = await call(
+      "/api/tasks/t1-2/github-links",
+      json("POST", { itemType: "ISSUE", githubItemNumber: 24 })
+    );
+    expect(status).toBe(400);
+    expect(body.success === false && body.errorCode).toBe("VALIDATION_ERROR");
+  });
+
+  it("이미 해제한 매핑을 다시 해제하면 LINK_NOT_FOUND 404", async () => {
+    await call("/api/projects/1/github-links/gl1", { method: "DELETE" });
+    const { status, body } = await call("/api/projects/1/github-links/gl1", {
+      method: "DELETE",
+    });
+    expect(status).toBe(404);
+    expect(body.success === false && body.errorCode).toBe("LINK_NOT_FOUND");
+  });
+
+  it("Task를 지워도 매핑은 taskId: null로 남고, 같은 항목은 여전히 중복으로 막힌다", async () => {
+    // PR #21은 t2-1에 매핑되어 있다. t2를 지우면 t2-1도 함께 지워진다.
+    await call("/api/projects/1/tasks/t2", { method: "DELETE" });
+
+    const links = await call<TaskGithubLink[]>("/api/projects/1/github-links");
+    if (!links.body.success) throw new Error("실패 응답");
+    expect(links.body.data.find((l) => l.githubItemNumber === 21)?.taskId).toBeNull();
+
+    const { status } = await call(
+      "/api/tasks/t1-2/github-links",
+      json("POST", { itemType: "pr", githubItemNumber: 21 })
+    );
+    expect(status).toBe(409);
   });
 
   it("없는 Task면 TASK_NOT_FOUND 404", async () => {
@@ -242,7 +300,7 @@ describe("Task-Issue/PR 매핑 (서버 미구현 — 3주차 명세 기준 목�
   });
 });
 
-describe("동기화 (서버 미구현 — 3주차 명세 기준 목업)", () => {
+describe("동기화 (서버 미구현, 팀원 B 9주차 — 3주차 명세 기준 목업)", () => {
   it("동기화 시각과 갱신 건수를 돌려준다", async () => {
     const { body } = await call<{ syncedAt: string; updatedTaskCount: number }>(
       "/api/projects/1/syncs",

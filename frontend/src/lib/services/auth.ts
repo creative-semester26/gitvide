@@ -44,6 +44,11 @@ export const authApi = {
     return resolveApiUrl("/api/auth/github");
   },
 
+  /** 실제 GitHub 로그인 시작. 백엔드가 GitHub 인가 페이지로 보낸다. */
+  redirectToGithubLogin() {
+    window.location.assign(this.githubLoginUrl());
+  },
+
   /** POST /auth/refresh. 성공하면 이후 요청에 Authorization 헤더가 붙는다. */
   refresh() {
     return refreshAccessToken();
@@ -58,16 +63,28 @@ export const authApi = {
    * - 목 API 모드: 목업 로그인이 저장한 세션 정보가 있는지 본다.
    * - 실제 API 모드: 메모리에 Access 토큰이 있는지 보고, 없으면(새로고침 등) Refresh 쿠키로
    *   재발급을 시도한다. 재발급이 실패하면 로그인되지 않은 것으로 본다.
+   *
+   * 새 탭이나 브라우저를 다시 연 경우에는 Refresh 쿠키로 로그인되지만 세션(sessionStorage)은
+   * 비어 있어 사이드바에 이름 대신 "사용자"가 나온다(8주차 실서버 확인에서 발견). 이때는
+   * /users/me로 채운다. 이름은 표시용이라 조회에 실패해도 로그인 상태는 그대로 둔다.
    */
   async ensureSignedIn(): Promise<boolean> {
     if (usesMockApi) return session.get() !== null;
     if (hasAccessToken()) return true;
     try {
       await refreshAccessToken();
-      return true;
     } catch {
       return false;
     }
+    if (!session.get()) {
+      try {
+        const user = await this.me();
+        session.set({ name: user.name, avatarUrl: user.profileUrl });
+      } catch {
+        // 표시용 정보라 무시한다.
+      }
+    }
+    return true;
   },
 
   /**

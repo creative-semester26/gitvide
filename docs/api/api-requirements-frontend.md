@@ -411,3 +411,40 @@ GitHub 데이터는 팀 저장소 `creative-semester26/backend`(실제 PR 7건)�
 - **팀원 B**: Issue/PR 응답에 `createdAt`·`updatedAt`(PR은 `mergedAt`)을 추가해 주면 Dashboard 최근 활동을 "최근 갱신순"으로 바꿀 수 있다(지금은 번호순). 매핑 API는 3주차 명세 형태(`POST /tasks/:taskId/github-links`, `GET /projects/:id/github-links`, 해제)를 유지하면 프론트 수정 없이 연결된다.
 - **팀원 A**: 로그아웃 문서(`handoff-week3-auth.md`)에 "프론트는 `credentials: 'include'`로 호출해야 한다"를 한 줄 추가하면 같은 실수를 막을 수 있다. 6주차 PR에서 정리해 준 에러코드 문서(`docs/api/error-codes.md`)는 프론트 대응표와 테스트로 맞췄다.
 - **팀원 D**: GitHub 연결·Issue/PR 화면을 새 타입에 맞추는 데 필요한 부분만 고쳤다(설명·언어·별·라벨·날짜 제거, 담당자 배열, 연결 상태 판단, MEMBER 안내, 매핑 준비 중). 연결 화면의 "GitHub 계정 연동됨" 문구는 실제 연동 여부(`/users/me`의 `githubConnected`)와 무관하게 고정되어 있어 7주차 실 API 재검증 때 함께 봐 주면 좋겠다.
+
+---
+
+## 11. 8주차 확정 결과 — 매핑·진행률 API 실서버 전환 · MVP 화면 점검
+
+팀원 B의 매핑·진행률 API(`member-b` `e1d31b6`, `docs/api/api-github.md` "Task – Issue/PR 매핑", "진행률 (Dashboard)")에
+맞춰 서비스·타입·목 API를 전환하고, 이 브랜치를 그대로 띄운 로컬 실서버로 MVP 화면 전체를 확인했다.
+프론트는 3주차 명세 경로를 유지하고 있어 **경로 변경 없이** 연결됐고, 응답 형태 차이만 반영했다.
+
+### 11-1. 계약 대조 (프론트 반영 완료)
+
+| 항목 | 3주차 명세 기준 프론트 가정 | 실제 구현 (팀원 B) | 프론트 반영 |
+|---|---|---|---|
+| 매핑 응답 | `{ id, taskId, itemType, githubItemNumber, githubState, lastSyncedAt }` | `projectId` 추가. `taskId`·`lastSyncedAt`은 **null 가능** | 타입 수정. 목 매핑 데이터에 `projectId` |
+| Task 삭제 시 매핑 | 함께 삭제(목 API) | 지우지 않고 **`taskId: null`**로 프로젝트 단위 매핑으로 남김. 이것도 중복으로 봄 | 목 API를 같은 규칙으로. Task Tree는 null 매핑을 뱃지로 붙이지 않음 |
+| `itemType` | 소문자 | 소문자만. 대문자는 400 `VALIDATION_ERROR` (Issue/PR `state`와 반대) | 목 API도 소문자·양의 정수만 받음 |
+| 에러코드 | 목업 전용 2개 | `GITHUB_ITEM_NOT_FOUND`·`LINK_ALREADY_EXISTS`·`LINK_NOT_FOUND` 3개 정식 추가(34개) | 대응표·테스트 34개로 동기화, 목업 전용 예외 목록 삭제 |
+| 진행률 응답 | `{ projectProgress, tasks[] }` | `leafCounts { total, notStarted, inProgress, done }` 추가 | Dashboard의 전체 진행률·상태 분포·기능별 진행도를 **모두 서버 응답 하나**로 표시(`summarizeProgress`). 실패하면 같은 규칙으로 트리에서 산출 |
+
+- 진행률 계산 규칙(리프만, `DONE`만 완료, `Math.round`)은 프론트 `calcProgress`와 같다. 실서버에서 상태를 바꿔 가며 서버 값과 프론트 계산을 비교해 일치를 확인했다(71% → 79%).
+
+### 11-2. 실제 백엔드 연동 확인 (로컬, 8주차)
+
+`member-b`를 별도 작업 폴더(git worktree)로 띄웠다(코드 수정 없음). GitHub OAuth 화면만 건너뛰는 방식은 6주차와 같고,
+GitHub 데이터는 팀 저장소 `creative-semester26/backend`(실제 PR 7건)를 **읽기만** 했다. AI 응답만 로컬 대체 서버로 돌렸다.
+
+- **API 시나리오 16개 통과** (실제 API 63회 호출): 진행률 = 프론트 규칙, `leafCounts` 합계, 상위 Task 진행률, MEMBER 조회, 매핑 등록 201, 중복 409 `LINK_ALREADY_EXISTS`, 대문자 400, PR 번호를 issue로 요청·없는 번호 404 `GITHUB_ITEM_NOT_FOUND`, MEMBER 매핑 등록, 전체 매핑 조회, 재해제 404 `LINK_NOT_FOUND`, Task 삭제 후 `taskId: null` 유지·중복 차단, 상태 변경 후 진행률 일치.
+- **화면 확인 22개 통과** (브라우저 자동화, 소유자·멤버·모바일): Dashboard 진행률·차트·최근 활동, Task Tree 매핑 뱃지, Issue/PR 화면의 매핑 선택 활성화·등록·다른 Task로 옮기기, 상태 변경 후 Dashboard 갱신, MEMBER 조회·매핑, 새 프로젝트 + AI Task 생성, GitHub 연동, 설정, 로그아웃 상태의 보호 화면 차단, 콘솔 오류 없음.
+- **실서버에서만 드러나 고친 문제 2건**
+  - **로그인 버튼이 실서버에서 동작하지 않음.** 실제 API 모드에서도 목업 전용 `POST /auth/login`을 불러 "Cannot POST /auth/login"이 표시됐다. 실제 모드는 백엔드 `/auth/github`로 페이지를 이동하도록 고쳤고, GitHub 인가 페이지(`client_id`·`state` 포함)까지 이동하는 것을 확인했다. 백엔드가 실패 시 돌려보내는 `/login?error=<코드>`도 화면 문구로 표시한다. OAuth App 키가 없어 GitHub 동의 이후 단계는 확인하지 못했다.
+  - **새 탭에서는 사이드바 이름이 "사용자"로 나옴.** 이름은 `/auth/callback`에서만 `/users/me`로 받아 sessionStorage에 저장하는데, 새 탭·브라우저 재시작은 Refresh 쿠키로 로그인되면서 콜백을 거치지 않는다. 재발급 직후 세션이 비어 있으면 `/users/me`로 채우도록 했다(실패해도 로그인은 유지).
+
+### 11-3. 전달 사항
+
+- **팀원 A**: 프로젝트 **목록** 응답에 진행률이 없어 실서버에서는 `/projects` 카드의 진행률 바가 보이지 않는다(목 API에는 있다). 목록 응답에 `progress`(0~100 정수, 진행률 API와 같은 규칙)를 넣어 주면 프론트는 그대로 표시된다. 어렵다면 프론트가 프로젝트별로 진행률 API를 부르는 방법도 있으나 N번 호출이 된다.
+- **팀원 B**: 매핑·진행률 API는 수정 없이 연결됐다. `member-b`를 develop에 병합하면 프론트도 같은 시점에 병합하겠다. Issue/PR 시각 필드(10-5) 요청은 그대로 유효하다.
+- **팀원 D**: ① 로그인 화면(4주차 분담상 D)의 실제 GitHub 이동을 중간점검 시연 때문에 C가 먼저 고쳤다(`src/app/login/page.tsx`, 목업 모드 동작은 그대로). ② 삭제된 Task의 매핑(`taskId: null`)은 Issue/PR 화면에서 "연결됨" 뱃지는 보이지만 선택된 Task가 없다. 다른 Task를 고르면 해제 후 재등록되어 정상 동작하지만, 뱃지를 "Task 삭제됨" 등으로 구분하면 덜 헷갈린다. ③ 매핑 선택은 실서버에서 활성화되어 "매핑 준비 중" 분기는 이제 매핑 조회가 실패했을 때만 보인다.

@@ -21,12 +21,7 @@ import { MEMBER_ROLE_LABEL, type MemberProgress } from "@/lib/domains/member";
 import type { Project } from "@/lib/domains/project";
 import type { TaskStatus } from "@/lib/domains/task";
 import { calcMemberStats } from "@/lib/member-stats";
-import {
-  calcFeatureProgress,
-  calcProgress,
-  countLeafStatuses,
-  flattenTaskTree,
-} from "@/lib/task-tree";
+import { flattenTaskTree, summarizeProgress } from "@/lib/task-tree";
 
 type DashboardData = {
   project: Project;
@@ -37,7 +32,7 @@ type DashboardData = {
   activityFailed: boolean;
   /** 전체 진행률(0~100 정수). 서버 값이 없으면 Task 상태로 산출한 값이다. */
   projectProgress: number;
-  featureProgress: ReturnType<typeof calcFeatureProgress>;
+  featureProgress: ReturnType<typeof summarizeProgress>["featureProgress"];
   statusCounts: Record<TaskStatus, number>;
 };
 
@@ -66,7 +61,7 @@ async function loadDashboard(projectId: string): Promise<DashboardData> {
     projectRequest,
     projectApi.members(projectId),
     projectApi.tasks(projectId),
-    // 진행률 API(팀원 B, 7주차 예정)가 아직 없는 서버에서는 null로 받아 아래에서 대체한다.
+    // 진행률 API(팀원 B 8주차)가 실패해도 Dashboard는 보여야 하므로 null로 받아 트리로 대체한다.
     projectApi.progress(projectId).catch(() => null),
     projectRequest.then((p) => loadActivity(projectId, !!p.repositoryFullName)),
   ]);
@@ -78,12 +73,9 @@ async function loadDashboard(projectId: string): Promise<DashboardData> {
     activity: activityResult.activity,
     repoLinked: !!project.repositoryFullName,
     activityFailed: activityResult.activityFailed,
-    // 전체 진행률은 서버(팀원 B의 진행률 API)가 계산한 정수를 쓰고, 없으면 같은 규칙
-    // (완료 리프 비율)으로 Task에서 산출한다.
-    projectProgress: progress?.projectProgress ?? calcProgress(tree),
-    // 기능별 진행도는 '기능'의 단위가 아직 확정되지 않아 최상위 Task 기준으로 프론트가 집계한다.
-    featureProgress: calcFeatureProgress(tree),
-    statusCounts: countLeafStatuses(tree),
+    // 전체 진행률·상태별 개수·기능별 진행도(최상위 Task 단위)는 서버(팀원 B의 진행률 API)
+    // 계산 결과를 쓰고, 없으면 같은 규칙(완료 리프 비율)으로 Task에서 산출한다.
+    ...summarizeProgress(tree, progress),
   };
 }
 

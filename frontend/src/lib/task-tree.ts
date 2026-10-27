@@ -218,6 +218,43 @@ export function calcFeatureProgress(tasks: Task[]): FeatureProgress[] {
   }));
 }
 
+/** GET /api/projects/{id}/progress 응답 중 Dashboard가 쓰는 부분. */
+export type ServerProgress = {
+  projectProgress: number;
+  leafCounts: { notStarted: number; inProgress: number; done: number };
+  tasks: TaskProgressRate[];
+};
+
+/**
+ * Dashboard의 세 지표(전체 진행률·상태별 개수·기능별 진행도)를 만든다.
+ * 서버 진행률이 있으면 세 값을 모두 그 응답에서 가져와 같은 계산 결과로 맞추고,
+ * 없으면(조회 실패) 같은 규칙으로 트리에서 산출한다. 기능 목록과 이름은 트리의 최상위 Task에서 온다.
+ */
+export function summarizeProgress(tasks: Task[], server: ServerProgress | null) {
+  const features = calcFeatureProgress(tasks);
+  if (!server) {
+    return {
+      projectProgress: calcProgress(tasks),
+      statusCounts: countLeafStatuses(tasks),
+      featureProgress: features,
+    };
+  }
+  const rateById = new Map(server.tasks.map((t) => [t.taskId, t.progressRate]));
+  return {
+    projectProgress: server.projectProgress,
+    statusCounts: {
+      NOT_STARTED: server.leafCounts.notStarted,
+      IN_PROGRESS: server.leafCounts.inProgress,
+      DONE: server.leafCounts.done,
+    } satisfies Record<TaskStatus, number>,
+    // 트리와 진행률 조회 사이에 Task가 추가되면 서버 값이 없을 수 있어 트리 값으로 둔다.
+    featureProgress: features.map((f) => ({
+      ...f,
+      percentage: rateById.get(f.id) ?? f.percentage,
+    })),
+  };
+}
+
 /** AI가 생성한 트리의 전체 노드 수(상위·하위 모두). "Task N개를 만들었어요" 안내에 쓴다. */
 export function countTaskNodes(nodes: GeneratedTaskNode[]): number {
   return nodes.reduce((sum, node) => sum + 1 + countTaskNodes(node.children), 0);
