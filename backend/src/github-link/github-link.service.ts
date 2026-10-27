@@ -1,7 +1,32 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
-import { GithubLink, GithubLinkState, GithubLinkType } from '@prisma/client';
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { GithubLink, GithubLinkState, GithubLinkType, Prisma } from '@prisma/client';
 import { ErrorCode } from '../common/constants/error-code';
+import { GithubService } from '../github/github.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { ProjectAccessService } from '../project-access/project-access.service';
+import {
+  CreateTaskGithubLinkDto,
+  GithubItemType,
+  ITEM_TYPE_TO_LINK_TYPE,
+  TaskGithubLinkDto,
+  toTaskGithubLinkDto,
+} from './dto/task-github-link.dto';
+
+// GithubLink.issuePrNumber는 PostgreSQL integer 컬럼이다
+const MAX_ISSUE_PR_NUMBER = 2_147_483_647;
+// 동시에 들어온 등록 요청끼리 직렬화 충돌(P2034)이 나면 다시 시도할 횟수.
+// 재시도 때는 먼저 커밋된 매핑이 보이므로 진짜 중복은 409로 끝난다.
+const CREATE_LINK_MAX_ATTEMPTS = 3;
+// 목록 응답 순서를 고정한다(먼저 등록한 매핑이 앞)
+const LINK_ORDER: Prisma.GithubLinkOrderByWithRelationInput[] = [
+  { createdAt: 'asc' },
+  { id: 'asc' },
+];
 
 export interface CreateGithubLinkInput {
   projectId: string;
@@ -14,7 +39,75 @@ export interface CreateGithubLinkInput {
 
 @Injectable()
 export class GithubLinkService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly projectAccess: ProjectAccessService,
+    private readonly github: GithubService,
+  ) {}
+
+  /**
+   * POST /tasks/:taskId/github-links. Task에 연동 저장소의 Issue/PR 한 건을 매핑한다.
+   * 1. 입력값 검증 → 2. Task 확인 → 3. 프로젝트 멤버·연동 저장소·GitHub 토큰 확인
+   * → 4. 중복 확인 → 5. GitHub에서 실제 존재·소속 저장소 확인 → 6. 중복 재확인 후 저장
+   *
+   * 같은 Issue/PR은 프로젝트 안에서 Task 하나에만 매핑할 수 있다(Task를 옮기려면 해제 후 재등록).
+   * GitHub에서 확인한 상태를 state로 저장하고 lastSyncedAt을 등록 시각으로 채운다.
+   */
+  async linkTask(taskId: string, body: unknown, userId: string): Promise<TaskGithubLinkDto> {
+    const { type, number } = this.parseLinkInput(body);
+    const task = await this.findTaskOrThrow(taskId);
+    const context = await this.github.getRepositoryContext(task.projectId, userId);
+
+    // GitHub 호출 전에 걸러 API 호출 한도를 아낀다. 동시 요청은 저장 트랜잭션에서 다시 확인한다.
+    await this.ensureNotLinked(this.prisma, task.projectId, type, number);
+    const state = await this.github.getRepositoryItemState(context, type, number);
+
+    const link = await this.createVerifiedLink({
+      projectId: task.projectId,
+      taskId: task.id,
+      issuePrNumber: number,
+      type,
+      state,
+    });
+    return toTaskGithubLinkDto(link);
+  }
+
+  /** GET /tasks/:taskId/github-links. Task에 매핑된 Issue/PR 목록(DB 저장값, GitHub 조회 없음). */
+  async listTaskLinks(taskId: string, userId: string): Promise<TaskGithubLinkDto[]> {
+    const task = await this.findTaskOrThrow(taskId);
+    await this.projectAccess.requireMember(task.projectId, userId);
+    const links = await this.findLinksByTask(task.projectId, task.id);
+    return links.map(toTaskGithubLinkDto);
+  }
+
+  /**
+   * GET /projects/:projectId/github-links. 프로젝트 전체 매핑 목록(DB 저장값, GitHub 조회 없음).
+   * Task가 삭제되어 taskId가 null이 된 프로젝트 단위 매핑도 포함한다.
+   */
+  async listProjectLinks(projectId: string, userId: string): Promise<TaskGithubLinkDto[]> {
+    await this.projectAccess.requireMember(projectId, userId);
+    const links = await this.findLinksByProject(projectId);
+    return links.map(toTaskGithubLinkDto);
+  }
+
+  /**
+   * DELETE /projects/:projectId/github-links/:linkId. 매핑만 지우며 GitHub Issue/PR은 건드리지 않는다.
+   * 다른 프로젝트의 매핑 id는 없는 것과 같게 LINK_NOT_FOUND로 처리한다.
+   */
+  async unlink(projectId: string, linkId: string, userId: string): Promise<null> {
+    await this.projectAccess.requireMember(projectId, userId);
+
+    // 조회 후 삭제 대신 조건부 삭제 한 번으로 처리해 동시 해제 요청에도 404/200이 정확히 갈린다
+    const { count } = await this.prisma.githubLink.deleteMany({ where: { id: linkId, projectId } });
+    if (count === 0) {
+      throw new NotFoundException({
+        errorCode: ErrorCode.LINK_NOT_FOUND,
+        message: '해제할 매핑을 찾을 수 없습니다.',
+      });
+    }
+
+    return null;
+  }
 
   /**
    * Task(또는 프로젝트) ↔ GitHub Issue/PR 매핑을 저장한다.
@@ -94,7 +187,7 @@ export class GithubLinkService {
       });
     }
 
-    return this.prisma.githubLink.findMany({ where: { projectId } });
+    return this.prisma.githubLink.findMany({ where: { projectId }, orderBy: LINK_ORDER });
   }
 
   /**
@@ -125,6 +218,98 @@ export class GithubLinkService {
       });
     }
 
-    return this.prisma.githubLink.findMany({ where: { projectId, taskId } });
+    return this.prisma.githubLink.findMany({ where: { projectId, taskId }, orderBy: LINK_ORDER });
+  }
+
+  /** 요청 본문을 검증해 DB 값으로 바꾼다. DTO 검증 계층이 없으므로 DB 조회 전에 여기서 거른다. */
+  private parseLinkInput(body: unknown): { type: GithubLinkType; number: number } {
+    const input = (body ?? {}) as Partial<CreateTaskGithubLinkDto>;
+    const itemType = input.itemType as GithubItemType;
+
+    if (!Object.prototype.hasOwnProperty.call(ITEM_TYPE_TO_LINK_TYPE, itemType)) {
+      throw new BadRequestException({
+        errorCode: ErrorCode.VALIDATION_ERROR,
+        message: "itemType은 'issue' 또는 'pr'이어야 합니다.",
+      });
+    }
+
+    const number = input.githubItemNumber;
+    if (
+      typeof number !== 'number' ||
+      !Number.isInteger(number) ||
+      number <= 0 ||
+      number > MAX_ISSUE_PR_NUMBER
+    ) {
+      throw new BadRequestException({
+        errorCode: ErrorCode.VALIDATION_ERROR,
+        message: 'githubItemNumber는 양의 정수여야 합니다.',
+      });
+    }
+
+    return { type: ITEM_TYPE_TO_LINK_TYPE[itemType], number };
+  }
+
+  private async findTaskOrThrow(taskId: string): Promise<{ id: string; projectId: string }> {
+    const task = await this.prisma.task.findUnique({
+      where: { id: taskId },
+      select: { id: true, projectId: true },
+    });
+    if (!task) {
+      throw new NotFoundException({
+        errorCode: ErrorCode.TASK_NOT_FOUND,
+        message: 'Task를 찾을 수 없습니다.',
+      });
+    }
+    return task;
+  }
+
+  /** 같은 프로젝트에 같은 Issue/PR 매핑이 있으면 409. Task가 달라도 막는다. */
+  private async ensureNotLinked(
+    client: Prisma.TransactionClient,
+    projectId: string,
+    type: GithubLinkType,
+    issuePrNumber: number,
+  ): Promise<void> {
+    const existing = await client.githubLink.findFirst({
+      where: { projectId, type, issuePrNumber },
+      select: { taskId: true },
+    });
+    if (!existing) return;
+
+    const label = `${type === GithubLinkType.ISSUE ? 'Issue' : 'PR'} #${issuePrNumber}`;
+    throw new ConflictException({
+      errorCode: ErrorCode.LINK_ALREADY_EXISTS,
+      message: existing.taskId
+        ? `${label}은(는) 이미 Task에 매핑되어 있습니다. 기존 매핑을 해제한 뒤 다시 시도해 주세요.`
+        : `${label}은(는) 이미 프로젝트 단위 매핑으로 남아 있습니다. 기존 매핑을 해제한 뒤 다시 시도해 주세요.`,
+    });
+  }
+
+  /**
+   * 중복 확인과 저장을 Serializable 트랜잭션 하나로 묶는다. 스키마에 유니크 제약이 없어
+   * 같은 항목을 동시에 등록하는 요청이 둘 다 저장되는 것을 DB 격리 수준으로 막는다.
+   */
+  private async createVerifiedLink(data: {
+    projectId: string;
+    taskId: string;
+    issuePrNumber: number;
+    type: GithubLinkType;
+    state: GithubLinkState;
+  }): Promise<GithubLink> {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await this.prisma.$transaction(
+          async (tx) => {
+            await this.ensureNotLinked(tx, data.projectId, data.type, data.issuePrNumber);
+            return tx.githubLink.create({ data: { ...data, lastSyncedAt: new Date() } });
+          },
+          { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+        );
+      } catch (error) {
+        const serializationFailure =
+          error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2034';
+        if (!serializationFailure || attempt >= CREATE_LINK_MAX_ATTEMPTS) throw error;
+      }
+    }
   }
 }

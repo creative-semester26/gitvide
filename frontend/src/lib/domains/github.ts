@@ -68,17 +68,20 @@ export type GithubItem = {
 
 /**
  * Task ↔ Issue/PR 매핑. Task 1건에 여러 건이 붙을 수 있다(1:N).
- * 매핑 API는 아직 없다(백엔드 GithubLinkController에 엔드포인트가 없음, 팀원 B 7주차).
- * 형태는 3주차 명세 기준 목업이며, 상태 값만 Issue/PR 응답과 같은 대문자로 맞췄다.
+ * 팀원 B의 8주차 구현(docs/api/api-github.md "Task – Issue/PR 매핑") 기준이다.
+ * 같은 Issue/PR은 프로젝트 안에서 Task 하나에만 매핑된다(중복은 409 LINK_ALREADY_EXISTS).
  */
 export type TaskGithubLink = {
   id: string;
-  taskId: string;
+  projectId: string;
+  /** Task가 삭제되면 null. 매핑은 지워지지 않고 프로젝트 단위 매핑으로 남는다. */
+  taskId: string | null;
   itemType: GithubItemType;
   githubItemNumber: number;
+  /** 매핑 등록·동기화 시점에 GitHub에서 확인한 상태 */
   githubState: GithubItemState;
-  /** ISO 8601 */
-  lastSyncedAt: string;
+  /** ISO 8601. 매핑 API 이전에 저장된 매핑은 null일 수 있다. */
+  lastSyncedAt: string | null;
 };
 
 /** 목록 화면에서 Issue/PR 한 건을 식별하는 key. */
@@ -159,10 +162,11 @@ export const mockPulls: MockGithubItem[] = [
   { number: 12, title: "GitHub OAuth 로그인 구현", state: "MERGED", assignees: [DOHYUN] },
 ];
 
-/** 목업 응답: 프로젝트 전체 매핑 (매핑 API 미구현 — 요청 예정 형태) */
+/** 목업 응답: GET /projects/1/github-links (등록한 순서) */
 export const mockTaskGithubLinks: TaskGithubLink[] = [
   {
     id: "gl1",
+    projectId: "1",
     taskId: "t1-1",
     itemType: "pr",
     githubItemNumber: 12,
@@ -171,6 +175,7 @@ export const mockTaskGithubLinks: TaskGithubLink[] = [
   },
   {
     id: "gl2",
+    projectId: "1",
     taskId: "t2-1",
     itemType: "pr",
     githubItemNumber: 21,
@@ -179,6 +184,7 @@ export const mockTaskGithubLinks: TaskGithubLink[] = [
   },
   {
     id: "gl3",
+    projectId: "1",
     taskId: "t3-1",
     itemType: "pr",
     githubItemNumber: 30,

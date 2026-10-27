@@ -1,23 +1,49 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
 import Image from "next/image";
 import { GitBranch, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import { describeApiError } from "@/lib/api-error-messages";
+import { usesMockApi } from "@/lib/api";
+import { API_ERROR_MESSAGES, describeApiError } from "@/lib/api-error-messages";
 import { authApi } from "@/lib/services/auth";
 import { session } from "@/lib/session";
+
+const noopSubscribe = () => () => {};
+
+/**
+ * 백엔드 OAuth 콜백이 실패하면 /login?error=<errorCode>로 돌려보낸다(팀원 A). 서버 렌더에는
+ * 주소가 없으므로 하이드레이션 뒤에 읽는다(첫 렌더는 null).
+ */
+function useOAuthError(): string | null {
+  const code = useSyncExternalStore(
+    noopSubscribe,
+    () => new URLSearchParams(window.location.search).get("error"),
+    () => null
+  );
+  if (!code) return null;
+  return API_ERROR_MESSAGES[code] ?? "GitHub 로그인에 실패했어요. 다시 시도해주세요";
+}
 
 export default function LoginPage() {
   const router = useRouter();
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const oauthError = useOAuthError();
+  const shownError = error ?? (isLoading ? null : oauthError);
 
   async function handleLogin() {
     setError(null);
     setIsLoading(true);
+    // 실제 API 모드는 백엔드 /auth/github로 페이지를 이동한다. 로그인이 끝나면 백엔드가
+    // Refresh 쿠키를 심고 /auth/callback으로 돌려보낸다. 목업용 POST /auth/login은 서버에 없다
+    // (8주차 실서버 확인에서 "Cannot POST /auth/login"으로 발견).
+    if (!usesMockApi) {
+      authApi.redirectToGithubLogin();
+      return;
+    }
     try {
       const { user } = await authApi.login();
       session.set(user);
@@ -61,9 +87,9 @@ export default function LoginPage() {
             {isLoading ? "로그인 중..." : "GitHub로 로그인"}
           </Button>
 
-          {error && (
+          {shownError && (
             <p className="w-full rounded-md border border-red-900/50 bg-red-950/30 px-3 py-2 text-xs text-red-400">
-              {error}
+              {shownError}
             </p>
           )}
         </CardContent>

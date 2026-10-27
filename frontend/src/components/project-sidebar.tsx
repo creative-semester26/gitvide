@@ -156,7 +156,7 @@ export function ProjectSidebar({ projectId }: { projectId: string }) {
   const pathname = usePathname();
   const [isOpen, setIsOpen] = useState(false);
   const [projectName, setProjectName] = useState("프로젝트");
-  // 실제 API 모드에는 아직 사용자 정보 조회 API가 없어 목업 로그인 때만 이름이 채워진다.
+  // 실제 API 모드는 로그인 콜백 또는 재발급 직후(authApi.ensureSignedIn) /users/me로 이름을 채운다.
   const userName = useSessionUser()?.name ?? "사용자";
 
   useEffect(() => {

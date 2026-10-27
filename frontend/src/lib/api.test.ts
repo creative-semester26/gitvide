@@ -269,8 +269,9 @@ describe("Access 토큰 재발급", () => {
 });
 
 /**
- * 백엔드 ErrorCode enum(backend/src/common/constants/error-code.ts, 6주차 main 7b4f08a 기준 —
- * 팀원 A의 공통 에러 코드 확정 PR #6, 팀원 B의 GitHub 연동 PR #5·#7 병합 후, 31개).
+ * 백엔드 ErrorCode enum(backend/src/common/constants/error-code.ts). 6주차 main 7b4f08a의 31개
+ * (팀원 A의 공통 에러 코드 확정 PR #6, 팀원 B의 GitHub 연동 PR #5·#7)에 8주차 member-b e1d31b6의
+ * 매핑 API 코드 3개를 더한 34개.
  * 백엔드에 코드가 추가되면 이 목록도 함께 갱신한다(docs/api/error-codes.md와 같은 목록).
  */
 const BACKEND_ERROR_CODES = [
@@ -290,6 +291,9 @@ const BACKEND_ERROR_CODES = [
   "GITHUB_OAUTH_APP_RESTRICTED",
   "GITHUB_SSO_REQUIRED",
   "GITHUB_REPOSITORY_NOT_ACCESSIBLE",
+  "GITHUB_ITEM_NOT_FOUND",
+  "LINK_ALREADY_EXISTS",
+  "LINK_NOT_FOUND",
   "PROJECT_NOT_FOUND",
   "PROJECT_ACCESS_DENIED",
   "PROJECT_OWNER_REQUIRED",
@@ -310,9 +314,6 @@ const BACKEND_ERROR_CODES = [
 /** 서버 message가 상황별로 더 구체적이라 일부러 화면 문구를 두지 않는 코드. */
 const SERVER_MESSAGE_CODES = ["VALIDATION_ERROR", "NOT_FOUND"];
 
-/** 서버에 아직 없는 매핑 API(팀원 B 7주차)의 목업에서만 쓰는 코드. 서버가 나오면 다시 맞춘다. */
-const MOCK_ONLY_CODES = ["GITHUB_ITEM_NOT_FOUND", "LINK_ALREADY_EXISTS"];
-
 describe("백엔드 에러코드 대응표", () => {
   it("백엔드의 모든 코드는 화면 문구가 있거나 서버 문구를 쓰도록 정해져 있다", () => {
     const undecided = BACKEND_ERROR_CODES.filter(
@@ -324,7 +325,7 @@ describe("백엔드 에러코드 대응표", () => {
   it("대응표에 백엔드에 없는 코드가 남아 있지 않다", () => {
     // 3주차 명세에만 있던 코드(REPO_NOT_LINKED 등)가 남아 있으면 화면이 오지 않을 응답을 기다린다.
     const stale = Object.keys(API_ERROR_MESSAGES).filter(
-      (code) => !BACKEND_ERROR_CODES.includes(code) && !MOCK_ONLY_CODES.includes(code)
+      (code) => !BACKEND_ERROR_CODES.includes(code)
     );
     expect(stale).toEqual([]);
   });
