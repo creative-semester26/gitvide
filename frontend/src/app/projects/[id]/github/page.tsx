@@ -40,7 +40,8 @@ export default function GithubConnectPage({
   const [connectedName, setConnectedName] = useState<string | null>(null);
   const [myRole, setMyRole] = useState<MemberRole | null>(null);
   const [pending, setPending] = useState(false);
-  const userName = useSessionUser()?.name ?? "사용자";
+  const sessionUser = useSessionUser();
+  const userName = sessionUser?.name ?? "사용자";
   // 고정 문구 대신 /users/me의 githubConnected로 실제 연동 여부를 보여준다.
   const githubConnected = useGithubConnected();
 
@@ -104,7 +105,7 @@ export default function GithubConnectPage({
       </h1>
 
       <div className="mb-6 flex items-center gap-3 rounded-md border border-border bg-card px-4 py-3">
-        <AvatarFallbackCircle label="나" className="h-9 w-9" />
+        <AvatarFallbackCircle label="나" src={sessionUser?.avatarUrl} className="h-9 w-9" />
         <div>
           <p className="text-sm font-medium text-foreground">{userName}</p>
           <p

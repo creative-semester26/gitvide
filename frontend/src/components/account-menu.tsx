@@ -23,7 +23,8 @@ import { cn } from "@/lib/utils";
 export function AccountMenu() {
   const router = useRouter();
   // 실제 API 모드는 로그인 콜백 또는 재발급 직후(authApi.ensureSignedIn) /users/me로 이름을 채운다.
-  const userName = useSessionUser()?.name ?? "사용자";
+  const sessionUser = useSessionUser();
+  const userName = sessionUser?.name ?? "사용자";
   const githubConnected = useGithubConnected();
 
   async function handleLogout() {
@@ -44,7 +45,7 @@ export function AccountMenu() {
         aria-label="계정 메뉴"
         className="rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
       >
-        <AvatarFallbackCircle label="나" className="h-8 w-8" />
+        <AvatarFallbackCircle label="나" src={sessionUser?.avatarUrl} className="h-8 w-8" />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-56">
         <DropdownMenuGroup>

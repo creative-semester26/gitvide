@@ -66,8 +66,10 @@ C(Frontend·Dashboard 및 핵심 화면), D(Frontend·UI/UX 및 GitHub 연동 �
   방식이다. 처음에는 OS 설정을 따르고, GNB의 해/달 버튼(`theme-toggle.tsx`)을 누르면 그 선택을 localStorage에
   저장한다. 테마는 브라우저에서만 알 수 있으므로 첫 렌더에서 `resolvedTheme`으로 화면을 바꾸지 않는다.
 - 화면 틀: 프로젝트 화면은 `ProjectShell`(`project-sidebar.tsx`: 사이드바 + GNB + 본문), 프로젝트 목록·생성
-  화면은 `projects/layout.tsx`의 `ProjectsHeader`. GNB(`app-header.tsx`) 오른쪽에 테마 버튼과 계정 메뉴
-  (`account-menu.tsx`, 이름·로그아웃)가 있다.
+  화면은 `projects/layout.tsx`의 `ProjectsHeader`. 두 GNB 모두 "내 프로젝트 › …" 경로로 시작한다. 프로젝트
+  이름은 GNB에만 두고(`project-switcher.tsx`: 누르면 같은 화면을 유지한 채 다른 프로젝트로 전환) 사이드바에는
+  메뉴만 둔다. GNB(`app-header.tsx`) 오른쪽에 테마 버튼과 계정 메뉴(`account-menu.tsx`: GitHub 프로필 사진,
+  이름, 연동 상태, 로그아웃)가 있다.
   `yellow-500` 같은 Tailwind 기본 색상 하드코딩 금지 — 필요하면 토큰을 새로 추가한다.
 - Chart.js는 canvas에 직접 그리므로 CSS 변수를 못 읽는다. `src/components/charts/chart-tokens.ts`의
   `useChartTokens()`로 런타임에 토큰 값을 읽어 전달한다(SSR 안전, `useSyncExternalStore` 사용).

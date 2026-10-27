@@ -15,6 +15,7 @@ import {
   ChevronRight,
 } from "lucide-react";
 import { AppHeader } from "@/components/app-header";
+import { ProjectSwitcher } from "@/components/project-switcher";
 import { projectApi } from "@/lib/services/project";
 import { cn } from "@/lib/utils";
 
@@ -61,12 +62,10 @@ function NavItem({
 
 function SidebarContent({
   navItems,
-  projectName,
   pathname,
   onNavigate,
 }: {
   navItems: NavEntry[];
-  projectName: string;
   pathname: string | null;
   onNavigate: () => void;
 }) {
@@ -77,11 +76,6 @@ function SidebarContent({
           <Image src="/logo.png" alt="GitVide" width={28} height={28} className="rounded-md" />
           <span className="text-sm font-semibold text-foreground">GitVide</span>
         </Link>
-      </div>
-
-      <div className="px-4 pb-2">
-        <p className="truncate text-xs text-muted-foreground">현재 프로젝트</p>
-        <p className="truncate text-sm font-medium text-foreground">{projectName}</p>
       </div>
 
       <nav className="flex flex-1 flex-col gap-1 px-3 py-2">
@@ -100,7 +94,9 @@ function SidebarContent({
 
 /**
  * 프로젝트 화면의 틀: 왼쪽 사이드바 + 오른쪽 위 GNB + 본문.
- * GNB 왼쪽에는 "프로젝트 이름 › 현재 화면" 경로를 두고, 모바일에서는 그 앞에 메뉴 열기 버튼을 둔다.
+ * GNB 왼쪽에는 "내 프로젝트 › 프로젝트 이름 › 현재 화면" 경로를 둔다. 프로젝트 목록 화면의 GNB와
+ * 같은 형태라 어디서든 한 번에 목록으로 돌아갈 수 있다. 프로젝트 이름은 여기에만 보여주고(누르면
+ * 다른 프로젝트로 전환, ProjectSwitcher) 사이드바에는 메뉴만 둔다. 모바일에서는 폭이 좁아 "내 프로젝트"를 숨기고 메뉴 열기 버튼을 앞에 둔다.
  */
 export function ProjectShell({
   projectId,
@@ -114,6 +110,8 @@ export function ProjectShell({
   const [projectName, setProjectName] = useState("프로젝트");
   const navItems = projectNavItems(projectId);
   const currentPage = navItems.find((item) => item.href === pathname)?.label;
+  // 다른 프로젝트로 옮길 때 지금 보던 화면을 유지하려고, 프로젝트 id 뒤의 경로를 떼어 둔다.
+  const section = pathname?.slice(`/projects/${projectId}`.length) || "/dashboard";
 
   useEffect(() => {
     let cancelled = false;
@@ -137,7 +135,6 @@ export function ProjectShell({
       <aside className="hidden w-60 shrink-0 border-r border-border lg:sticky lg:top-0 lg:block lg:h-screen lg:overflow-y-auto">
         <SidebarContent
           navItems={navItems}
-          projectName={projectName}
           pathname={pathname}
           onNavigate={() => {}}
         />
@@ -154,14 +151,17 @@ export function ProjectShell({
             <Menu className="h-5 w-5" />
           </button>
           <nav aria-label="현재 위치" className="flex min-w-0 items-center gap-1.5 text-sm">
-            <span
-              className={cn(
-                "truncate",
-                currentPage ? "text-muted-foreground" : "font-medium text-foreground"
-              )}
+            <Link
+              href="/projects"
+              className="hidden shrink-0 text-muted-foreground hover:text-foreground sm:inline"
             >
-              {projectName}
-            </span>
+              내 프로젝트
+            </Link>
+            <ChevronRight
+              aria-hidden
+              className="hidden h-4 w-4 shrink-0 text-muted-foreground sm:block"
+            />
+            <ProjectSwitcher projectId={projectId} projectName={projectName} section={section} />
             {currentPage && (
               <>
                 <ChevronRight aria-hidden className="h-4 w-4 shrink-0 text-muted-foreground" />
@@ -197,7 +197,6 @@ export function ProjectShell({
             <div className="h-[calc(100%-3rem)]">
               <SidebarContent
                 navItems={navItems}
-                projectName={projectName}
                 pathname={pathname}
                 onNavigate={() => setIsOpen(false)}
               />
