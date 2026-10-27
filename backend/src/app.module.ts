@@ -8,6 +8,7 @@ import { ProjectsModule } from './projects/projects.module';
 import { TasksModule } from './tasks/tasks.module';
 import { GithubLinkModule } from './github-link/github-link.module';
 import { GithubModule } from './github/github.module';
+import { ProgressModule } from './progress/progress.module';
 
 @Module({
   imports: [
@@ -20,6 +21,7 @@ import { GithubModule } from './github/github.module';
     TasksModule,
     GithubLinkModule,
     GithubModule,
+    ProgressModule,
   ],
   controllers: [AppController],
 })

@@ -1,5 +1,5 @@
 import { ForbiddenException, HttpException } from '@nestjs/common';
-import { MemberRole } from '@prisma/client';
+import { GithubLinkState, GithubLinkType, MemberRole } from '@prisma/client';
 import { ErrorCode } from '../common/constants/error-code';
 import { PrismaService } from '../prisma/prisma.service';
 import { ProjectAccessService } from '../project-access/project-access.service';
@@ -731,6 +731,168 @@ describe('GithubService', () => {
         status: 403,
         errorCode: ErrorCode.GITHUB_API_ERROR,
       });
+    });
+  });
+
+  describe('getRepositoryItemState (매핑 등록 전 Issue/PR 존재 확인)', () => {
+    const context = {
+      owner: 'creative-semester26',
+      repo: 'backend',
+      fullName: 'creative-semester26/backend',
+      accessToken: 'gho_secret',
+    };
+    const REPO_API_URL = 'https://api.github.com/repos/creative-semester26/backend';
+    const singleIssue = (overrides: Partial<GithubIssueResponse> = {}) =>
+      issueFixture({ number: 12, repository_url: REPO_API_URL, ...overrides });
+    const singlePull = (overrides: Partial<GithubPullResponse> = {}) =>
+      pullFixture({
+        number: 34,
+        base: { repo: { full_name: 'creative-semester26/backend' } },
+        ...overrides,
+      });
+    const calledUrls = () =>
+      fetchMock.mock.calls.map(([url]) => (url as URL).toString());
+
+    it('Issue는 GET /repos/{owner}/{repo}/issues/{number}를 요청자 토큰으로 조회해 상태를 돌려준다', async () => {
+      fetchMock.mockResolvedValue(jsonResponse(singleIssue()));
+
+      await expect(
+        service.getRepositoryItemState(context, GithubLinkType.ISSUE, 12),
+      ).resolves.toBe(GithubLinkState.OPEN);
+
+      expect(calledUrls()).toEqual([`${REPO_API_URL}/issues/12`]);
+      const [, init] = fetchMock.mock.calls[0] as [URL, RequestInit];
+      expect(init.headers).toMatchObject({ Authorization: 'Bearer gho_secret' });
+    });
+
+    it('닫힌 Issue는 CLOSED다', async () => {
+      fetchMock.mockResolvedValue(jsonResponse(singleIssue({ state: 'closed' })));
+
+      await expect(
+        service.getRepositoryItemState(context, GithubLinkType.ISSUE, 12),
+      ).resolves.toBe(GithubLinkState.CLOSED);
+    });
+
+    it.each([
+      { pull: { state: 'open' as const, merged_at: null }, expected: GithubLinkState.OPEN },
+      { pull: { state: 'closed' as const, merged_at: null }, expected: GithubLinkState.CLOSED },
+      {
+        pull: { state: 'closed' as const, merged_at: '2026-10-20T00:00:00Z' },
+        expected: GithubLinkState.MERGED,
+      },
+    ])('PR은 GET .../pulls/{number}로 조회하고 $expected로 변환한다', async ({ pull, expected }) => {
+      fetchMock.mockResolvedValue(jsonResponse(singlePull(pull)));
+
+      await expect(service.getRepositoryItemState(context, GithubLinkType.PR, 34)).resolves.toBe(
+        expected,
+      );
+      expect(calledUrls()).toEqual([`${REPO_API_URL}/pulls/34`]);
+    });
+
+    it('Issue로 요청한 번호가 PR이면 404 GITHUB_ITEM_NOT_FOUND다', async () => {
+      fetchMock.mockResolvedValue(jsonResponse(singleIssue({ pull_request: {} })));
+
+      await expect(
+        httpErrorOf(service.getRepositoryItemState(context, GithubLinkType.ISSUE, 12)),
+      ).resolves.toEqual({ status: 404, errorCode: ErrorCode.GITHUB_ITEM_NOT_FOUND });
+    });
+
+    it.each([404, 410])(
+      '항목이 %p이고 저장소는 조회되면 404 GITHUB_ITEM_NOT_FOUND다',
+      async (status) => {
+        fetchMock
+          .mockResolvedValueOnce(jsonResponse({ message: 'Not Found' }, status))
+          .mockResolvedValueOnce(jsonResponse(repositoryFixture()));
+
+        await expect(
+          httpErrorOf(service.getRepositoryItemState(context, GithubLinkType.PR, 999)),
+        ).resolves.toEqual({ status: 404, errorCode: ErrorCode.GITHUB_ITEM_NOT_FOUND });
+        expect(calledUrls()).toEqual([`${REPO_API_URL}/pulls/999`, REPO_API_URL]);
+      },
+    );
+
+    it('항목과 저장소가 모두 404이면 저장소 접근 문제이므로 기존 규칙대로 404 GITHUB_API_ERROR다', async () => {
+      fetchMock.mockResolvedValue(jsonResponse({ message: 'Not Found' }, 404));
+
+      await expect(
+        httpErrorOf(service.getRepositoryItemState(context, GithubLinkType.ISSUE, 12)),
+      ).resolves.toEqual({ status: 404, errorCode: ErrorCode.GITHUB_API_ERROR });
+    });
+
+    it.each([
+      {
+        name: 'GitHub 토큰 만료(401)',
+        response: () => jsonResponse({ message: 'Bad credentials' }, 401),
+        expected: { status: 403, errorCode: ErrorCode.GITHUB_API_ERROR },
+      },
+      {
+        name: 'rate limit(403 + remaining 0)',
+        response: () =>
+          jsonResponse({ message: 'API rate limit exceeded' }, 403, { 'X-RateLimit-Remaining': '0' }),
+        expected: { status: 429, errorCode: ErrorCode.GITHUB_API_ERROR },
+      },
+      {
+        name: 'GitHub 서버 오류(500)',
+        response: () => jsonResponse({ message: 'Server Error' }, 500),
+        expected: { status: 502, errorCode: ErrorCode.GITHUB_API_ERROR },
+      },
+    ])('$name → $expected.status $expected.errorCode', async ({ response, expected }) => {
+      fetchMock.mockResolvedValue(response());
+
+      await expect(
+        httpErrorOf(service.getRepositoryItemState(context, GithubLinkType.ISSUE, 12)),
+      ).resolves.toEqual(expected);
+    });
+
+    it('GitHub에 연결하지 못하면 502 GITHUB_API_ERROR다', async () => {
+      fetchMock.mockRejectedValue(new TypeError('fetch failed'));
+
+      await expect(
+        httpErrorOf(service.getRepositoryItemState(context, GithubLinkType.PR, 34)),
+      ).resolves.toEqual({ status: 502, errorCode: ErrorCode.GITHUB_API_ERROR });
+    });
+
+    it('저장소 이름 대소문자만 다르면 같은 저장소로 보고 추가 조회하지 않는다', async () => {
+      fetchMock.mockResolvedValue(
+        jsonResponse(singlePull({ base: { repo: { full_name: 'Creative-Semester26/Backend' } } })),
+      );
+
+      await expect(service.getRepositoryItemState(context, GithubLinkType.PR, 34)).resolves.toBe(
+        GithubLinkState.OPEN,
+      );
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('다른 저장소로 이동(transfer)된 Issue는 404 GITHUB_ITEM_NOT_FOUND다', async () => {
+      fetchMock
+        .mockResolvedValueOnce(
+          jsonResponse(
+            singleIssue({ repository_url: 'https://api.github.com/repos/someone/elsewhere' }),
+          ),
+        )
+        .mockResolvedValueOnce(
+          jsonResponse(repositoryFixture({ full_name: 'creative-semester26/backend' })),
+        );
+
+      await expect(
+        httpErrorOf(service.getRepositoryItemState(context, GithubLinkType.ISSUE, 12)),
+      ).resolves.toEqual({ status: 404, errorCode: ErrorCode.GITHUB_ITEM_NOT_FOUND });
+    });
+
+    it('연동 저장소 이름이 바뀐 경우(GitHub 리다이렉트)에는 현재 정식 이름과 같으므로 통과한다', async () => {
+      fetchMock
+        .mockResolvedValueOnce(
+          jsonResponse(
+            singleIssue({ repository_url: 'https://api.github.com/repos/creative-semester26/api' }),
+          ),
+        )
+        .mockResolvedValueOnce(
+          jsonResponse(repositoryFixture({ full_name: 'creative-semester26/api' })),
+        );
+
+      await expect(
+        service.getRepositoryItemState(context, GithubLinkType.ISSUE, 12),
+      ).resolves.toBe(GithubLinkState.OPEN);
     });
   });
 });

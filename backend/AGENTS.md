@@ -63,5 +63,9 @@ npm run build
 
 ## 알려진 상태
 
-- `github-link` 모듈은 저장 로직(`GithubLinkService.createLink`)만 있고 컨트롤러에 라우트가 없다.
-  Task–Issue 매핑 API(등록·목록·해제)는 아직 HTTP로 열려 있지 않다(프론트는 목 API로 동작 중).
+- `github-link` 모듈이 Task–Issue/PR 매핑 API(등록·조회·해제)를 제공한다(7주차, `../docs/api/api-github.md`).
+  등록 시 GitHub 존재 확인은 `GithubService.getRepositoryItemState`를 거친다.
+- `progress` 모듈이 리프 Task 기준 진행률을 계산하고 `GET /projects/:projectId/progress`로 제공한다. 프론트
+  `frontend/src/lib/task-tree.ts`의 `calcProgress`와 같은 결과를 내야 하며 `progress.frontend-parity.spec.ts`가
+  확인한다. 완료는 Task 상태(DONE)로만 판정하고 Issue/PR 상태는 보지 않는다. 동기화는 아직 없다.
+- `npm run lint`는 ESLint 설정 파일이 없어 현재 실행되지 않는다.

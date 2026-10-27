@@ -7,7 +7,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { GithubLinkState } from '@prisma/client';
+import { GithubLinkState, GithubLinkType } from '@prisma/client';
 import { ErrorCode } from '../common/constants/error-code';
 import { PrismaService } from '../prisma/prisma.service';
 import { ProjectAccessService } from '../project-access/project-access.service';
@@ -45,7 +45,10 @@ const toGithubStateQuery = (state: GithubLinkState | undefined): 'all' | 'open' 
   return state === GithubLinkState.OPEN ? 'open' : 'closed';
 };
 
-export type GithubQuery = Record<string, string | number | boolean | undefined>;
+/** GitHub 저장소 이름은 대소문자를 구분하지 않는다. */
+const isSameFullName = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
+
+export type GithubQuery =Record<string, string | number | boolean | undefined>;
 
 /** 프로젝트에 연동된 저장소로 GitHub API를 호출하는 데 필요한 정보 */
 export interface GithubRepositoryContext {
@@ -131,6 +134,51 @@ export class GithubService {
       .map(toGithubPullDto)
       .filter((pull) => !stateFilter || pull.state === stateFilter);
     return this.mapAssigneeUserIds(projectId, pulls);
+  }
+
+  /**
+   * 연동 저장소에서 Issue 또는 PR 한 건을 조회해 현재 상태를 돌려준다. Task 매핑 등록 전에
+   * 실제로 존재하는 항목인지 확인하는 용도다(권한·저장소 확인은 getRepositoryContext에서 끝난 상태).
+   * - Issue로 요청했는데 PR이거나, PR로 요청했는데 Issue이면 GITHUB_ITEM_NOT_FOUND다.
+   * - 다른 저장소로 이동(transfer)된 Issue는 GitHub이 새 저장소로 리다이렉트하므로 소속 저장소를 대조한다.
+   */
+  async getRepositoryItemState(
+    context: GithubRepositoryContext,
+    type: GithubLinkType,
+    number: number,
+  ): Promise<GithubLinkState> {
+    const isIssue = type === GithubLinkType.ISSUE;
+    const label = isIssue ? 'Issue' : 'PR';
+    const repoPath = this.repositoryPath(context.owner, context.repo);
+    const response = await this.fetchGithub(
+      context.accessToken,
+      `${repoPath}/${isIssue ? 'issues' : 'pulls'}/${number}`,
+    );
+
+    // GitHub은 항목이 없을 때와 저장소에 접근할 수 없을 때 모두 404로 응답한다(삭제된 Issue는 410).
+    // 저장소를 조회해 접근 불가이면 기존 규칙(GITHUB_API_ERROR)으로, 접근 가능하면 항목 없음으로 구분한다.
+    if (response.status === HttpStatus.NOT_FOUND || response.status === HttpStatus.GONE) {
+      await this.request(context.accessToken, repoPath);
+      throw this.itemNotFound(`연결된 저장소에서 ${label} #${number}을(를) 찾을 수 없습니다.`);
+    }
+    if (!response.ok) {
+      throw this.toGithubApiException(response);
+    }
+
+    if (isIssue) {
+      const issue = (await response.json()) as GithubIssueResponse;
+      // Issues API는 PR 번호로 조회해도 200을 돌려준다
+      if (issue.pull_request) {
+        throw this.itemNotFound(`#${number}은(는) Issue가 아니라 PR입니다. PR로 매핑해 주세요.`);
+      }
+      const itemRepository = issue.repository_url?.split('/repos/')[1];
+      await this.ensureSameRepository(context, itemRepository, label, number);
+      return toGithubIssueDto(issue).state;
+    }
+
+    const pull = (await response.json()) as GithubPullResponse;
+    await this.ensureSameRepository(context, pull.base?.repo?.full_name, label, number);
+    return toGithubPullDto(pull).state;
   }
 
   /**
@@ -262,6 +310,34 @@ export class GithubService {
         userId: userIdByGithubId.get(assignee.githubId) ?? null,
       })),
     }));
+  }
+
+  /**
+   * 조회한 Issue/PR이 프로젝트 연동 저장소의 것인지 확인한다. 응답에 저장소 정보가 없으면 요청 경로를 믿는다.
+   * 이름이 다르면 저장소 이름 변경(GitHub이 새 이름으로 리다이렉트)일 수 있어, 연동 저장소의
+   * 현재 정식 이름과 한 번 더 비교한 뒤에도 다르면 다른 저장소로 이동된 항목으로 본다.
+   */
+  private async ensureSameRepository(
+    context: GithubRepositoryContext,
+    itemRepository: string | undefined,
+    label: string,
+    number: number,
+  ): Promise<void> {
+    if (!itemRepository || isSameFullName(itemRepository, context.fullName)) return;
+
+    const repo = await this.request<GithubRepositoryResponse>(
+      context.accessToken,
+      this.repositoryPath(context.owner, context.repo),
+    );
+    if (isSameFullName(itemRepository, repo.full_name)) return;
+
+    throw this.itemNotFound(
+      `${label} #${number}은(는) 다른 저장소(${itemRepository})로 이동되어 매핑할 수 없습니다.`,
+    );
+  }
+
+  private itemNotFound(message: string): NotFoundException {
+    return new NotFoundException({ errorCode: ErrorCode.GITHUB_ITEM_NOT_FOUND, message });
   }
 
   private repositoryPath(owner: string, repo: string): string {

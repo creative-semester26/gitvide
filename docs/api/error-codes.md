@@ -72,5 +72,8 @@
 | 403 | `GITHUB_OAUTH_APP_RESTRICTED` | Organization이 이 OAuth App 접근을 제한 | Organization 관리자에게 앱 승인 요청 |
 | 403 | `GITHUB_SSO_REQUIRED` | Organization SAML SSO 인증 필요 | GitHub에서 SSO 인증 후 재시도 |
 | 403·404 | `GITHUB_REPOSITORY_NOT_ACCESSIBLE` | 저장소가 없거나 접근·읽기 권한 없음 | 저장소 이름·권한 확인 |
+| 404 | `GITHUB_ITEM_NOT_FOUND` | 매핑할 Issue/PR이 연결된 저장소에 없음 (번호 없음, 삭제됨, 유형 불일치, 다른 저장소로 이동) | 번호·유형 확인 후 목록 새로고침 |
+| 409 | `LINK_ALREADY_EXISTS` | 같은 Issue/PR이 이 프로젝트의 Task에 이미 매핑됨 | 기존 매핑을 해제한 뒤 다시 매핑 |
+| 404 | `LINK_NOT_FOUND` | 해제할 매핑이 없음 (이미 해제됨, 다른 프로젝트의 매핑 포함) | 매핑 목록 새로고침 |
 
 상황별 세부 조건은 [api-github.md](api-github.md), [api-projects.md](api-projects.md), [api-tasks.md](api-tasks.md)의 오류 표를 참고합니다.

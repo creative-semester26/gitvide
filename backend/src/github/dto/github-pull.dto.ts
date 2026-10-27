@@ -14,6 +14,8 @@ export interface GithubPullResponse {
   assignees?: GithubUserResponse[] | null;
   /** merge되지 않고 닫힌 PR은 null. Pulls API의 state에는 merged가 없어 이 값으로 구분한다 */
   merged_at: string | null;
+  /** PR이 merge될 저장소. 단건 조회에서 소속 저장소 확인에 쓴다 */
+  base?: { repo?: { full_name: string } | null };
 }
 
 export interface GithubPullDto {
