@@ -14,16 +14,20 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { authApi } from "@/lib/services/auth";
 import { useSessionUser } from "@/lib/session";
+import { githubConnectionLabel, resetUserProfile, useGithubConnected } from "@/lib/user-profile";
+import { cn } from "@/lib/utils";
 
 /**
- * GNB 오른쪽의 계정 메뉴. 아바타를 누르면 이름, GitHub 연동 상태, 로그아웃이 나온다.
+ * GNB 오른쪽의 계정 메뉴. 아바타를 누르면 이름, GitHub 연동 상태(/users/me), 로그아웃이 나온다.
  */
 export function AccountMenu() {
   const router = useRouter();
   // 실제 API 모드는 로그인 콜백 또는 재발급 직후(authApi.ensureSignedIn) /users/me로 이름을 채운다.
   const userName = useSessionUser()?.name ?? "사용자";
+  const githubConnected = useGithubConnected();
 
   async function handleLogout() {
+    resetUserProfile();
     try {
       await authApi.logout();
     } catch {
@@ -46,8 +50,13 @@ export function AccountMenu() {
         <DropdownMenuGroup>
           <DropdownMenuLabel className="flex flex-col gap-0.5 px-2 py-1.5">
             <span className="truncate text-sm font-medium text-foreground">{userName}</span>
-            <span className="truncate text-xs font-normal text-muted-foreground">
-              GitHub 연동됨
+            <span
+              className={cn(
+                "truncate text-xs font-normal",
+                githubConnected === false ? "text-destructive" : "text-muted-foreground"
+              )}
+            >
+              {githubConnectionLabel(githubConnected)}
             </span>
           </DropdownMenuLabel>
         </DropdownMenuGroup>

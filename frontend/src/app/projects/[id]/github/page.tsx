@@ -25,6 +25,7 @@ import { githubApi } from "@/lib/services/github";
 import { projectApi } from "@/lib/services/project";
 import { permissions } from "@/lib/permissions";
 import { useSessionUser } from "@/lib/session";
+import { githubConnectionLabel, useGithubConnected } from "@/lib/user-profile";
 import { isSameRepository, type Repository } from "@/lib/domains/github";
 import type { MemberRole } from "@/lib/domains/member";
 import { cn } from "@/lib/utils";
@@ -40,6 +41,8 @@ export default function GithubConnectPage({
   const [myRole, setMyRole] = useState<MemberRole | null>(null);
   const [pending, setPending] = useState(false);
   const userName = useSessionUser()?.name ?? "사용자";
+  // 고정 문구 대신 /users/me의 githubConnected로 실제 연동 여부를 보여준다.
+  const githubConnected = useGithubConnected();
 
   useEffect(() => {
     let cancelled = false;
@@ -104,7 +107,14 @@ export default function GithubConnectPage({
         <AvatarFallbackCircle label="나" className="h-9 w-9" />
         <div>
           <p className="text-sm font-medium text-foreground">{userName}</p>
-          <p className="text-xs text-muted-foreground">GitHub 계정 연동됨</p>
+          <p
+            className={cn(
+              "text-xs",
+              githubConnected === false ? "text-destructive" : "text-muted-foreground"
+            )}
+          >
+            {githubConnectionLabel(githubConnected)}
+          </p>
         </div>
       </div>
 

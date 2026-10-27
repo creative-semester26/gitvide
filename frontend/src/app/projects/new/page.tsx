@@ -119,7 +119,7 @@ export default function NewProjectPage() {
               <Button
                 onClick={handleSubmit}
                 disabled={!name.trim() || !description.trim() || isSubmitting || !canRetry}
-                className="flex-1 gap-2 bg-gradient-to-r from-primary to-emerald-400 text-primary-foreground hover:opacity-90"
+                className="flex-1 gap-2 bg-gradient-to-r from-primary to-ai-gradient-end text-primary-foreground hover:opacity-90"
               >
                 {isSubmitting ? (
                   <Loader2 className="h-4 w-4 animate-spin" />
