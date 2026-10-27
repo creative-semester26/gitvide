@@ -39,7 +39,7 @@ function readChartTokens(): ChartTokens {
   };
 }
 
-// 현재 테마는 다크 하나뿐이라 토큰 값이 바뀌지 않으므로 한 번만 읽어 재사용한다.
+// 테마가 바뀔 때만 다시 읽는다. 같은 객체를 돌려줘야 useSyncExternalStore가 불필요하게 다시 그리지 않는다.
 let cachedTokens: ChartTokens | null = null;
 
 function getTokensSnapshot() {
@@ -52,9 +52,18 @@ function getServerSnapshot(): ChartTokens | null {
   return null;
 }
 
-// 테마 전환이 생기면 이 구독에 변경 알림을 연결한다.
-function subscribe() {
-  return () => {};
+// 테마 전환은 next-themes가 <html>의 class(dark)를 바꾸는 것으로 일어난다.
+// 그 변화를 지켜보다가 캐시를 비우고 차트에 다시 그리라고 알린다.
+function subscribe(onChange: () => void) {
+  const observer = new MutationObserver(() => {
+    cachedTokens = null;
+    onChange();
+  });
+  observer.observe(document.documentElement, {
+    attributes: true,
+    attributeFilter: ["class", "style"],
+  });
+  return () => observer.disconnect();
 }
 
 /**

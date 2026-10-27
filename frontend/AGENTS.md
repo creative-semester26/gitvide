@@ -58,12 +58,20 @@ C(Frontend·Dashboard 및 핵심 화면), D(Frontend·UI/UX 및 GitHub 연동 �
 
 ## 디자인 시스템
 
-- 지금은 다크 테마만 있고, 라이트 모드 전환을 추가할 예정이다(로드맵 9회차 D). 컬러 토큰은 `src/app/globals.css`의
-  `:root`/`.dark`에 정의하고 컴포넌트에서는 항상 토큰(`bg-primary`, `text-muted-foreground`, `border-border` 등)을
-  통해 참조한다. 토큰을 거치지 않은 색은 라이트 테마에서 깨지므로, 새 토큰을 추가할 때는 두 테마의 값을 함께 정한다.
+- 라이트/다크 두 테마. 컬러 토큰은 `src/app/globals.css`의 `:root`(라이트)와 `.dark`(다크)에 같은 이름으로
+  정의하고, 컴포넌트에서는 항상 토큰(`bg-primary`, `text-muted-foreground`, `border-border` 등)을 통해 참조한다.
+  토큰을 거치지 않은 색은 한쪽 테마에서 깨지므로, 새 토큰을 추가할 때는 두 테마의 값을 함께 정한다.
+  흰 배경에서 글자 대비(4.5:1)를 지키려고 라이트의 초록·노랑은 다크보다 진하다.
+- 테마 전환은 `next-themes`(`src/components/theme-provider.tsx`)가 `<html>`에 `dark` 클래스를 붙이고 떼는
+  방식이다. 처음에는 OS 설정을 따르고, GNB의 해/달 버튼(`theme-toggle.tsx`)을 누르면 그 선택을 localStorage에
+  저장한다. 테마는 브라우저에서만 알 수 있으므로 첫 렌더에서 `resolvedTheme`으로 화면을 바꾸지 않는다.
+- 화면 틀: 프로젝트 화면은 `ProjectShell`(`project-sidebar.tsx`: 사이드바 + GNB + 본문), 프로젝트 목록·생성
+  화면은 `projects/layout.tsx`의 `ProjectsHeader`. GNB(`app-header.tsx`) 오른쪽에 테마 버튼과 계정 메뉴
+  (`account-menu.tsx`, 이름·로그아웃)가 있다.
   `yellow-500` 같은 Tailwind 기본 색상 하드코딩 금지 — 필요하면 토큰을 새로 추가한다.
 - Chart.js는 canvas에 직접 그리므로 CSS 변수를 못 읽는다. `src/components/charts/chart-tokens.ts`의
   `useChartTokens()`로 런타임에 토큰 값을 읽어 전달한다(SSR 안전, `useSyncExternalStore` 사용).
+  `<html>`의 class가 바뀌면 다시 읽으므로 테마를 바꾸면 차트 색도 바로 바뀐다.
 - 상태를 색상만으로 구분하지 않는다(WCAG 2.2 Use of Color). Task 상태 뱃지처럼 아이콘/텍스트를 병행한다.
 - 타이포그래피도 컬러와 같은 방식으로 토큰화한다. 제목류(`h1`/`h2`)는 `text-heading-page`
   `text-heading-section` `text-heading-card`만 쓰고 `text-2xl` 같은 기본 크기를 직접 쓰지 않는다.
