@@ -36,6 +36,19 @@
           }
         ]
       }
+    ],
+    "SessionStart": [
+      {
+        "matcher": "startup|resume",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/session-status.mjs\"",
+            "timeout": 15,
+            "statusMessage": "브랜치 상태 확인 중"
+          }
+        ]
+      }
     ]
   }
 }

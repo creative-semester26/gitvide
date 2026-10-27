@@ -13,7 +13,7 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 GitHub를 쓰는 소규모 개발팀을 위한 AI Task 분해 + 진행도 자동화 Dashboard.
 세종창의학기제 팀 프로젝트로, 팀원 A(Backend·인증/프로젝트 관리), B(Backend·GitHub 연동/AI/진행률),
 C(Frontend·Dashboard 및 핵심 화면), D(Frontend·UI/UX 및 GitHub 연동 화면) 4인이 역할을 나눠 개발한다.
-프로젝트 전체 배경·목표·역할 분담은 루트 `../docs/project/prd.md`, 주차별 계획은 `../docs/project/roadmap.md` 참고.
+프로젝트 전체 배경·목표·역할 분담은 루트 `../docs/project/prd.md`, 회차별 계획은 `../docs/project/roadmap.md` 참고.
 
 이 디렉터리는 모노레포(`gitvide/`)의 `frontend/`다. 형제 디렉터리로 `backend/`(NestJS)와 `shared/`가 있다.
 브랜치·커밋·병합·문서 최신화 같은 공통 규칙은 루트 `../AGENTS.md`와 `../CONTRIBUTING.md`를 따른다.
@@ -58,8 +58,9 @@ C(Frontend·Dashboard 및 핵심 화면), D(Frontend·UI/UX 및 GitHub 연동 �
 
 ## 디자인 시스템
 
-- 다크 전용 테마 (라이트 모드 없음). 컬러 토큰은 `src/app/globals.css`의 `:root`/`.dark`에 정의하고
-  컴포넌트에서는 항상 토큰(`bg-primary`, `text-muted-foreground`, `border-border` 등)을 통해 참조한다.
+- 지금은 다크 테마만 있고, 라이트 모드 전환을 추가할 예정이다(로드맵 9회차 D). 컬러 토큰은 `src/app/globals.css`의
+  `:root`/`.dark`에 정의하고 컴포넌트에서는 항상 토큰(`bg-primary`, `text-muted-foreground`, `border-border` 등)을
+  통해 참조한다. 토큰을 거치지 않은 색은 라이트 테마에서 깨지므로, 새 토큰을 추가할 때는 두 테마의 값을 함께 정한다.
   `yellow-500` 같은 Tailwind 기본 색상 하드코딩 금지 — 필요하면 토큰을 새로 추가한다.
 - Chart.js는 canvas에 직접 그리므로 CSS 변수를 못 읽는다. `src/components/charts/chart-tokens.ts`의
   `useChartTokens()`로 런타임에 토큰 값을 읽어 전달한다(SSR 안전, `useSyncExternalStore` 사용).

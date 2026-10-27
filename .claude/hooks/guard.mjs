@@ -270,24 +270,55 @@ function substitutions(command) {
   return inner;
 }
 
+// 실행기는 첫 단어만이 아니라 모든 단어에서 찾는다(env bash -c, sudo sh -c, >(bash)). 토큰 단위로 찾으므로
+// 따옴표로 묶인 커밋 메시지 속 "bash" 같은 단어는 실행기로 오인하지 않는다.
+function hasExecutor(text) {
+  return segments(text).some((seg) =>
+    seg.some((w) => EXECUTORS.has(path.basename(w.replace(/^[<>$]?\(+/, "").replace(/\)+$/, ""))))
+  );
+}
+
+// 저장소 상태(브랜치·커밋·원격)를 바꾸는 git 하위 명령. 조회(log, status, rev-list 등)는 여기에 없다.
+const STATE_CHANGING = new Set(["push", "commit", "merge", "pull", "rebase", "reset", "checkout", "switch",
+  "branch", "worktree", "cherry-pick", "revert"]);
+const BRANCH_QUERY_FLAGS = new Set(["--show-current", "-l", "--list", "-a", "--all", "-r", "--remotes", "-v", "-vv",
+  "--merged", "--no-merged", "--contains", "--no-contains", "--points-at"]);
+const BRANCH_WRITE_FLAGS = new Set(["-d", "-D", "--delete", "-m", "-M", "--move", "-c", "-C", "--copy", "-f", "--force",
+  "-u", "--set-upstream-to", "--unset-upstream", "--edit-description"]);
+
+// git branch가 조회만 하는지: 옵션 없이 부르거나(목록) 조회 옵션만 쓰고, 이름을 주거나 바꾸는 옵션이 없을 때.
+function isBranchQuery(opts) {
+  if (opts.some((o) => BRANCH_WRITE_FLAGS.has(o) || o.startsWith("--set-upstream-to="))) return false;
+  if (opts.length === 0) return true;
+  return opts.some((o) => BRANCH_QUERY_FLAGS.has(o));
+}
+
+// 명령 치환 안쪽처럼 따로 떼어 낸 명령에 상태를 바꾸는 git 명령이 있는지 본다.
+// 안에 다시 실행기가 있으면(bash -c "...") 그 안은 해석할 수 없으므로 위험한 글자가 있으면 있다고 본다.
+function changesGitState(text) {
+  if (hasExecutor(text) && RISKY_GIT.test(text)) return true;
+  return segments(text).some((seg) => {
+    const g = parseGit(seg);
+    if (!g || !STATE_CHANGING.has(g.sub)) return false;
+    return !(g.sub === "branch" && isBranchQuery(g.opts));
+  });
+}
+
 function checkBash(input) {
   const rawCommand = input.tool_input?.command;
   if (!rawCommand) return;
   const command = stripDataHeredocs(rawCommand);
 
-  // 명령 치환 안쪽, 또는 셸·eval·xargs가 실행할 내용은 토큰 단위로 해석할 수 없으므로,
-  // 위험한 git 명령이 들어 있으면 막는다(fail closed).
+  // 명령 치환($(...)·백틱) 안쪽은 해석해서, 상태를 바꾸는 git 명령이 있을 때만 막는다.
+  // `$(git branch --show-current)` 같은 조회는 통과시킨다.
+  if (substitutions(command).some(changesGitState)) {
+    block("명령 치환 안에서 브랜치·커밋·푸시 등 상태를 바꾸는 git 명령은 검사할 수 없다. 단순한 git 명령으로 나눠서 실행한다.");
+  }
+  // 셸·eval·xargs가 실행할 내용은 토큰 단위로 해석할 수 없으므로, 위험한 git 명령이 보이면 막는다(fail closed).
   // 실행기가 있으면 데이터 heredoc도 실행될 수 있으므로(eval "$(cat <<EOF ...)"), heredoc을 빼기 전의
-  // 원래 명령 전체를 본다. 실행기는 첫 단어만이 아니라 모든 단어에서 찾는다(env bash -c, sudo sh -c,
-  // >(bash)). heredoc을 뺀 명령의 토큰으로 찾으므로, 따옴표로 묶인 커밋 메시지 속 "bash" 같은 단어나
-  // heredoc 본문 속 단어는 실행기로 오인하지 않는다.
-  const executorPresent = segments(command).some((seg) =>
-    seg.some((w) => EXECUTORS.has(path.basename(w.replace(/^[<>$]?\(+/, "").replace(/\)+$/, ""))))
-  );
-  const unparseable =
-    substitutions(command).some((s) => RISKY_GIT.test(s)) || (executorPresent && RISKY_GIT.test(rawCommand));
-  if (unparseable) {
-    block("명령 치환·eval·셸 실행 안의 git 명령은 검사할 수 없다. 단순한 git 명령으로 나눠서 실행한다.");
+  // 원래 명령 전체를 본다.
+  if (hasExecutor(command) && RISKY_GIT.test(rawCommand)) {
+    block("eval·셸 실행 안의 git 명령은 검사할 수 없다. 단순한 git 명령으로 나눠서 실행한다.");
   }
 
   for (const seg of segments(command)) {
