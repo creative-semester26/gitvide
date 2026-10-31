@@ -137,9 +137,27 @@ describe('TasksService - Task 상태 관리', () => {
       const task = await service.create('project-1', { title: '작업' }, 'user-1');
       await setStatus(task.id, TaskStatus.DONE);
 
-      await service.create('project-1', { title: '추가 작업', parentId: task.id }, 'user-1');
+      const created = await service.create(
+        'project-1',
+        { title: '추가 작업', parentId: task.id },
+        'user-1',
+      );
 
       expect(statusOf(task.id)).toBe(TaskStatus.IN_PROGRESS);
+      expect(created.changedAncestors).toEqual([
+        { id: task.id, status: TaskStatus.IN_PROGRESS },
+      ]);
+    });
+
+    it('상위 상태가 바뀌지 않는 생성·수정은 changedAncestors가 빈 배열이다', async () => {
+      const root = await service.create('project-1', { title: '루트' }, 'user-1');
+      const child = await service.create('project-1', { title: '자식', parentId: root.id }, 'user-1');
+
+      const renamed = await service.update('project-1', child.id, { title: '새 제목' }, 'user-1');
+
+      expect(root.changedAncestors).toEqual([]);
+      expect(child.changedAncestors).toEqual([]);
+      expect(renamed.changedAncestors).toEqual([]);
     });
 
     it('미완료 Task를 완료된 Task 밑으로 옮기면 새 상위 Task가 다시 열린다', async () => {
@@ -147,9 +165,10 @@ describe('TasksService - Task 상태 관리', () => {
       await setStatus(done.id, TaskStatus.DONE);
       const todo = await service.create('project-1', { title: '할 일' }, 'user-1');
 
-      await service.update('project-1', todo.id, { parentId: done.id }, 'user-1');
+      const moved = await service.update('project-1', todo.id, { parentId: done.id }, 'user-1');
 
       expect(statusOf(done.id)).toBe(TaskStatus.IN_PROGRESS);
+      expect(moved.changedAncestors).toEqual([{ id: done.id, status: TaskStatus.IN_PROGRESS }]);
     });
   });
 });
