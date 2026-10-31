@@ -14,6 +14,7 @@ const projectFixture = {
   description: null,
   visibility: ProjectVisibility.PRIVATE,
   repositoryFullName: null,
+  lastSyncedAt: null,
   createdAt: new Date('2026-09-28T00:00:00Z'),
   updatedAt: new Date('2026-09-28T00:00:00Z'),
 };
@@ -33,7 +34,9 @@ describe('ProjectsService - 프로젝트 및 멤버 관리', () => {
         create: jest.fn().mockResolvedValue(projectFixture),
         findMany: jest.fn(),
         findUnique: jest.fn(),
-        update: jest.fn().mockResolvedValue(projectFixture),
+        update: jest
+          .fn()
+          .mockResolvedValue({ ...projectFixture, _count: { members: 3, tasks: 7 } }),
         delete: jest.fn(),
       },
       member: {
@@ -112,6 +115,33 @@ describe('ProjectsService - 프로젝트 및 멤버 관리', () => {
     expect(prisma.project.update).toHaveBeenCalledWith(
       expect.objectContaining({
         data: { visibility: ProjectVisibility.PUBLIC, repositoryFullName: 'owner/repo' },
+      }),
+    );
+  });
+
+  it('프로젝트 수정 응답은 상세 조회처럼 내 역할·멤버 수·Task 수를 포함한다', async () => {
+    const result = await service.update('project-1', { name: '새 이름' }, 'admin-1');
+
+    expect(result).toEqual({
+      ...projectFixture,
+      myRole: MemberRole.ADMIN,
+      memberCount: 3,
+      taskCount: 7,
+    });
+    expect(result).not.toHaveProperty('_count');
+  });
+
+  it('프로젝트 응답에 마지막 동기화 시각(lastSyncedAt)을 포함한다', async () => {
+    prisma.project.findMany.mockResolvedValue([
+      { ...projectFixture, members: [], _count: { members: 1 } },
+    ]);
+
+    const [project] = await service.findMine('owner-1');
+
+    expect(project).toHaveProperty('lastSyncedAt', null);
+    expect(prisma.project.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        select: expect.objectContaining({ lastSyncedAt: true }),
       }),
     );
   });

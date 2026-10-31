@@ -26,6 +26,7 @@ const PROJECT_FIELDS = {
   description: true,
   visibility: true,
   repositoryFullName: true,
+  lastSyncedAt: true,
   createdAt: true,
   updatedAt: true,
 } satisfies Prisma.ProjectSelect;
@@ -114,14 +115,24 @@ export class ProjectsService {
   }
 
   async update(projectId: string, input: UpdateProjectDto, userId: string) {
-    await this.projectAccess.requireAdmin(projectId, userId);
+    const myRole = await this.projectAccess.requireAdmin(projectId, userId);
     const data = this.validateUpdateInput(input);
 
-    return this.prisma.project.update({
+    // 수정 응답도 상세 조회와 같은 형태로 돌려줘서 프론트가 기존 값에 덮어쓰지 않아도 되게 한다.
+    const { _count, ...fields } = await this.prisma.project.update({
       where: { id: projectId },
       data,
-      select: PROJECT_FIELDS,
+      select: {
+        ...PROJECT_FIELDS,
+        _count: { select: { members: true, tasks: true } },
+      },
     });
+    return {
+      ...fields,
+      myRole,
+      memberCount: _count.members,
+      taskCount: _count.tasks,
+    };
   }
 
   async remove(projectId: string, userId: string): Promise<{ id: string }> {
