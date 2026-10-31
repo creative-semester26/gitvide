@@ -71,6 +71,9 @@ model Project {
   description        String?
   visibility         ProjectVisibility @default(PRIVATE)
   repositoryFullName String? // 예: "creative-semester26/backend" - 연동된 GitHub 저장소
+  // 마지막으로 GitHub 동기화에 성공한 시각. 화면이 처음 열릴 때부터 데이터가 얼마나 최신인지 보여 주는 데 쓴다.
+  // 동기화 API(팀원 B와 연동 예정)가 성공하면 갱신하고, 한 번도 동기화하지 않았으면 NULL이다.
+  lastSyncedAt       DateTime?
   createdAt          DateTime          @default(now())
   updatedAt          DateTime          @updatedAt
 
