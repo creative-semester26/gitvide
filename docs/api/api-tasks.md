@@ -64,6 +64,7 @@ Task는 항상 프로젝트 하위 경로로 접근합니다. 다른 프로젝�
 - `parentId`: 선택. 생략하거나 `null`이면 최상위 Task. 같은 프로젝트의 Task여야 하며 트리 깊이는 최대 5단계
 - `assigneeId`: 선택. 프로젝트 소유자 또는 멤버의 사용자 id
 - 상태는 항상 `NOT_STARTED`로 시작합니다.
+- 응답은 만든 Task 한 건이며 `changedAncestors`(아래 "상위 Task 자동 반영")가 함께 들어 있습니다. 완료된 상위 밑에 추가해 상위가 다시 열리면 그 목록이 담기고, 바뀐 상위가 없으면 `[]`입니다.
 
 ### 수정
 
@@ -74,6 +75,16 @@ Task는 항상 프로젝트 하위 경로로 접근합니다. 다른 프로젝�
 - 자기 자신이나 자신의 하위 Task 밑으로는 옮길 수 없습니다 (`TASK_PARENT_INVALID`).
 - 옮긴 뒤 서브트리의 가장 깊은 Task가 5단계를 넘으면 거부합니다 (`TASK_TREE_TOO_DEEP`).
 - `status`는 이 API로 바꿀 수 없습니다. 아래 상태 변경 API를 사용합니다.
+- 응답은 수정된 Task 한 건과 `changedAncestors`입니다. 상위를 옮겨 새 상위 Task가 다시 열리거나 시작되면 그 목록이 담기고, 그 밖의 수정은 `[]`입니다.
+
+```json
+{
+  "id": "task-id",
+  "parentId": "done-parent-id",
+  "...": "...",
+  "changedAncestors": [{ "id": "done-parent-id", "status": "IN_PROGRESS" }]
+}
+```
 
 ### 삭제
 

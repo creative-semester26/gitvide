@@ -66,6 +66,12 @@ export interface TaskStatusUpdateResult {
   changedAncestors: TaskStatusChange[];
 }
 
+/**
+ * 생성·수정 응답. 기존 응답(Task 한 건)을 깨지 않도록 Task 필드 옆에 changedAncestors만 덧붙인다.
+ * 완료된 상위 밑에 추가하거나 옮기면 서버가 상위를 다시 여는데, 프론트가 트리를 다시 조회하지 않고 반영하도록 한다.
+ */
+export type TaskWithChangedAncestors = TaskView & { changedAncestors: TaskStatusChange[] };
+
 @Injectable()
 export class TasksService {
   constructor(
@@ -139,7 +145,11 @@ export class TasksService {
     return this.findTaskOrThrow(projectId, taskId);
   }
 
-  async create(projectId: string, input: CreateTaskDto, userId: string): Promise<TaskView> {
+  async create(
+    projectId: string,
+    input: CreateTaskDto,
+    userId: string,
+  ): Promise<TaskWithChangedAncestors> {
     await this.projectAccess.requireMember(projectId, userId);
     const title = this.requireTitle(input?.title);
     const parentId = input?.parentId ?? null;
@@ -157,8 +167,8 @@ export class TasksService {
         select: TASK_FIELDS,
       });
       // 완료된 Task 밑에 새 일이 생기면 그 상위 Task들은 더 이상 완료 상태가 아니다.
-      await this.syncAncestorStatuses(tx, parentId, task.status);
-      return task;
+      const changedAncestors = await this.syncAncestorStatuses(tx, parentId, task.status);
+      return { ...task, changedAncestors };
     });
   }
 
@@ -167,7 +177,7 @@ export class TasksService {
     taskId: string,
     input: UpdateTaskDto,
     userId: string,
-  ): Promise<TaskView> {
+  ): Promise<TaskWithChangedAncestors> {
     await this.projectAccess.requireMember(projectId, userId);
     if (!input || typeof input !== 'object') {
       throw this.validationError('수정할 Task 정보를 입력해 주세요.');
@@ -198,10 +208,11 @@ export class TasksService {
         data,
         select: TASK_FIELDS,
       });
-      if (task.parentId && task.parentId !== current.parentId) {
-        await this.syncAncestorStatuses(tx, task.parentId, task.status);
-      }
-      return task;
+      const changedAncestors =
+        task.parentId && task.parentId !== current.parentId
+          ? await this.syncAncestorStatuses(tx, task.parentId, task.status)
+          : [];
+      return { ...task, changedAncestors };
     });
   }
 
