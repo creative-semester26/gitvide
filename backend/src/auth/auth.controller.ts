@@ -10,14 +10,34 @@ const REFRESH_COOKIE = 'refresh_token';
 const STATE_COOKIE_MAX_AGE_MS = 10 * 60 * 1000;
 
 // 두 쿠키 모두 /auth 이하 요청에만 실리면 충분하다 (다른 API는 Authorization 헤더를 쓴다)
-const COOKIE_PATH = '/auth';
+const DEFAULT_COOKIE_PATH = '/auth';
+// 브라우저가 이 컨트롤러(/auth/*)를 보는 경로여야 한다. 프론트가 /api/*를 프록시하면 /api/auth.
+// 마지막 조각이 auth여야 하고, 너무 넓은 '/', 끝 슬래시, '..', 쿠키 속성 주입(';')은 받지 않는다
+const COOKIE_PATH_PATTERN = /^(\/(?!\.\.?(\/|$))[A-Za-z0-9._~-]+)*\/auth$/;
+
+/** AUTH_COOKIE_PATH를 검증한다. 비어 있으면 기본값을 쓰고, 잘못된 값이면 기동을 막는다. */
+export function resolveCookiePath(value: string | undefined): string {
+  if (!value) return DEFAULT_COOKIE_PATH;
+  if (!COOKIE_PATH_PATTERN.test(value)) {
+    throw new Error(
+      `환경변수 AUTH_COOKIE_PATH가 올바르지 않습니다: "${value}". ` +
+        "'/auth'처럼 /로 시작해 /auth로 끝나야 합니다 (프론트 프록시 배포는 '/api/auth').",
+    );
+  }
+  return value;
+}
 
 @Controller('auth')
 export class AuthController {
+  private readonly cookiePath: string;
+
   constructor(
     private readonly authService: AuthService,
     private readonly config: ConfigService,
-  ) {}
+  ) {
+    // 설정 오류는 로그인할 때가 아니라 기동 시점에 드러나게 한다 (AuthService의 GitHub 설정 검증과 같은 방식)
+    this.cookiePath = resolveCookiePath(this.config.get<string>('AUTH_COOKIE_PATH'));
+  }
 
   /** 1단계: GitHub 인가 페이지로 보낸다. 프론트엔드의 "GitHub으로 로그인" 버튼이 이 주소로 이동시킨다. */
   @Get('github')
@@ -30,7 +50,7 @@ export class AuthController {
       sameSite: 'lax',
       secure: this.isProduction(),
       maxAge: STATE_COOKIE_MAX_AGE_MS,
-      path: COOKIE_PATH,
+      path: this.cookiePath,
     });
 
     res.redirect(this.authService.buildAuthorizeUrl(state));
@@ -49,7 +69,7 @@ export class AuthController {
     @Res() res: Response,
   ): Promise<void> {
     const frontendUrl = this.frontendUrl();
-    res.clearCookie(STATE_COOKIE, { path: COOKIE_PATH });
+    res.clearCookie(STATE_COOKIE, { path: this.cookiePath });
 
     try {
       this.authService.verifyState(req.cookies?.[STATE_COOKIE], state);
@@ -97,7 +117,7 @@ export class AuthController {
       httpOnly: true,
       sameSite: 'lax',
       secure: this.isProduction(),
-      path: COOKIE_PATH,
+      path: this.cookiePath,
     });
 
     return null;
@@ -109,7 +129,7 @@ export class AuthController {
       sameSite: 'lax',
       secure: this.isProduction(),
       expires: tokens.refreshTokenExpiresAt,
-      path: COOKIE_PATH,
+      path: this.cookiePath,
     });
   }
 

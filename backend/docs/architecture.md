@@ -58,7 +58,7 @@ Client → Controller → Service → PrismaService
 | | 수명 | 보관 위치 | 용도 |
 |---|---|---|---|
 | Access 토큰 (JWT) | 30분 (`JWT_EXPIRES_IN`) | 프론트 메모리 | `Authorization: Bearer`로 API 호출 |
-| Refresh 토큰 (불투명 난수) | 14일 (`REFRESH_TOKEN_EXPIRES_DAYS`) | httpOnly 쿠키 (`Path=/auth`) | Access 토큰 재발급 |
+| Refresh 토큰 (불투명 난수) | 14일 (`REFRESH_TOKEN_EXPIRES_DAYS`) | httpOnly 쿠키 (`Path=/auth`, `AUTH_COOKIE_PATH`로 변경) | Access 토큰 재발급 |
 
 ```
 API 호출 → 401 TOKEN_EXPIRED → POST /auth/refresh (쿠키 자동 전송)
@@ -68,6 +68,8 @@ API 호출 → 401 TOKEN_EXPIRED → POST /auth/refresh (쿠키 자동 전송)
 
 - Refresh 토큰은 DB에 **SHA-256 해시만** 저장(`User.refreshTokenHash`). DB가 유출돼도 토큰 재사용 불가
 - 재발급 때마다 Refresh 토큰을 교체(회전)하므로 탈취된 토큰의 유효 기간이 짧다
+- OAuth state·Refresh 쿠키는 `HttpOnly`, `SameSite=Lax`, `Secure`(production)이고 Path는 `AUTH_COOKIE_PATH`(기본 `/auth`)다.
+  프론트가 `/api/*`를 백엔드로 프록시하는 배포(서로 다른 onrender.com 주소)에서는 브라우저가 `/api/auth/*`로 요청하므로 `/api/auth`로 둔다
 - `refreshTokenHash`를 NULL로 비우면 즉시 세션 무효화 → 6주차 로그아웃의 토대
 - 인증이 필요한 컨트롤러는 `@UseGuards(JwtAuthGuard)` + `@CurrentUser()` 사용 (해당 모듈에서 `TokenModule` import)
 
