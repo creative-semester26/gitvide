@@ -25,7 +25,7 @@ npm run build
 
 ## 구조
 
-- `src/<도메인>/` — 모듈 단위: `auth`, `users`, `projects`, `tasks`(A), `github`, `github-link`, `ai`(B).
+- `src/<도메인>/` — 모듈 단위: `auth`, `users`, `projects`, `tasks`·`syncs`(A), `github`, `github-link`, `ai`(B).
   모듈마다 `*.module.ts` / `*.controller.ts` / `*.service.ts` / `*.spec.ts`가 같은 폴더에 있다.
 - `src/project-access/` — 프로젝트 멤버·역할 확인(`requireMember` 등). 프로젝트 하위 리소스를 다루는
   서비스는 직접 권한을 계산하지 말고 이 서비스를 거친다.
@@ -67,5 +67,8 @@ npm run build
   등록 시 GitHub 존재 확인은 `GithubService.getRepositoryItemState`를 거친다.
 - `progress` 모듈이 리프 Task 기준 진행률을 계산하고 `GET /projects/:projectId/progress`로 제공한다. 프론트
   `frontend/src/lib/task-tree.ts`의 `calcProgress`와 같은 결과를 내야 하며 `progress.frontend-parity.spec.ts`가
-  확인한다. 완료는 Task 상태(DONE)로만 판정하고 Issue/PR 상태는 보지 않는다. 동기화는 아직 없다.
+  확인한다. 완료는 Task 상태(DONE)로만 판정하고 Issue/PR 상태는 보지 않는다.
+- `syncs` 모듈(A)이 `POST /projects/:projectId/syncs`로 매핑된 Issue/PR 상태를 다시 조회한다.
+  연결 항목이 모두 닫히거나 병합된 Task를 `TasksService.completeTasksFromGithub`로 DONE 처리하고
+  `Project.lastSyncedAt`을 갱신한다. 진행률은 이렇게 바뀐 Task 상태를 따라간다.
 - `npm run lint`는 ESLint 설정 파일이 없어 현재 실행되지 않는다.

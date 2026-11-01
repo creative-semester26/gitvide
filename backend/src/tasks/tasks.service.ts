@@ -269,6 +269,44 @@ export class TasksService {
   }
 
   /**
+   * GitHub 동기화에서 연결된 Issue/PR이 모두 끝난 Task를 DONE으로 올린다. 호출하는 쪽의 트랜잭션 안에서 실행한다.
+   * - 이미 DONE이거나, 완료되지 않은 하위 Task가 있으면 건너뛴다 (상태 변경 API의 TASK_CHILDREN_NOT_DONE 규칙과 같다).
+   * - 깊은 Task부터 처리해서, 하위와 상위가 함께 대상이면 하위가 먼저 끝나 상위도 완료될 수 있게 한다.
+   * - 상위 Task 반영은 상태 변경 API와 같은 syncAncestorStatuses를 쓴다.
+   * 실제로 DONE이 된 Task id 목록을 돌려준다.
+   */
+  async completeTasksFromGithub(
+    tx: TaskClient,
+    projectId: string,
+    taskIds: string[],
+  ): Promise<string[]> {
+    if (taskIds.length === 0) return [];
+
+    const depths = new Map<string, number>();
+    for (const id of taskIds) depths.set(id, await this.getDepth(tx, id));
+    const ordered = [...taskIds].sort((a, b) => depths.get(b)! - depths.get(a)!);
+
+    const completed: string[] = [];
+    for (const taskId of ordered) {
+      const task = await tx.task.findFirst({
+        where: { id: taskId, projectId },
+        select: { id: true, parentId: true, status: true },
+      });
+      if (!task || task.status === TaskStatus.DONE) continue;
+
+      const unfinishedChildren = await tx.task.count({
+        where: { parentId: taskId, status: { not: TaskStatus.DONE } },
+      });
+      if (unfinishedChildren > 0) continue;
+
+      await tx.task.update({ where: { id: taskId }, data: { status: TaskStatus.DONE } });
+      await this.syncAncestorStatuses(tx, task.parentId, TaskStatus.DONE);
+      completed.push(taskId);
+    }
+    return completed;
+  }
+
+  /**
    * Task와 모든 하위 Task를 함께 삭제한다. 연결돼 있던 Issue/PR 매핑은 지우지 않고
    * taskId만 비워서 프로젝트 단위 매핑으로 남긴다 (GitHub 쪽 데이터는 팀원 B 영역이므로 보존).
    */

@@ -268,7 +268,7 @@ Task와 연결된 저장소의 Issue/PR을 연결합니다. 경로·필드는 �
 
 - 리프만 셉니다. 상위 Task는 자기 상태와 상관없이 집계하지 않습니다(중복 집계 방지).
 - 완료는 Task 상태 `DONE`만입니다. `IN_PROGRESS`는 부분 가중치 없이 미완료로 셉니다.
-- 연결된 Issue/PR 상태(`CLOSED`·`MERGED`)로 Task를 완료 처리하지 않습니다. GitHub 상태를 Task 상태에 반영하는 것은 동기화(9주차)의 몫이며, 동기화가 Task 상태를 바꾸면 진행률은 이 규칙으로 따라갑니다.
+- 연결된 Issue/PR 상태(`CLOSED`·`MERGED`)로 Task를 완료 처리하지 않습니다. GitHub 상태를 Task 상태에 반영하는 것은 동기화(아래 "동기화")의 몫이며, 동기화가 Task 상태를 바꾸면 진행률은 이 규칙으로 따라갑니다.
 - 부모가 프로젝트에 없는 Task는 최상위로 봅니다(Task 트리 조회와 같은 규칙).
 - 프론트 `calcProgress`·`calcTaskProgressRates`(`frontend/src/lib/task-tree.ts`)와 같은 결과를 냅니다(`backend/src/progress/progress.frontend-parity.spec.ts`).
 
@@ -279,6 +279,48 @@ Task와 연결된 저장소의 Issue/PR을 연결합니다. 경로·필드는 �
 | 404 | `PROJECT_NOT_FOUND` | 프로젝트 없음 |
 
 - Task 응답의 `progressRate` 컬럼(캐시)은 이 API가 갱신하지 않아 `0`으로 남습니다. Task별 진행률은 이 API의 `tasks`를 사용하세요.
+
+## 동기화
+
+`POST /projects/:projectId/syncs` (팀원 A 9주차, `backend/src/syncs/`)
+
+Dashboard의 동기화 버튼이 호출합니다. 요청 본문은 없고, 프로젝트 멤버면 누구나 호출할 수 있습니다. 작업 ID를 돌려주는 방식이 아니라, 요청 한 번 안에 끝나는 동기 응답(`200`)입니다.
+
+```json
+{
+  "syncedAt": "2026-11-01T03:00:00.000Z",
+  "updatedTaskCount": 2,
+  "syncedLinkCount": 5
+}
+```
+
+- `syncedAt`: 동기화 시각. `Project.lastSyncedAt`(프로젝트 응답의 `lastSyncedAt`)과, 이번에 상태를 확인한 매핑의 `lastSyncedAt`에 같은 값으로 저장합니다.
+- `updatedTaskCount`: 이번 동기화로 `DONE`이 된 Task 수입니다.
+- `syncedLinkCount`: GitHub에서 상태를 다시 확인한 매핑 수입니다.
+
+처리 순서:
+
+1. 멤버 권한, 연동 저장소, 요청자의 GitHub 토큰을 확인합니다(Issue/PR 조회와 같은 `getRepositoryContext`).
+2. 프로젝트의 매핑마다 GitHub에서 현재 상태를 조회합니다. 매핑 등록 때와 같은 `getRepositoryItemState`를 쓰고, 동시에 최대 5건씩 보냅니다.
+3. 한 트랜잭션에서 매핑의 `githubState`·`lastSyncedAt`, 완료 Task, `Project.lastSyncedAt`을 저장합니다.
+
+Task 완료 규칙:
+
+- Task에 연결된 Issue/PR이 **모두** `CLOSED` 또는 `MERGED`이면 Task를 `DONE`으로 바꿉니다. 하나라도 `OPEN`이면 바꾸지 않습니다.
+- 완료되지 않은 하위 Task가 있는 Task는 건너뜁니다(상태 변경 API의 `TASK_CHILDREN_NOT_DONE`과 같은 규칙). 하위와 상위가 함께 대상이면 하위부터 처리하므로 둘 다 완료될 수 있습니다.
+- 상위 Task 자동 반영(`NOT_STARTED` → `IN_PROGRESS`)은 상태 변경 API와 같습니다.
+- Issue가 다시 열려도 이미 `DONE`인 Task를 되돌리지 않습니다. 완료 취소는 사람이 판단합니다.
+- 진행률(`GET .../progress`)은 Task 상태로 계산하므로, 동기화 뒤에 다시 조회하면 바뀐 값이 나옵니다.
+
+GitHub에서 삭제되었거나 다른 저장소로 옮겨진 항목(`GITHUB_ITEM_NOT_FOUND`)은 건너뛰고, 그 매핑은 저장된 상태를 그대로 둡니다. 그 밖의 GitHub 오류가 나면 동기화 전체가 실패하고 아무것도 저장하지 않습니다.
+
+| 상태 | errorCode | 상황 |
+|---|---|---|
+| 401 | `TOKEN_MISSING` / `TOKEN_INVALID` / `TOKEN_EXPIRED` | 인증 실패 |
+| 403 | `PROJECT_ACCESS_DENIED` | 프로젝트 멤버가 아님 |
+| 404 | `PROJECT_NOT_FOUND` | 프로젝트 없음 |
+| 404 | `NOT_FOUND` | 연동된 저장소가 없음 |
+| 401·403·502 | `GITHUB_TOKEN_INVALID` / `GITHUB_API_ERROR` 등 | GitHub 호출 실패(Issue / PR 공통 오류와 같음) |
 
 ## 알려진 한계
 
