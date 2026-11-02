@@ -129,7 +129,7 @@ export function AiDecomposeDialog({
             <Button
               onClick={handleGenerate}
               disabled={!description.trim() || isGenerating || blocked}
-              className="w-full gap-2 bg-gradient-to-r from-primary to-emerald-400 text-primary-foreground hover:opacity-90"
+              className="w-full gap-2 bg-gradient-to-r from-primary to-ai-gradient-end text-primary-foreground hover:opacity-90"
             >
               {isGenerating ? (
                 <Loader2 className="h-4 w-4 animate-spin" />

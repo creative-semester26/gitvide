@@ -54,8 +54,7 @@ export default function GithubIssuesPage({
   const [links, setLinks] = useState<TaskGithubLink[]>([]);
   const [allTasks, setAllTasks] = useState<FlatTask[]>([]);
   const [repoLinked, setRepoLinked] = useState(true);
-  // 매핑 API는 아직 서버에 없다(팀원 B 7주차). 실제 서버에서는 조회가 실패하므로
-  // 목록은 그대로 보여주고 매핑 선택만 막는다.
+  // 매핑 목록 조회(팀원 B 8주차 API)가 실패하면 Issue/PR 목록은 그대로 보여주고 매핑 선택만 막는다.
   const [linksAvailable, setLinksAvailable] = useState(true);
 
   useEffect(() => {
@@ -202,6 +201,12 @@ export default function GithubIssuesPage({
           const mappedTask = link
             ? allTasks.find((task) => task.id === link.taskId)
             : undefined;
+          // 매핑 목록 조회가 실패하면 선택을 막는다. 이미 연결된 항목을 모른 채 등록하면 중복(409)이 나기 때문이다.
+          const mappingPlaceholder = !linksAvailable
+            ? "매핑을 불러오지 못했어요"
+            : link && !mappedTask
+              ? "다른 Task 연결"
+              : "Task 매핑";
           return (
             <Card key={githubItemKey(item)} className="border-border bg-card">
               <CardContent className="flex flex-col gap-3 pt-6 sm:flex-row sm:items-center sm:justify-between">
@@ -211,9 +216,19 @@ export default function GithubIssuesPage({
                       #{item.number}
                     </span>
                     <GithubStatusBadge status={item.state} />
-                    {link && (
+                    {link && mappedTask && (
                       <Badge className="bg-accent text-accent-foreground border-primary/30">
                         연결됨
+                      </Badge>
+                    )}
+                    {/* Task를 지워도 서버는 매핑을 taskId: null로 남긴다(8주차 B 계약). 연결된 것처럼 보이지 않게 구분한다. */}
+                    {link && !mappedTask && (
+                      <Badge
+                        variant="outline"
+                        title="연결했던 Task가 삭제됐어요. 오른쪽에서 다른 Task를 고르면 다시 연결돼요."
+                        className="border-border text-muted-foreground"
+                      >
+                        Task 삭제됨
                       </Badge>
                     )}
                   </div>
@@ -264,11 +279,11 @@ export default function GithubIssuesPage({
                   }
                 >
                   <SelectTrigger className="w-full sm:w-48">
-                    <SelectValue placeholder={linksAvailable ? "Task 매핑" : "매핑 준비 중"}>
+                    <SelectValue placeholder={mappingPlaceholder}>
                       {(value: string) =>
                         linksAvailable
-                          ? (allTasks.find((task) => task.id === value)?.title ?? "Task 매핑")
-                          : "매핑 준비 중"
+                          ? (allTasks.find((task) => task.id === value)?.title ?? mappingPlaceholder)
+                          : mappingPlaceholder
                       }
                     </SelectValue>
                   </SelectTrigger>

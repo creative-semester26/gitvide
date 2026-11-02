@@ -37,6 +37,7 @@ export class ApiError extends Error {
 
 /**
  * 비어 있으면 MSW 목 API로, 값이 있으면 실제 백엔드(예: http://localhost:4000)로 요청한다.
+ * 배포에서는 `/api`로 두어 같은 출처로 요청하고 Next rewrites가 백엔드로 전달한다(`api-proxy.ts`).
  * NEXT_PUBLIC_ 변수는 빌드 시점에 인라인되므로 반드시 process.env.XXX 형태로 직접 참조한다.
  */
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL ?? "";

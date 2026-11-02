@@ -13,6 +13,7 @@ const api = vi.hoisted(() => ({
   hasToken: false,
   refresh: vi.fn<() => Promise<string>>(),
   post: vi.fn<() => Promise<null>>(),
+  get: vi.fn<(url: string) => Promise<unknown>>(),
   fetch: vi.fn<(url: string, init?: RequestInit) => Promise<null>>(),
   setToken: vi.fn<(token: string | null) => void>(),
 }));
@@ -24,6 +25,7 @@ vi.mock("@/lib/api", () => ({
   hasAccessToken: () => api.hasToken,
   refreshAccessToken: () => api.refresh(),
   apiPost: () => api.post(),
+  apiGet: (url: string) => api.get(url),
   apiFetch: (url: string, init?: RequestInit) => api.fetch(url, init),
   setAccessToken: (token: string | null) => api.setToken(token),
   resolveApiUrl: (path: string) => path,
@@ -34,6 +36,7 @@ beforeEach(() => {
   api.hasToken = false;
   api.refresh.mockReset();
   api.post.mockReset().mockResolvedValue(null);
+  api.get.mockReset().mockResolvedValue({ name: "testuser", profileUrl: null });
   api.fetch.mockReset().mockResolvedValue(null);
   api.setToken.mockReset();
 });
@@ -75,6 +78,28 @@ describe("로그인 여부 확인 (실제 API 모드)", () => {
     api.refresh.mockResolvedValue("new-token");
     await expect(authApi.ensureSignedIn()).resolves.toBe(true);
     expect(api.refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it("새 탭처럼 세션 정보가 비어 있으면 재발급 뒤 /users/me로 이름을 채운다", async () => {
+    // 8주차 실서버 확인에서 발견: 콜백을 거치지 않고 들어오면 사이드바에 "사용자"로 나왔다.
+    api.refresh.mockResolvedValue("new-token");
+    api.get.mockResolvedValue({ name: "김민오", profileUrl: null });
+    await expect(authApi.ensureSignedIn()).resolves.toBe(true);
+    expect(api.get).toHaveBeenCalledWith("/api/users/me");
+    expect(session.get()).toEqual({ name: "김민오", avatarUrl: null });
+  });
+
+  it("세션 정보가 이미 있으면 /users/me를 다시 부르지 않는다", async () => {
+    session.set({ name: "김민오", avatarUrl: null });
+    api.refresh.mockResolvedValue("new-token");
+    await expect(authApi.ensureSignedIn()).resolves.toBe(true);
+    expect(api.get).not.toHaveBeenCalled();
+  });
+
+  it("이름 조회가 실패해도 로그인 상태는 유지한다", async () => {
+    api.refresh.mockResolvedValue("new-token");
+    api.get.mockRejectedValue(new Error("INTERNAL_SERVER_ERROR"));
+    await expect(authApi.ensureSignedIn()).resolves.toBe(true);
   });
 
   it("재발급마저 실패하면 로그인되지 않은 상태다", async () => {

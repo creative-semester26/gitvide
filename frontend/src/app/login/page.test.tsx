@@ -5,13 +5,26 @@ import { http, HttpResponse } from "msw";
 import { setupServer } from "msw/node";
 import { handlers } from "@/mocks/handlers";
 import LoginPage from "@/app/login/page";
+import { authApi } from "@/lib/services/auth";
 
 /**
  * 로그인 화면의 상태 전환(대기 → 로딩 → 성공/실패)을 검증한다.
- * 실제 GitHub OAuth 연동 전이므로 authApi.login()이 부르는 MSW 목 응답만 확인 대상이다.
+ * 목 API 모드는 authApi.login()이 부르는 MSW 목 응답을, 실제 API 모드는 GitHub 로그인 이동과
+ * 백엔드가 돌려보낸 ?error= 표시를 확인한다.
  */
 
 const push = vi.fn();
+const mode = vi.hoisted(() => ({ mock: true }));
+
+vi.mock("@/lib/api", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/api")>();
+  return {
+    ...actual,
+    get usesMockApi() {
+      return mode.mock;
+    },
+  };
+});
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push }),
@@ -31,6 +44,9 @@ beforeAll(() => server.listen({ onUnhandledRequest: "error" }));
 afterEach(() => {
   server.resetHandlers();
   push.mockClear();
+  mode.mock = true;
+  vi.restoreAllMocks();
+  window.history.replaceState({}, "", "/");
 });
 afterAll(() => server.close());
 
@@ -78,5 +94,36 @@ describe("로그인 화면", () => {
     expect(
       screen.getByRole("button", { name: /GitHub로 로그인/ })
     ).not.toBeDisabled();
+  });
+});
+
+describe("로그인 화면 (실제 API 모드)", () => {
+  it("클릭하면 백엔드 GitHub 로그인으로 이동하고 목업 로그인 API는 부르지 않는다", async () => {
+    // 8주차 실서버 확인에서 발견: 실제 모드에서도 POST /auth/login(목업 전용)을 불러 404였다.
+    mode.mock = false;
+    const redirect = vi.spyOn(authApi, "redirectToGithubLogin").mockImplementation(() => {});
+    const login = vi.spyOn(authApi, "login");
+
+    const user = userEvent.setup();
+    render(<LoginPage />);
+    await user.click(screen.getByRole("button", { name: /GitHub로 로그인/ }));
+
+    expect(redirect).toHaveBeenCalledTimes(1);
+    expect(login).not.toHaveBeenCalled();
+    expect(screen.getByText("로그인 중...")).toBeInTheDocument();
+  });
+
+  it("백엔드가 돌려보낸 ?error= 코드를 화면 문구로 보여준다", () => {
+    window.history.replaceState({}, "", "/login?error=OAUTH_EXCHANGE_FAILED");
+    render(<LoginPage />);
+    expect(screen.getByText("GitHub 로그인이 취소되었거나 실패했어요")).toBeInTheDocument();
+  });
+
+  it("모르는 코드는 일반 실패 문구로 보여준다", () => {
+    window.history.replaceState({}, "", "/login?error=SOMETHING_NEW");
+    render(<LoginPage />);
+    expect(
+      screen.getByText("GitHub 로그인에 실패했어요. 다시 시도해주세요")
+    ).toBeInTheDocument();
   });
 });

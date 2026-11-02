@@ -2,28 +2,43 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { Plus, Users, FolderKanban } from "lucide-react";
+import { Plus, Users, FolderKanban, CloudOff, RotateCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
 import { Skeleton } from "@/components/ui/skeleton";
 import { EmptyState } from "@/components/empty-state";
+import { describeApiError } from "@/lib/api-error-messages";
 import { projectApi } from "@/lib/services/project";
 import { MEMBER_ROLE_LABEL } from "@/lib/domains/member";
 import type { Project } from "@/lib/domains/project";
 
 export default function ProjectsPage() {
   const [projects, setProjects] = useState<Project[] | null>(null);
+  // 목록을 못 불러오면 스켈레톤을 계속 돌리지 않고 안내와 다시 시도 버튼을 보여준다.
+  const [loadError, setLoadError] = useState<unknown>(null);
+  const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
-    projectApi.list().then((data) => {
-      if (!cancelled) setProjects(data);
-    });
+    projectApi
+      .list()
+      .then((data) => {
+        if (!cancelled) setProjects(data);
+      })
+      .catch((err) => {
+        if (!cancelled) setLoadError(err);
+      });
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [reloadKey]);
+
+  function retry() {
+    setLoadError(null);
+    setProjects(null);
+    setReloadKey((key) => key + 1);
+  }
 
   return (
     <div className="mx-auto w-full max-w-5xl px-4 py-6 sm:px-6 sm:py-10">
@@ -38,7 +53,19 @@ export default function ProjectsPage() {
         </Button>
       </div>
 
-      {projects === null ? (
+      {loadError !== null ? (
+        <EmptyState
+          icon={CloudOff}
+          title="프로젝트 목록을 불러오지 못했어요"
+          description={describeApiError(loadError, "잠시 후 다시 시도해 주세요")}
+          action={
+            <Button variant="outline" onClick={retry} className="gap-2 border-border">
+              <RotateCw className="h-4 w-4" />
+              다시 시도
+            </Button>
+          }
+        />
+      ) : projects === null ? (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {Array.from({ length: 3 }).map((_, i) => (
             <Card key={i} className="border-border bg-card">

@@ -12,8 +12,8 @@ import { mergeRecentActivity, DEFAULT_ACTIVITY_LIMIT } from "@/lib/github-activi
 
 /**
  * GitHub 연동 API 호출을 한곳에 모은다. 화면은 경로 문자열을 직접 쓰지 않는다.
- * Repository·Issue·PR은 팀원 B의 6주차 구현(docs/api/api-github.md) 기준이다.
- * 매핑·동기화는 아직 서버에 없어(팀원 B 7·9주차) 3주차 명세 기준 목업 경로로 남아 있다.
+ * Repository·Issue·PR은 팀원 B의 6주차, 매핑은 8주차 구현(docs/api/api-github.md) 기준이다.
+ * 동기화는 아직 서버에 없어(팀원 B 9주차) 3주차 명세 기준 목업 경로로 남아 있다.
  *
  * 목록은 모두 GitHub API 첫 페이지(최대 100개)까지만 온다. 페이지 파라미터는 없다.
  */
@@ -82,7 +82,11 @@ export const githubApi = {
     return apiPost<SyncResult>(`/api/projects/${projectId}/syncs`);
   },
 
-  /** Task-Issue/PR 매핑 등록. 서버 미구현(팀원 B 7주차) — 3주차 명세 기준 목업 경로. */
+  /**
+   * Task-Issue/PR 매핑 등록. 서버가 GitHub에서 번호·유형·소속 저장소를 확인한다
+   * (없으면 404 GITHUB_ITEM_NOT_FOUND). 같은 Issue/PR이 이미 다른 Task에 매핑되어 있으면
+   * 409 LINK_ALREADY_EXISTS이므로, 다른 Task로 옮길 때는 먼저 해제한다.
+   */
   linkTaskItem(
     taskId: string,
     input: { itemType: GithubItemType; githubItemNumber: number }
@@ -90,12 +94,15 @@ export const githubApi = {
     return apiPost<TaskGithubLink>(`/api/tasks/${taskId}/github-links`, input);
   },
 
-  /** 프로젝트 전체 매핑. 서버 미구현 — Task 수만큼 반복 호출하지 않도록 신설을 요청한 항목. */
+  /**
+   * 프로젝트 전체 매핑(등록한 순서). DB만 읽어 GitHub를 호출하지 않는다.
+   * 삭제된 Task의 매핑은 taskId: null로 함께 온다.
+   */
   listProjectLinks(projectId: string) {
     return apiGet<TaskGithubLink[]>(`/api/projects/${projectId}/github-links`);
   },
 
-  /** 매핑 해제. 서버 미구현 — 신설을 요청한 항목. */
+  /** 매핑 해제. GitHub의 Issue/PR은 바뀌지 않는다. 이미 해제됐으면 404 LINK_NOT_FOUND. */
   unlinkTaskItem(projectId: string, linkId: string) {
     return apiDelete<null>(`/api/projects/${projectId}/github-links/${linkId}`);
   },

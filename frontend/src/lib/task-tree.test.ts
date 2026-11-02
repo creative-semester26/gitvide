@@ -12,6 +12,7 @@ import {
   canAddChild,
   moveOptionsFor,
   statusOptionsFor,
+  summarizeProgress,
 } from "@/lib/task-tree";
 import type { FlatTask } from "@/lib/domains/task";
 
@@ -146,6 +147,53 @@ describe("calcTaskProgressRates", () => {
     const rates = calcTaskProgressRates(tree);
     // t1의 상태는 IN_PROGRESS지만 하위 리프 2건 중 1건만 완료이므로 50이다.
     expect(rates.find((r) => r.taskId === "t1")?.progressRate).toBe(50);
+  });
+});
+
+describe("summarizeProgress (Dashboard 지표)", () => {
+  const tree = buildTaskTree([
+    task("t1", null, "IN_PROGRESS"),
+    task("t1-1", "t1", "DONE"),
+    task("t1-2", "t1", "NOT_STARTED"),
+    task("t2", null, "DONE"),
+  ]);
+
+  it("서버 진행률이 없으면 트리에서 같은 규칙으로 산출한다", () => {
+    expect(summarizeProgress(tree, null)).toEqual({
+      projectProgress: 67,
+      statusCounts: { NOT_STARTED: 1, IN_PROGRESS: 0, DONE: 2 },
+      featureProgress: [
+        { id: "t1", label: "t1", percentage: 50 },
+        { id: "t2", label: "t2", percentage: 100 },
+      ],
+    });
+  });
+
+  it("서버 진행률이 있으면 세 지표를 모두 서버 값으로 쓰고, 기능 이름은 트리에서 가져온다", () => {
+    // 트리와 다른 값을 넣어 서버 값이 쓰였는지 확인한다(조회 사이에 다른 팀원이 상태를 바꾼 경우).
+    const result = summarizeProgress(tree, {
+      projectProgress: 100,
+      leafCounts: { notStarted: 0, inProgress: 0, done: 3 },
+      tasks: [
+        { taskId: "t1", progressRate: 100 },
+        { taskId: "t2", progressRate: 100 },
+      ],
+    });
+    expect(result.projectProgress).toBe(100);
+    expect(result.statusCounts).toEqual({ NOT_STARTED: 0, IN_PROGRESS: 0, DONE: 3 });
+    expect(result.featureProgress).toEqual([
+      { id: "t1", label: "t1", percentage: 100 },
+      { id: "t2", label: "t2", percentage: 100 },
+    ]);
+  });
+
+  it("서버 응답에 없는 Task(조회 사이에 추가됨)는 트리 값을 쓴다", () => {
+    const result = summarizeProgress(tree, {
+      projectProgress: 67,
+      leafCounts: { notStarted: 1, inProgress: 0, done: 2 },
+      tasks: [{ taskId: "t1", progressRate: 50 }],
+    });
+    expect(result.featureProgress[1]).toEqual({ id: "t2", label: "t2", percentage: 100 });
   });
 });
 

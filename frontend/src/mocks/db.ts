@@ -25,8 +25,10 @@ import {
   buildTaskTree,
   calcProgress,
   calcTaskProgressRates,
+  countLeafStatuses,
   MAX_TASK_TREE_DEPTH,
 } from "@/lib/task-tree";
+import type { ProjectProgress } from "@/lib/services/project";
 
 /**
  * MSW 핸들러가 읽고 쓰는 인메모리 "DB". 페이지를 이동해도 핸들러는 항상 이 모듈을
@@ -299,15 +301,20 @@ export const db = {
       return true;
     },
     /**
-     * GET /api/projects/{id}/progress 응답.
-     * 전체 진행률은 완료된 리프 Task 비율이고, Task별 진행률은 리프는 0/100,
-     * 상위 Task는 하위 리프 평균이다. 가중치('진행 중'을 0.5로 셀지 등)는 아직
-     * 팀원 B와 확정되지 않았다 — docs/api/api-requirements-frontend.md 2-1.
+     * GET /api/projects/{id}/progress 응답. 팀원 B의 8주차 구현과 같은 규칙이다
+     * (리프만 집계, DONE만 완료, 상위 Task는 하위 리프 전체 중 완료 비율).
      */
-    progress(projectId: string) {
+    progress(projectId: string): ProjectProgress {
       const tree = buildTaskTree(ensureProjectTasks(projectId));
+      const counts = countLeafStatuses(tree);
       return {
         projectProgress: calcProgress(tree),
+        leafCounts: {
+          total: counts.NOT_STARTED + counts.IN_PROGRESS + counts.DONE,
+          notStarted: counts.NOT_STARTED,
+          inProgress: counts.IN_PROGRESS,
+          done: counts.DONE,
+        },
         tasks: calcTaskProgressRates(tree),
       };
     },
@@ -434,12 +441,10 @@ export const db = {
         projectId,
         ensureProjectTasks(projectId).filter((t) => !idsToRemove.has(t.id))
       );
-      // 서버는 매핑을 지우지 않고 taskId만 비워 프로젝트 단위 매핑으로 남긴다. 목 매핑 타입은
-      // taskId가 필수(팀원 D 화면 기준)라 여기서는 기존처럼 함께 정리한다 — 매핑 API 확정 시 맞춘다.
-      const links = ensure(linksByProject, projectId).filter(
-        (link) => !idsToRemove.has(link.taskId)
-      );
-      linksByProject.set(projectId, links);
+      // 서버처럼 매핑은 지우지 않고 taskId만 비워 프로젝트 단위 매핑으로 남긴다(docs/api/api-tasks.md).
+      for (const link of ensure(linksByProject, projectId)) {
+        if (link.taskId && idsToRemove.has(link.taskId)) link.taskId = null;
+      }
       recalcProjectProgress(projectId);
       return idsToRemove.size;
     },
@@ -503,6 +508,7 @@ export const db = {
       const item = findItem(projectId, input.itemType, input.githubItemNumber)!;
       const link: TaskGithubLink = {
         id: createId("gl"),
+        projectId,
         taskId: input.taskId,
         itemType: input.itemType,
         githubItemNumber: input.githubItemNumber,
@@ -536,7 +542,7 @@ export const db = {
         link.lastSyncedAt = syncedAt;
 
         const isDone = item.state === "MERGED" || item.state === "CLOSED";
-        const task = db.tasks.get(projectId, link.taskId);
+        const task = link.taskId ? db.tasks.get(projectId, link.taskId) : undefined;
         if (isDone && task && task.status !== "DONE") {
           task.status = "DONE";
           updatedTaskIds.add(task.id);

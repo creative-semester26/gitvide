@@ -2,8 +2,8 @@ import { ApiError } from "@/lib/api";
 
 /**
  * 백엔드 ErrorCode(src/common/constants/error-code.ts)를 화면 문구로 옮긴다.
- * 4주차에 백엔드 구현 기준으로 코드 목록을 확정했고, 6주차에 팀원 A가 확정한 31개
- * (docs/api/error-codes.md)에 맞췄다.
+ * 4주차에 백엔드 구현 기준으로 코드 목록을 확정했고, 6주차에 팀원 A가 확정한 31개,
+ * 8주차에 팀원 B가 매핑 API와 함께 추가한 3개까지 34개(docs/api/error-codes.md)에 맞췄다.
  *
  * 여기 없는 코드는 서버가 내려준 message를 그대로 쓴다. VALIDATION_ERROR처럼 서버 문구가
  * 더 구체적인 코드("프로젝트 이름을 입력해 주세요")는 일부러 넣지 않았다.
@@ -46,9 +46,10 @@ export const API_ERROR_MESSAGES: Record<string, string> = {
     "Organization이 이 앱의 접근을 제한하고 있어요. Organization 관리자에게 앱 승인을 요청해주세요",
   GITHUB_SSO_REQUIRED: "Organization SSO 인증이 필요해요. GitHub에서 인증한 뒤 다시 시도해주세요",
   GITHUB_REPOSITORY_NOT_ACCESSIBLE: "저장소를 찾을 수 없거나 읽기 권한이 없어요. 이름과 권한을 확인해주세요",
-  // Task-Issue/PR 매핑 — 서버 미구현(팀원 B 7주차). 3주차 명세 기준 목업에서만 온다.
-  GITHUB_ITEM_NOT_FOUND: "GitHub에서 해당 Issue/PR을 찾지 못했어요",
-  LINK_ALREADY_EXISTS: "이미 매핑된 항목이에요",
+  // Task-Issue/PR 매핑 (팀원 B 8주차 구현)
+  GITHUB_ITEM_NOT_FOUND: "GitHub에서 해당 Issue/PR을 찾지 못했어요. 목록을 새로고침해주세요",
+  LINK_ALREADY_EXISTS: "이미 다른 Task에 매핑된 항목이에요. 기존 매핑을 해제한 뒤 다시 시도해주세요",
+  LINK_NOT_FOUND: "이미 해제된 매핑이에요. 목록을 새로고침해주세요",
   // 공통
   INTERNAL_SERVER_ERROR: "서버에서 오류가 발생했어요. 잠시 후 다시 시도해주세요",
 };

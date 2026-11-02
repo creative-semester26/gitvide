@@ -41,6 +41,12 @@
 - `visibility`: `PUBLIC` 또는 `PRIVATE`, 기본값 `PRIVATE`
 - `repositoryFullName`: 선택, `owner/repository` 형식. `null` 또는 빈 문자열로 연결 해제
 
+### 공통 응답 필드
+
+생성·목록·상세·수정 응답의 프로젝트 객체에는 위 필드와 `id`, `ownerId`, `createdAt`, `updatedAt`, `lastSyncedAt`이 들어 있습니다.
+
+- `lastSyncedAt`: 마지막으로 GitHub 동기화에 성공한 시각(ISO 8601). 한 번도 동기화하지 않았으면 `null`입니다. 요청으로는 바꿀 수 없고 동기화 API가 갱신합니다(동기화 API는 팀원 B와 연동 예정).
+
 ### 내가 참여한 프로젝트 목록
 
 `GET /projects`
@@ -58,6 +64,8 @@
 `PATCH /projects/:projectId`
 
 OWNER와 ADMIN이 `name`, `description`, `visibility`, `repositoryFullName`을 수정할 수 있습니다. 요청에는 적어도 하나의 수정 필드가 있어야 합니다.
+
+응답은 상세 조회와 같은 형태로 `myRole`, `memberCount`, `taskCount`를 포함합니다.
 
 ### 삭제
 
