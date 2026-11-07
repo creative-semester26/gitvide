@@ -3,6 +3,17 @@ import { ConfigService } from '@nestjs/config';
 import OpenAI from 'openai';
 import { zodTextFormat } from 'openai/helpers/zod';
 import { z } from 'zod/v4';
+import {
+  AnalyzedIssue,
+  prepareRepositoryAnalysis,
+  REPOSITORY_TASK_INSTRUCTIONS,
+  RepositoryAnalysisInput,
+  RepositoryDraftAdjustments,
+  RepositoryDraftSource,
+  RepositoryTaskNode,
+  RepositoryTaskTreeSchema,
+  sanitizeRepositoryTaskTree,
+} from './repository-task-draft';
 
 /**
  * AI가 생성하는 Task Tree의 한 노드.
@@ -34,6 +45,29 @@ const TaskTreeSchema = z.object({
 
 export type TaskTree = z.infer<typeof TaskTreeSchema>;
 
+const PROJECT_DESCRIPTION_INSTRUCTIONS = [
+  'You are a software project planning assistant.',
+  'Break the project description into a practical hierarchical task tree.',
+  'Each task title must be concise, specific, and actionable.',
+  'Use child tasks when a task should be divided into smaller implementation units.',
+  'Do not include explanations outside the task tree.',
+  'Do not invent requirements that are unrelated to the project description.',
+].join(' ');
+
+/**
+ * 저장소 기반 Task Tree 초안. DB에 저장하지 않은 상태로 돌려준다.
+ * 사용자가 확인·수정한 뒤 별도 단계에서 Task와 Issue 매핑으로 저장한다.
+ */
+export interface RepositoryTaskDraft {
+  tasks: RepositoryTaskNode[];
+  /** 모델에 넘겼지만 어떤 Task에도 연결되지 않은 열린 Issue */
+  unmappedIssues: AnalyzedIssue[];
+  /** 모델에 넘긴 자료의 범위(잘림 여부 포함) */
+  source: RepositoryDraftSource;
+  /** 응답 검증에서 고치거나 버린 내용 */
+  adjustments: RepositoryDraftAdjustments;
+}
+
 @Injectable()
 export class AiService {
   private readonly openai: OpenAI;
@@ -62,22 +96,50 @@ export class AiService {
       throw new Error('Project description is required');
     }
 
+    return this.parseTaskTree(TaskTreeSchema, 'task_tree', PROJECT_DESCRIPTION_INSTRUCTIONS, description);
+  }
+
+  /**
+   * 연결 저장소의 README와 열린 Issue로 Task Tree 초안을 만든다. DB에는 저장하지 않는다.
+   * - README·Issue가 모두 비어 있으면 AI를 호출하지 않고 RepositoryContentEmptyError를 던진다.
+   * - README·Issue 본문은 길이를 제한한 뒤 JSON 데이터로만 넘긴다(본문 속 지시문은 따르지 않도록 지시).
+   * - 응답의 제목·깊이·Issue 번호를 검증하고, 같은 Issue는 한 Task에만 남긴다.
+   * 권한 확인과 AI 호출 제한(AiRateLimiterService)은 호출하는 쪽에서 먼저 한다.
+   */
+  async generateRepositoryTaskDraft(input: RepositoryAnalysisInput): Promise<RepositoryTaskDraft> {
+    const prepared = prepareRepositoryAnalysis(input);
+
+    const tree = await this.parseTaskTree(
+      RepositoryTaskTreeSchema,
+      'repository_task_tree',
+      REPOSITORY_TASK_INSTRUCTIONS,
+      prepared.input,
+    );
+
+    const { tasks, unmappedIssues, adjustments } = sanitizeRepositoryTaskTree(
+      tree.tasks,
+      prepared.issues,
+    );
+    if (tasks.length === 0) {
+      throw new Error('AI response did not contain any valid task');
+    }
+
+    return { tasks, unmappedIssues, source: prepared.source, adjustments };
+  }
+
+  /** OpenAI Structured Outputs로 Task Tree를 받는다. 두 생성 방식이 같은 호출·응답 검사를 쓴다. */
+  private async parseTaskTree<S extends z.ZodType>(
+    schema: S,
+    formatName: string,
+    instructions: string,
+    input: string,
+  ): Promise<z.infer<S>> {
     const response = await this.openai.responses.parse({
       model: this.model,
-
-      instructions: [
-        'You are a software project planning assistant.',
-        'Break the project description into a practical hierarchical task tree.',
-        'Each task title must be concise, specific, and actionable.',
-        'Use child tasks when a task should be divided into smaller implementation units.',
-        'Do not include explanations outside the task tree.',
-        'Do not invent requirements that are unrelated to the project description.',
-      ].join(' '),
-
-      input: description,
-
+      instructions,
+      input,
       text: {
-        format: zodTextFormat(TaskTreeSchema, 'task_tree'),
+        format: zodTextFormat(schema, formatName),
       },
     });
 
@@ -89,6 +151,6 @@ export class AiService {
       throw new Error('AI response could not be parsed as a Task Tree');
     }
 
-    return response.output_parsed;
+    return response.output_parsed as z.infer<S>;
   }
 }

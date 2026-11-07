@@ -10,6 +10,7 @@ import { GithubLinkModule } from './github-link/github-link.module';
 import { GithubModule } from './github/github.module';
 import { ProgressModule } from './progress/progress.module';
 import { SyncsModule } from './syncs/syncs.module';
+import { RepositoryTaskDraftsModule } from './repository-task-drafts/repository-task-drafts.module';
 
 @Module({
   imports: [
@@ -24,6 +25,7 @@ import { SyncsModule } from './syncs/syncs.module';
     GithubModule,
     ProgressModule,
     SyncsModule,
+    RepositoryTaskDraftsModule,
   ],
   controllers: [AppController],
 })

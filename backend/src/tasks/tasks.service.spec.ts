@@ -123,5 +123,74 @@ describe('TasksService', () => {
       expect(created).toEqual([]);
       expect(prisma.task.create).not.toHaveBeenCalled();
     });
+
+    it('insertTaskTree로 옮긴 뒤에도 트랜잭션을 옵션 없이 한 번 열고, 생성 순서(부모 → 자식, 형제 순) 그대로 Task를 돌려준다', async () => {
+      const tasks: TaskNode[] = [
+        {
+          title: 'A',
+          children: [
+            { title: 'A-1', children: [{ title: 'A-1-a', children: [] }] },
+            { title: 'A-2', children: [] },
+          ],
+        },
+        { title: 'B', children: [] },
+      ];
+
+      const created = await service.createTaskTree('project-1', tasks);
+
+      expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+      expect(prisma.$transaction.mock.calls[0]).toHaveLength(1);
+      expect(created.map((task) => task.title)).toEqual(['A', 'A-1', 'A-1-a', 'A-2', 'B']);
+      expect(prisma.task.create.mock.calls.map(([args]) => args)).toEqual([
+        { data: { projectId: 'project-1', parentId: null, title: 'A' } },
+        { data: { projectId: 'project-1', parentId: created[0].id, title: 'A-1' } },
+        { data: { projectId: 'project-1', parentId: created[1].id, title: 'A-1-a' } },
+        { data: { projectId: 'project-1', parentId: created[0].id, title: 'A-2' } },
+        { data: { projectId: 'project-1', parentId: null, title: 'B' } },
+      ]);
+    });
+  });
+
+  describe('insertTaskTree', () => {
+    type DraftNode = { title: string; issueNumbers: number[]; children: DraftNode[] };
+
+    it('호출하는 쪽이 넘긴 트랜잭션 클라이언트로 저장하고 직접 트랜잭션을 열지 않는다', async () => {
+      const tx = { task: { create: jest.fn(({ data }) => Promise.resolve(taskFixture(data))) } };
+
+      await service.insertTaskTree(tx as never, 'project-1', [{ title: '작업', children: [] }]);
+
+      expect(tx.task.create).toHaveBeenCalledWith({
+        data: { projectId: 'project-1', parentId: null, title: '작업' },
+      });
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+      expect(prisma.task.create).not.toHaveBeenCalled();
+    });
+
+    it('입력 노드(추가 필드 포함)와 생성된 Task를 생성 순서대로 짝지어 돌려준다', async () => {
+      const child: DraftNode = { title: 'OAuth 콜백', issueNumbers: [12], children: [] };
+      const root: DraftNode = { title: '인증', issueNumbers: [], children: [child] };
+      const other: DraftNode = { title: '문서', issueNumbers: [20], children: [] };
+
+      const inserted = await service.insertTaskTree(prisma as never, 'project-1', [root, other]);
+
+      expect(inserted.map(({ node }) => node)).toEqual([root, child, other]);
+      expect(inserted[0].node).toBe(root);
+      expect(inserted[1].node).toBe(child);
+      expect(inserted[1].task.parentId).toBe(inserted[0].task.id);
+      expect(inserted[2].task.parentId).toBeNull();
+      // 추가 필드(issueNumbers)는 Task에 저장하지 않는다
+      for (const [{ data }] of prisma.task.create.mock.calls) {
+        expect(Object.keys(data).sort()).toEqual(['parentId', 'projectId', 'title']);
+      }
+    });
+
+    it('createTaskTree와 같이 깊이가 5단계를 넘으면 TASK_TREE_TOO_DEEP다', async () => {
+      let node: TaskNode = { title: '6단계', children: [] };
+      for (let depth = 5; depth >= 1; depth -= 1) node = { title: `${depth}단계`, children: [node] };
+
+      await expect(service.insertTaskTree(prisma as never, 'project-1', [node])).rejects.toMatchObject({
+        response: { errorCode: ErrorCode.TASK_TREE_TOO_DEEP },
+      });
+    });
   });
 });

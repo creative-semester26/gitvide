@@ -1,6 +1,11 @@
 import { ConfigService } from '@nestjs/config';
 import OpenAI from 'openai';
 import { AiService } from './ai.service';
+import {
+  REPOSITORY_TASK_INSTRUCTIONS,
+  RepositoryAnalysisInput,
+  RepositoryContentEmptyError,
+} from './repository-task-draft';
 
 jest.mock('openai', () => ({
   __esModule: true,
@@ -127,6 +132,180 @@ describe('AiService', () => {
       await expect(
         service.generateTaskTree('프로젝트 관리 서비스를 개발한다.'),
       ).rejects.toThrow('AI response was not completed: incomplete');
+    });
+
+    it('공통 호출부로 옮긴 뒤에도 기존 지시문·형식 이름을 그대로 보낸다', async () => {
+      parseMock.mockResolvedValue({ status: 'completed', output_parsed: taskTreeFixture });
+
+      await service.generateTaskTree('  프로젝트 관리 서비스를 개발한다.  ');
+
+      const request = parseMock.mock.calls[0][0];
+      expect(request.instructions).toBe(
+        [
+          'You are a software project planning assistant.',
+          'Break the project description into a practical hierarchical task tree.',
+          'Each task title must be concise, specific, and actionable.',
+          'Use child tasks when a task should be divided into smaller implementation units.',
+          'Do not include explanations outside the task tree.',
+          'Do not invent requirements that are unrelated to the project description.',
+        ].join(' '),
+      );
+      expect(request.input).toBe('프로젝트 관리 서비스를 개발한다.');
+      expect(request.text.format.name).toBe('task_tree');
+    });
+  });
+
+  describe('generateRepositoryTaskDraft', () => {
+    const repositoryInput = (
+      overrides: Partial<RepositoryAnalysisInput> = {},
+    ): RepositoryAnalysisInput => ({
+      repositoryFullName: 'creative-semester26/backend',
+      readme: { path: 'README.md', content: '# GitVide\n\nGitHub 기반 진행도 자동화 Dashboard' },
+      issues: [
+        { number: 12, title: 'OAuth 콜백 state 검증', body: 'state 검증이 빠져 있다', labels: ['bug'] },
+        { number: 15, title: '진행률 차트 추가', body: '', labels: [] },
+        { number: 20, title: '배포 문서 작성', body: '', labels: ['docs'] },
+      ],
+      ...overrides,
+    });
+
+    it('README·열린 Issue를 JSON 입력과 저장소 분석 지시문으로 보내고 초안을 돌려준다', async () => {
+      parseMock.mockResolvedValue({
+        status: 'completed',
+        output_parsed: {
+          tasks: [
+            {
+              title: '인증 안정화',
+              issueNumbers: [],
+              children: [{ title: 'OAuth 콜백 state 검증 추가', issueNumbers: [12], children: [] }],
+            },
+            { title: 'Dashboard 진행률 차트', issueNumbers: [15], children: [] },
+          ],
+        },
+      });
+
+      const draft = await service.generateRepositoryTaskDraft(repositoryInput());
+
+      expect(parseMock).toHaveBeenCalledTimes(1);
+      const request = parseMock.mock.calls[0][0];
+      expect(request.model).toBe(ENV.OPENAI_MODEL);
+      expect(request.instructions).toBe(REPOSITORY_TASK_INSTRUCTIONS);
+      expect(request.text.format.name).toBe('repository_task_tree');
+      expect(JSON.parse(request.input)).toMatchObject({
+        repository: 'creative-semester26/backend',
+        readme: { path: 'README.md', truncated: false },
+        openIssues: [{ number: 12 }, { number: 15 }, { number: 20 }],
+      });
+
+      expect(draft).toEqual({
+        tasks: [
+          {
+            title: '인증 안정화',
+            issueNumbers: [],
+            children: [{ title: 'OAuth 콜백 state 검증 추가', issueNumbers: [12], children: [] }],
+          },
+          { title: 'Dashboard 진행률 차트', issueNumbers: [15], children: [] },
+        ],
+        unmappedIssues: [{ number: 20, title: '배포 문서 작성' }],
+        source: {
+          readmeIncluded: true,
+          readmeTruncated: false,
+          issueCount: 3,
+          omittedIssueCount: 0,
+          truncatedIssueBodyCount: 0,
+        },
+        adjustments: {
+          invalidIssueNumbers: [],
+          duplicateIssueNumbers: [],
+          emptyTitleCount: 0,
+          truncatedTitleCount: 0,
+          depthLimitedCount: 0,
+          droppedTaskCount: 0,
+        },
+      });
+    });
+
+    it('AI 응답의 없는 Issue 번호와 중복 연결을 걸러 낸다', async () => {
+      parseMock.mockResolvedValue({
+        status: 'completed',
+        output_parsed: {
+          tasks: [
+            { title: '인증', issueNumbers: [12, 999], children: [] },
+            { title: '차트', issueNumbers: [12, 15], children: [] },
+          ],
+        },
+      });
+
+      const draft = await service.generateRepositoryTaskDraft(repositoryInput());
+
+      expect(draft.tasks.map((task) => task.issueNumbers)).toEqual([[12], [15]]);
+      expect(draft.adjustments).toMatchObject({
+        invalidIssueNumbers: [999],
+        duplicateIssueNumbers: [12],
+      });
+      expect(draft.unmappedIssues.map((issue) => issue.number)).toEqual([20]);
+    });
+
+    it('README가 없어도 열린 Issue만으로 초안을 만든다', async () => {
+      parseMock.mockResolvedValue({
+        status: 'completed',
+        output_parsed: { tasks: [{ title: '인증', issueNumbers: [12], children: [] }] },
+      });
+
+      const draft = await service.generateRepositoryTaskDraft(repositoryInput({ readme: null }));
+
+      expect(JSON.parse(parseMock.mock.calls[0][0].input).readme).toBeNull();
+      expect(draft.source.readmeIncluded).toBe(false);
+    });
+
+    it('열린 Issue가 없어도 README만으로 초안을 만든다', async () => {
+      parseMock.mockResolvedValue({
+        status: 'completed',
+        output_parsed: { tasks: [{ title: 'Dashboard 구현', issueNumbers: [], children: [] }] },
+      });
+
+      const draft = await service.generateRepositoryTaskDraft(repositoryInput({ issues: [] }));
+
+      expect(draft.tasks).toHaveLength(1);
+      expect(draft.unmappedIssues).toEqual([]);
+      expect(draft.source.issueCount).toBe(0);
+    });
+
+    it.each([
+      ['README 없음 + Issue 없음', { readme: null, issues: [] }],
+      ['빈 README + Issue 없음', { readme: { path: 'README.md', content: '  ' }, issues: [] }],
+    ])('%s이면 AI를 호출하지 않고 RepositoryContentEmptyError를 던진다', async (_, overrides) => {
+      await expect(
+        service.generateRepositoryTaskDraft(repositoryInput(overrides)),
+      ).rejects.toBeInstanceOf(RepositoryContentEmptyError);
+      expect(parseMock).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['빈 tasks', { tasks: [] }],
+      ['제목이 모두 빈 Task', { tasks: [{ title: ' ', issueNumbers: [12], children: [] }] }],
+    ])('검증 후 남는 Task가 없으면(%s) 거부한다', async (_, output) => {
+      parseMock.mockResolvedValue({ status: 'completed', output_parsed: output });
+
+      await expect(service.generateRepositoryTaskDraft(repositoryInput())).rejects.toThrow(
+        'AI response did not contain any valid task',
+      );
+    });
+
+    it('AI 응답을 파싱할 수 없으면 기존과 같은 메시지로 거부한다', async () => {
+      parseMock.mockResolvedValue({ status: 'completed', output_parsed: null });
+
+      await expect(service.generateRepositoryTaskDraft(repositoryInput())).rejects.toThrow(
+        'AI response could not be parsed as a Task Tree',
+      );
+    });
+
+    it('AI 응답이 완료되지 않으면 기존과 같은 메시지로 거부한다', async () => {
+      parseMock.mockResolvedValue({ status: 'incomplete', output_parsed: null });
+
+      await expect(service.generateRepositoryTaskDraft(repositoryInput())).rejects.toThrow(
+        'AI response was not completed: incomplete',
+      );
     });
   });
 

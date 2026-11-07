@@ -13,12 +13,15 @@ import { PrismaService } from '../prisma/prisma.service';
 import { ProjectAccessService } from '../project-access/project-access.service';
 import { UsersService } from '../users/users.service';
 import {
+  GithubIssueAnalysisDto,
   GithubIssueAssigneeDto,
   GithubIssueDto,
   GithubIssueResponse,
+  toGithubIssueAnalysisDto,
   toGithubIssueDto,
 } from './dto/github-issue.dto';
 import { GithubPullDto, GithubPullResponse, toGithubPullDto } from './dto/github-pull.dto';
+import { GithubReadmeDto, GithubReadmeResponse, toGithubReadmeDto } from './dto/github-readme.dto';
 import {
   ConnectedGithubRepositoryDto,
   ConnectGithubRepositoryDto,
@@ -179,6 +182,45 @@ export class GithubService {
     const pull = (await response.json()) as GithubPullResponse;
     await this.ensureSameRepository(context, pull.base?.repo?.full_name, label, number);
     return toGithubPullDto(pull).state;
+  }
+
+  /**
+   * 저장소 분석용 README를 조회한다. README가 없으면 null이다.
+   * 공개 API가 아니므로 권한·저장소·토큰 확인은 호출하는 쪽이 getRepositoryContext로 먼저 끝낸다.
+   * - GitHub은 README가 없을 때와 저장소에 접근할 수 없을 때 모두 404로 응답한다.
+   *   저장소를 조회해 접근 불가이면 기존 규칙(GITHUB_API_ERROR)으로, 접근 가능하면 README 없음(null)으로 구분한다.
+   * - 너무 커서 base64 내용이 오지 않는 README도 읽을 수 없으므로 null이다.
+   */
+  async getReadme(context: GithubRepositoryContext): Promise<GithubReadmeDto | null> {
+    const repoPath = this.repositoryPath(context.owner, context.repo);
+    const response = await this.fetchGithub(context.accessToken, `${repoPath}/readme`);
+
+    if (response.status === HttpStatus.NOT_FOUND) {
+      await this.request(context.accessToken, repoPath);
+      return null;
+    }
+    if (!response.ok) {
+      throw this.toGithubApiException(response);
+    }
+
+    return toGithubReadmeDto((await response.json()) as GithubReadmeResponse);
+  }
+
+  /**
+   * 저장소 분석용 열린 Issue 목록(본문 포함)을 조회한다. PR 항목은 제외한다.
+   * GET /projects/:projectId/github/issues(listIssues) 응답 형식은 바꾸지 않도록 별도 메서드로 둔다.
+   * listIssues와 같이 최근 생성순 첫 페이지(최대 100개)만 가져오며, PR을 거른 뒤라 100개보다 적을 수 있다.
+   * 권한·저장소·토큰 확인은 호출하는 쪽이 getRepositoryContext로 먼저 끝낸다.
+   */
+  async listOpenIssuesForAnalysis(
+    context: GithubRepositoryContext,
+  ): Promise<GithubIssueAnalysisDto[]> {
+    const items = await this.requestRepository<GithubIssueResponse[]>(context, '/issues', {
+      state: 'open',
+      per_page: GITHUB_LIST_PER_PAGE,
+    });
+
+    return items.filter((item) => !item.pull_request).map(toGithubIssueAnalysisDto);
   }
 
   /**
