@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { usePathname } from "next/navigation";
+import { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
 import {
   LayoutDashboard,
   ListTree,
@@ -128,82 +129,89 @@ export function ProjectShell({
     };
   }, [projectId]);
 
+  // 메뉴를 연 채 창을 데스크톱 폭(lg, 1024px)으로 넓히면 메뉴는 CSS로 숨지만 모달 상태(스크롤 잠금,
+  // 바깥 조작 차단)는 남는다. 고정 사이드바가 보이는 폭이 되면 메뉴를 닫는다.
+  useEffect(() => {
+    if (!isOpen) return;
+    const desktop = window.matchMedia("(min-width: 1024px)");
+    const close = () => {
+      if (desktop.matches) setIsOpen(false);
+    };
+    close();
+    desktop.addEventListener("change", close);
+    return () => desktop.removeEventListener("change", close);
+  }, [isOpen]);
+
   return (
-    <div className="flex min-h-screen flex-1 flex-col lg:flex-row">
-      {/* 데스크탑 고정 사이드바: 부모가 min-h-screen이라 h-full은 내용 높이로 줄어든다.
-          화면 높이에 고정해 본문이 길어도 배경이 끊기지 않고 스크롤 중에도 메뉴가 보이게 한다. */}
-      <aside className="hidden w-60 shrink-0 border-r border-border lg:sticky lg:top-0 lg:block lg:h-screen lg:overflow-y-auto">
-        <SidebarContent
-          navItems={navItems}
-          pathname={pathname}
-          onNavigate={() => {}}
-        />
-      </aside>
-
-      <div className="flex min-w-0 flex-1 flex-col">
-        <AppHeader>
-          <button
-            type="button"
-            onClick={() => setIsOpen(true)}
-            aria-label="메뉴 열기"
-            className="-ml-1 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-foreground hover:bg-secondary lg:hidden"
-          >
-            <Menu className="h-5 w-5" />
-          </button>
-          <nav aria-label="현재 위치" className="flex min-w-0 items-center gap-1.5 text-sm">
-            <Link
-              href="/projects"
-              className="hidden shrink-0 text-muted-foreground hover:text-foreground sm:inline"
-            >
-              내 프로젝트
-            </Link>
-            <ChevronRight
-              aria-hidden
-              className="hidden h-4 w-4 shrink-0 text-muted-foreground sm:block"
-            />
-            <ProjectSwitcher projectId={projectId} projectName={projectName} section={section} />
-            {currentPage && (
-              <>
-                <ChevronRight aria-hidden className="h-4 w-4 shrink-0 text-muted-foreground" />
-                <span aria-current="page" className="shrink-0 font-medium text-foreground">
-                  {currentPage}
-                </span>
-              </>
-            )}
-          </nav>
-        </AppHeader>
-        <main className="min-w-0 flex-1 overflow-x-hidden">{children}</main>
-      </div>
-
-      {/* 모바일 오버레이 사이드바 */}
-      {isOpen && (
-        <div className="fixed inset-0 z-50 lg:hidden">
-          <div
-            className="absolute inset-0 bg-overlay"
-            onClick={() => setIsOpen(false)}
-            aria-hidden
+    <DialogPrimitive.Root open={isOpen} onOpenChange={setIsOpen}>
+      <div className="flex min-h-screen flex-1 flex-col lg:flex-row">
+        {/* 데스크탑 고정 사이드바: 부모가 min-h-screen이라 h-full은 내용 높이로 줄어든다.
+            화면 높이에 고정해 본문이 길어도 배경이 끊기지 않고 스크롤 중에도 메뉴가 보이게 한다. */}
+        <aside className="hidden w-60 shrink-0 border-r border-border lg:sticky lg:top-0 lg:block lg:h-screen lg:overflow-y-auto">
+          <SidebarContent
+            navItems={navItems}
+            pathname={pathname}
+            onNavigate={() => {}}
           />
-          <aside className="absolute inset-y-0 left-0 w-72 max-w-[80vw] border-r border-border bg-sidebar">
-            <div className="flex items-center justify-end px-3 py-3">
-              <button
-                type="button"
-                onClick={() => setIsOpen(false)}
-                aria-label="메뉴 닫기"
-                className="text-muted-foreground hover:text-foreground"
+        </aside>
+
+        <div className="flex min-w-0 flex-1 flex-col">
+          <AppHeader>
+            <DialogPrimitive.Trigger
+              aria-label="메뉴 열기"
+              className="-ml-1 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-foreground hover:bg-secondary focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none lg:hidden"
+            >
+              <Menu aria-hidden className="h-5 w-5" />
+            </DialogPrimitive.Trigger>
+            <nav aria-label="현재 위치" className="flex min-w-0 items-center gap-1.5 text-sm">
+              <Link
+                href="/projects"
+                className="hidden shrink-0 text-muted-foreground hover:text-foreground sm:inline"
               >
-                <X className="h-5 w-5" />
-              </button>
+                내 프로젝트
+              </Link>
+              <ChevronRight
+                aria-hidden
+                className="hidden h-4 w-4 shrink-0 text-muted-foreground sm:block"
+              />
+              <ProjectSwitcher projectId={projectId} projectName={projectName} section={section} />
+              {currentPage && (
+                <>
+                  <ChevronRight aria-hidden className="h-4 w-4 shrink-0 text-muted-foreground" />
+                  <span aria-current="page" className="shrink-0 font-medium text-foreground">
+                    {currentPage}
+                  </span>
+                </>
+              )}
+            </nav>
+          </AppHeader>
+          <main className="min-w-0 flex-1 overflow-x-hidden">{children}</main>
+        </div>
+
+        {/* 모바일 오버레이 사이드바: 모달 대화 상자라 Esc·바깥 누르기로 닫히고, 열린 동안 Tab 이동이
+            메뉴 안에 머물며, 닫으면 "메뉴 열기" 버튼으로 초점이 돌아온다. 뒤쪽 화면 스크롤도 잠긴다. */}
+        <DialogPrimitive.Portal>
+          <DialogPrimitive.Backdrop className="fixed inset-0 z-50 bg-overlay lg:hidden" />
+          <DialogPrimitive.Popup className="fixed inset-y-0 left-0 z-50 w-72 max-w-[80vw] border-r border-border bg-sidebar outline-none lg:hidden">
+            <DialogPrimitive.Title className="sr-only">프로젝트 메뉴</DialogPrimitive.Title>
+            <div className="flex items-center justify-end px-3 py-3">
+              <DialogPrimitive.Close
+                aria-label="메뉴 닫기"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+              >
+                <X aria-hidden className="h-5 w-5" />
+              </DialogPrimitive.Close>
             </div>
-            <div className="h-[calc(100%-3rem)]">
+            <div className="h-[calc(100%-3.5rem)]">
               <SidebarContent
                 navItems={navItems}
                 pathname={pathname}
                 onNavigate={() => setIsOpen(false)}
               />
             </div>
-          </aside>
-        </div>
-      )}
-    </div>
+          </DialogPrimitive.Popup>
+        </DialogPrimitive.Portal>
+      </div>
+    </DialogPrimitive.Root>
   );
 }
