@@ -13,6 +13,8 @@ GitHub API는 **요청한 사용자 본인의 GitHub OAuth 토큰**으로 호출
 | 연결 가능한 저장소 목록 조회 | OWNER, ADMIN | — (본인이 접근 가능한 저장소만 반환) |
 | 저장소 연결 | OWNER, ADMIN | 연결할 저장소의 읽기 권한(`pull`) |
 | Issue / PR 목록 조회 | OWNER, ADMIN, MEMBER | 연결된 저장소의 읽기 권한 |
+| 저장소 기반 Task Tree 초안 생성 (협의 전 초안) | OWNER, ADMIN, MEMBER | 연결된 저장소의 읽기 권한 |
+| 저장소 기반 Task Tree 초안 저장 (협의 전 초안) | OWNER, ADMIN, MEMBER | 연결된 저장소의 읽기 권한 |
 
 > **프로젝트 멤버마다 GitHub 권한이 다를 수 있습니다.**
 > 저장소를 연결한 ADMIN은 읽기 권한이 있어도, 다른 멤버는 그 저장소(특히 private 저장소)에 접근 권한이 없거나 소속 Organization의 앱 승인 상태가 달라 Issue/PR 조회가 `403`/`404`로 실패할 수 있습니다. 이는 해당 멤버의 GitHub 권한 문제이며 프로젝트 권한(`Member.role`)과 무관합니다.
@@ -321,6 +323,168 @@ GitHub에서 삭제되었거나 다른 저장소로 옮겨진 항목(`GITHUB_ITE
 | 404 | `PROJECT_NOT_FOUND` | 프로젝트 없음 |
 | 404 | `NOT_FOUND` | 연동된 저장소가 없음 |
 | 401·403·502 | `GITHUB_TOKEN_INVALID` / `GITHUB_API_ERROR` 등 | GitHub 호출 실패(Issue / PR 공통 오류와 같음) |
+
+## 저장소 기반 Task Tree 초안 (협의 전 초안)
+
+`POST /projects/:projectId/repository-task-drafts` (팀원 B 10주차, `backend/src/repository-task-drafts/`)
+
+> **경로·응답 형식은 팀원 C(확인 화면)와 협의 전 초안입니다.** 확정 전까지 바뀔 수 있습니다.
+> 사용자가 고친 초안은 아래 [초안 저장](#저장소-기반-task-tree-초안-저장-협의-전-초안) API로 저장합니다.
+
+"기존 레포에서 Task Tree 만들기"의 첫 단계입니다. 연결된 저장소의 README와 열린 Issue를 AI가 읽어 Task Tree **초안**을 돌려줍니다. **DB에는 아무것도 저장하지 않습니다**(Task·GithubLink 모두). 요청 본문은 없고, 프로젝트 멤버면 누구나 호출할 수 있습니다. 저장하는 리소스가 없으므로 `201`이 아니라 `200`으로 응답합니다.
+
+처리 순서:
+
+1. 멤버 권한, 연동 저장소, 요청자의 GitHub 토큰을 확인합니다(`getRepositoryContext`, Issue/PR 조회와 같음).
+2. GitHub에서 README(`GET /repos/{owner}/{repo}/readme`)와 열린 Issue 첫 페이지(최대 100개, PR 제외)를 조회합니다.
+3. README도 열린 Issue도 없으면 `400`으로 끝냅니다. 이때는 AI 호출 횟수를 쓰지 않습니다.
+4. AI 호출 제한을 하나 소비합니다. 기존 AI Task 생성(`task-generations`)과 **같은 사용자별 한도**를 함께 씁니다.
+5. AI가 만든 트리의 제목·깊이·Issue 번호를 검증해 돌려줍니다.
+
+AI에 넘기는 자료의 한도: README 앞 12,000자, 열린 Issue 최근 생성순 50개, Issue 제목 200자, Issue 본문 1,000자. README와 Issue 본문은 분석할 데이터로만 넘기며, 그 안의 지시문은 따르지 않도록 지시합니다.
+
+```json
+{
+  "repositoryFullName": "creative-semester26/backend",
+  "readme": {
+    "path": "README.md",
+    "htmlUrl": "https://github.com/creative-semester26/backend/blob/main/README.md"
+  },
+  "tasks": [
+    {
+      "title": "인증 안정화",
+      "issueNumbers": [],
+      "children": [
+        { "title": "OAuth 콜백 state 검증 추가", "issueNumbers": [12], "children": [] }
+      ]
+    },
+    { "title": "Dashboard 진행률 차트", "issueNumbers": [15], "children": [] }
+  ],
+  "issues": [
+    { "number": 12, "title": "OAuth 콜백 state 검증", "htmlUrl": "https://github.com/creative-semester26/backend/issues/12", "labels": ["bug"], "mapped": true },
+    { "number": 15, "title": "진행률 차트 추가", "htmlUrl": "https://github.com/creative-semester26/backend/issues/15", "labels": [], "mapped": true },
+    { "number": 20, "title": "배포 문서 작성", "htmlUrl": "https://github.com/creative-semester26/backend/issues/20", "labels": ["docs"], "mapped": false }
+  ],
+  "source": {
+    "readmeIncluded": true,
+    "readmeTruncated": false,
+    "issueCount": 3,
+    "omittedIssueCount": 0,
+    "truncatedIssueBodyCount": 0
+  },
+  "adjustments": {
+    "invalidIssueNumbers": [],
+    "duplicateIssueNumbers": [],
+    "emptyTitleCount": 0,
+    "truncatedTitleCount": 0,
+    "depthLimitedCount": 0,
+    "droppedTaskCount": 0
+  }
+}
+```
+
+| 필드 | 설명 |
+|---|---|
+| `readme` | 분석에 쓴 README. 없거나(404) 너무 커서 읽을 수 없거나 비어 있으면 `null` |
+| `tasks[]` | 재귀 트리. id·상태·담당자는 없습니다. 최대 5단계, 최대 80개, 제목 최대 200자(Task 생성 API와 같은 한도) |
+| `tasks[].issueNumbers` | 이 Task에 연결할 열린 Issue 번호. 트리 전체에서 한 Issue는 한 Task에만 나옵니다 |
+| `issues[]` | AI에 넘긴 열린 Issue(최근 생성순). `issueNumbers`는 이 목록의 번호만 씁니다. `mapped: false`는 어떤 Task에도 연결되지 않은 Issue |
+| `source` | AI에 넘긴 자료 범위. `omittedIssueCount`는 50개를 넘어 넘기지 않은 Issue 수(응답 `issues`에도 없음) |
+| `adjustments` | 검증에서 고치거나 버린 내용. 없는 Issue 번호·중복 연결 제거, 빈 제목 Task 제거(하위는 한 단계 위로), 긴 제목 자르기, 5단계 초과 하위 잘라 내기(그 Issue 번호는 5단계 Task로 모음), 80개 초과 Task 버리기 |
+
+| 상태 | errorCode | 상황 |
+|---|---|---|
+| 400 | `VALIDATION_ERROR` | README와 열린 Issue가 모두 없음 (AI 호출 횟수를 쓰지 않음) |
+| 401 | `TOKEN_MISSING` / `TOKEN_INVALID` / `TOKEN_EXPIRED` | 인증 실패 |
+| 403 | `PROJECT_ACCESS_DENIED` | 프로젝트 멤버가 아님 |
+| 404 | `PROJECT_NOT_FOUND` | 프로젝트 없음 |
+| 404 | `NOT_FOUND` | 연동된 저장소가 없음 |
+| 403·404·429·502 | `GITHUB_API_ERROR` | GitHub 호출 실패(Issue / PR 공통 오류와 같음). AI 호출 횟수를 쓰지 않음 |
+| 429 | `AI_RATE_LIMIT_EXCEEDED` | AI 호출 횟수 제한 초과 |
+| 500 | `INTERNAL_SERVER_ERROR` | AI 응답 실패·파싱 실패·검증 후 남는 Task 없음(기존 AI Task 생성과 같은 처리) |
+
+## 저장소 기반 Task Tree 초안 저장 (협의 전 초안)
+
+`POST /projects/:projectId/repository-task-drafts/apply` → `201` (팀원 B 10주차, `backend/src/repository-task-drafts/`)
+
+> **경로·요청·응답 형식은 팀원 C와 협의 전 초안입니다.**
+
+사용자가 확인·수정한 초안을 **Task 트리와 Issue 매핑으로 함께** 저장합니다. 기존 AI Task 생성(`task-generations`, 즉시 저장)과 달리 "초안 → 수정 → 저장" 흐름의 마지막 단계입니다.
+
+- **Task가 0개인 프로젝트에서만** 저장할 수 있습니다(첫 버전). Task가 있으면 `409 TASK_TREE_NOT_EMPTY`입니다. 같은 저장 요청을 다시 보내거나 동시에 두 번 보내도 두 번째부터는 이 오류로 끝나므로 Task가 중복 생성되지 않습니다.
+- 기존 Task·매핑은 **수정하거나 지우지 않습니다.** 어느 단계에서 실패해도 아무것도 저장되지 않습니다(한 트랜잭션).
+- AI를 호출하지 않으므로 AI 호출 횟수를 쓰지 않습니다.
+
+요청 (초안 응답의 `tasks`를 사용자가 고친 그대로. 다른 필드는 무시합니다):
+
+```json
+{
+  "repositoryFullName": "creative-semester26/backend",
+  "tasks": [
+    {
+      "title": "인증 기능",
+      "issueNumbers": [],
+      "children": [
+        { "title": "OAuth 콜백 구현", "issueNumbers": [12], "children": [] }
+      ]
+    }
+  ]
+}
+```
+
+| 필드 | 규칙 (어기면 고치지 않고 거부) |
+|---|---|
+| `repositoryFullName` | 필수. 현재 연결 저장소와 다르면(대소문자 무시) `409 REPOSITORY_MISMATCH` |
+| `tasks` | 1개 이상. 하위까지 합쳐 최대 80개 |
+| `title` | 문자열, 앞뒤 공백 제거 후 1~200자 (Task 생성 API와 같은 규칙, 앞뒤 공백은 지우고 저장) |
+| 깊이 | 최대 5단계. 넘으면 `400 TASK_TREE_TOO_DEEP` (Task 생성 API와 같은 코드) |
+| `issueNumbers` | 필수 배열. 양의 정수만. 트리 전체에서 한 Issue는 한 번만 |
+| `children` | 필수 배열 |
+
+응답 (요청과 같은 트리 모양에 생성된 Task `id`를 붙임. `id`는 `GET /projects/:projectId/tasks`의 id와 같습니다):
+
+```json
+{
+  "createdTaskCount": 2,
+  "createdLinkCount": 1,
+  "tasks": [
+    {
+      "id": "cm3...a",
+      "title": "인증 기능",
+      "issueNumbers": [],
+      "children": [
+        { "id": "cm3...b", "title": "OAuth 콜백 구현", "issueNumbers": [12], "children": [] }
+      ]
+    }
+  ]
+}
+```
+
+처리 순서:
+
+1. 요청 검증 (실패하면 DB·GitHub를 쓰지 않음)
+2. 멤버 권한, 연동 저장소, 요청자의 GitHub 토큰 확인(`getRepositoryContext`), 초안 저장소와 현재 연결 저장소 대조
+3. 사전 확인: 프로젝트에 Task가 없는지, Issue가 이미 매핑되지 않았는지(Task가 지워져 남은 프로젝트 단위 매핑 포함). GitHub 호출 전에 빨리 실패합니다
+4. Issue마다 매핑 등록과 같은 방식으로 GitHub에서 확인합니다(`GET /repos/{owner}/{repo}/issues/{number}`, 동시에 최대 5건, 트랜잭션 밖). 없거나 삭제된 번호, PR 번호, 다른 저장소로 옮겨진 Issue는 `404 GITHUB_ITEM_NOT_FOUND`로 전체를 멈춥니다. 닫힌 Issue는 매핑 등록과 같이 허용하고 `CLOSED`로 저장합니다
+5. Serializable 트랜잭션에서 Task 0개·중복 매핑을 다시 확인한 뒤, Task 트리(기존 AI Task 생성과 같은 저장 로직)와 매핑(GitHub에서 확인한 상태, `lastSyncedAt` = 저장 시각)을 저장합니다. 동시 요청으로 직렬화 충돌이 나면 최대 3번까지 다시 시도합니다
+
+저장된 Task는 모두 `NOT_STARTED`이고 담당자가 없습니다. 형제 순서는 요청 순서입니다(트리 조회가 생성 순서로 정렬). 저장 뒤에는 기존 Task Tree·동기화·진행률·매핑 API가 다른 Task와 똑같이 다룹니다.
+
+| 상태 | errorCode | 상황 |
+|---|---|---|
+| 400 | `VALIDATION_ERROR` | 형식·제목·개수 오류, Issue 번호 중복. `message`에 위치(`tasks[0].children[1].title` 등)가 들어 있음 |
+| 400 | `TASK_TREE_TOO_DEEP` | 5단계 초과 |
+| 401 | `TOKEN_MISSING` / `TOKEN_INVALID` / `TOKEN_EXPIRED` | 인증 실패 |
+| 403 | `PROJECT_ACCESS_DENIED` | 프로젝트 멤버가 아님 |
+| 404 | `PROJECT_NOT_FOUND` | 프로젝트 없음 |
+| 404 | `NOT_FOUND` | 연동된 저장소가 없음 |
+| 404 | `GITHUB_ITEM_NOT_FOUND` | Issue가 없음·삭제됨·PR임·다른 저장소로 이동 |
+| 409 | `TASK_TREE_NOT_EMPTY` | 프로젝트에 이미 Task가 있음 (같은 요청 재전송 포함) |
+| 409 | `REPOSITORY_MISMATCH` | 초안을 만든 뒤 연결 저장소가 바뀜 |
+| 409 | `LINK_ALREADY_EXISTS` | Issue가 이미 이 프로젝트에 매핑되어 있음 |
+| 403·404·429·502 | `GITHUB_API_ERROR` | GitHub 호출 실패(Issue / PR 공통 오류와 같음) |
+| 413 | `VALIDATION_ERROR` | 요청 본문이 100KB를 넘음 |
+| 500 | `INTERNAL_SERVER_ERROR` | DB 오류, 직렬화 충돌 재시도 3번 실패 |
 
 ## 알려진 한계
 

@@ -18,7 +18,7 @@ import {
 } from './dto/task-github-link.dto';
 
 // GithubLink.issuePrNumber는 PostgreSQL integer 컬럼이다
-const MAX_ISSUE_PR_NUMBER = 2_147_483_647;
+export const MAX_ISSUE_PR_NUMBER = 2_147_483_647;
 // 동시에 들어온 등록 요청끼리 직렬화 충돌(P2034)이 나면 다시 시도할 횟수.
 // 재시도 때는 먼저 커밋된 매핑이 보이므로 진짜 중복은 409로 끝난다.
 const CREATE_LINK_MAX_ATTEMPTS = 3;
@@ -27,6 +27,14 @@ const LINK_ORDER: Prisma.GithubLinkOrderByWithRelationInput[] = [
   { createdAt: 'asc' },
   { id: 'asc' },
 ];
+
+/** createLinksInTransaction 입력. GitHub에서 존재·상태를 확인한 매핑 한 건 */
+export interface VerifiedGithubLinkInput {
+  taskId: string;
+  issuePrNumber: number;
+  type: GithubLinkType;
+  state: GithubLinkState;
+}
 
 export interface CreateGithubLinkInput {
   projectId: string;
@@ -263,6 +271,57 @@ export class GithubLinkService {
     return task;
   }
 
+  /**
+   * 여러 Issue/PR을 한 번의 조회로 ensureNotLinked와 같은 기준(같은 프로젝트·유형·번호, Task가 달라도 중복)으로 확인한다.
+   * 하나라도 이미 매핑되어 있으면 가장 작은 번호 기준으로 LINK_ALREADY_EXISTS(409)를 던진다.
+   * 트랜잭션 밖(GitHub 호출 전 사전 확인)과 안(저장 직전 재확인)에서 모두 쓸 수 있다.
+   */
+  async ensureNoneLinked(
+    client: Prisma.TransactionClient,
+    projectId: string,
+    type: GithubLinkType,
+    issuePrNumbers: number[],
+  ): Promise<void> {
+    if (issuePrNumbers.length === 0) return;
+
+    const existing = await client.githubLink.findMany({
+      where: { projectId, type, issuePrNumber: { in: issuePrNumbers } },
+      select: { issuePrNumber: true, taskId: true },
+      orderBy: { issuePrNumber: 'asc' },
+    });
+    if (existing.length === 0) return;
+
+    const [first] = existing;
+    throw this.linkAlreadyExists(type, first.issuePrNumber, first.taskId, existing.length);
+  }
+
+  /**
+   * GitHub에서 존재·상태를 확인한 매핑 여러 건을 호출하는 쪽의 트랜잭션 안에서 저장한다.
+   * createVerifiedLink와 같이 GitHub에서 확인한 상태를 state로, 등록 시각을 lastSyncedAt으로 저장한다.
+   * 중복 확인은 같은 트랜잭션에서 ensureNoneLinked로 먼저 끝내야 한다(Serializable 격리 수준 권장).
+   * 기존 매핑은 수정하거나 지우지 않는다. 저장한 건수를 돌려준다.
+   */
+  async createLinksInTransaction(
+    tx: Prisma.TransactionClient,
+    projectId: string,
+    links: VerifiedGithubLinkInput[],
+    syncedAt: Date,
+  ): Promise<number> {
+    if (links.length === 0) return 0;
+
+    const { count } = await tx.githubLink.createMany({
+      data: links.map((link) => ({
+        projectId,
+        taskId: link.taskId,
+        issuePrNumber: link.issuePrNumber,
+        type: link.type,
+        state: link.state,
+        lastSyncedAt: syncedAt,
+      })),
+    });
+    return count;
+  }
+
   /** 같은 프로젝트에 같은 Issue/PR 매핑이 있으면 409. Task가 달라도 막는다. */
   private async ensureNotLinked(
     client: Prisma.TransactionClient,
@@ -276,12 +335,23 @@ export class GithubLinkService {
     });
     if (!existing) return;
 
+    throw this.linkAlreadyExists(type, issuePrNumber, existing.taskId);
+  }
+
+  /** 중복 매핑 오류. 단건 등록(ensureNotLinked)과 묶음 저장(ensureNoneLinked)이 같은 문구를 쓴다. */
+  private linkAlreadyExists(
+    type: GithubLinkType,
+    issuePrNumber: number,
+    taskId: string | null,
+    duplicateCount = 1,
+  ): ConflictException {
     const label = `${type === GithubLinkType.ISSUE ? 'Issue' : 'PR'} #${issuePrNumber}`;
-    throw new ConflictException({
+    const others = duplicateCount > 1 ? ` (외 ${duplicateCount - 1}건)` : '';
+    return new ConflictException({
       errorCode: ErrorCode.LINK_ALREADY_EXISTS,
-      message: existing.taskId
-        ? `${label}은(는) 이미 Task에 매핑되어 있습니다. 기존 매핑을 해제한 뒤 다시 시도해 주세요.`
-        : `${label}은(는) 이미 프로젝트 단위 매핑으로 남아 있습니다. 기존 매핑을 해제한 뒤 다시 시도해 주세요.`,
+      message: taskId
+        ? `${label}${others}은(는) 이미 Task에 매핑되어 있습니다. 기존 매핑을 해제한 뒤 다시 시도해 주세요.`
+        : `${label}${others}은(는) 이미 프로젝트 단위 매핑으로 남아 있습니다. 기존 매핑을 해제한 뒤 다시 시도해 주세요.`,
     });
   }
 
