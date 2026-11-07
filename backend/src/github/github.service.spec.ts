@@ -895,4 +895,312 @@ describe('GithubService', () => {
       ).resolves.toBe(GithubLinkState.OPEN);
     });
   });
+
+  describe('저장소 분석용 조회 (README · 열린 Issue 본문)', () => {
+    const context = {
+      owner: 'creative-semester26',
+      repo: 'backend',
+      fullName: 'creative-semester26/backend',
+      accessToken: 'gho_secret',
+    };
+    const REPO_API_URL = 'https://api.github.com/repos/creative-semester26/backend';
+    const calledUrls = () => fetchMock.mock.calls.map(([url]) => (url as URL).toString());
+
+    /** GitHub처럼 base64 문자열을 60자마다 줄바꿈해 돌려준다 */
+    const githubBase64 = (text: string) =>
+      Buffer.from(text, 'utf8')
+        .toString('base64')
+        .replace(/(.{60})/g, '$1\n');
+
+    const githubErrorCases = [
+      {
+        name: 'GitHub 토큰 만료(401)',
+        response: () => jsonResponse({ message: 'Bad credentials' }, 401),
+        expected: { status: 403, errorCode: ErrorCode.GITHUB_API_ERROR },
+      },
+      {
+        name: '저장소 접근 거부(403)',
+        response: () => jsonResponse({ message: 'Forbidden' }, 403),
+        expected: { status: 403, errorCode: ErrorCode.GITHUB_API_ERROR },
+      },
+      {
+        name: 'rate limit(403 + remaining 0)',
+        response: () =>
+          jsonResponse({ message: 'API rate limit exceeded' }, 403, { 'X-RateLimit-Remaining': '0' }),
+        expected: { status: 429, errorCode: ErrorCode.GITHUB_API_ERROR },
+      },
+      {
+        name: 'GitHub 서버 오류(500)',
+        response: () => jsonResponse({ message: 'Server Error' }, 500),
+        expected: { status: 502, errorCode: ErrorCode.GITHUB_API_ERROR },
+      },
+    ];
+
+    describe('getReadme', () => {
+      it('GET /repos/{owner}/{repo}/readme를 요청자 토큰으로 조회해 base64 본문을 UTF-8로 디코딩한다', async () => {
+        const markdown = '# GitVide\n\nGitHub 기반 진행도 자동화 Dashboard입니다.\n\n## 기능\n- AI Task 분해\n';
+        fetchMock.mockResolvedValue(
+          jsonResponse({
+            path: 'README.md',
+            html_url: 'https://github.com/creative-semester26/backend/blob/main/README.md',
+            encoding: 'base64',
+            content: githubBase64(markdown),
+          }),
+        );
+
+        await expect(service.getReadme(context)).resolves.toEqual({
+          path: 'README.md',
+          htmlUrl: 'https://github.com/creative-semester26/backend/blob/main/README.md',
+          content: markdown,
+        });
+
+        expect(calledUrls()).toEqual([`${REPO_API_URL}/readme`]);
+        const [, init] = fetchMock.mock.calls[0] as [URL, RequestInit];
+        expect(init.headers).toMatchObject({
+          Accept: 'application/vnd.github+json',
+          Authorization: 'Bearer gho_secret',
+          'X-GitHub-Api-Version': '2022-11-28',
+        });
+        // 저장소 분석은 DB를 조회하지 않는다(권한 확인은 getRepositoryContext 몫)
+        expect(prisma.project.findUnique).not.toHaveBeenCalled();
+        expect(prisma.user.findMany).not.toHaveBeenCalled();
+      });
+
+      it('README가 없고(404) 저장소는 조회되면 null이다', async () => {
+        fetchMock
+          .mockResolvedValueOnce(jsonResponse({ message: 'Not Found' }, 404))
+          .mockResolvedValueOnce(jsonResponse(repositoryFixture()));
+
+        await expect(service.getReadme(context)).resolves.toBeNull();
+        expect(calledUrls()).toEqual([`${REPO_API_URL}/readme`, REPO_API_URL]);
+      });
+
+      it('README와 저장소가 모두 404이면 저장소 접근 문제이므로 404 GITHUB_API_ERROR다', async () => {
+        fetchMock.mockResolvedValue(jsonResponse({ message: 'Not Found' }, 404));
+
+        await expect(httpErrorOf(service.getReadme(context))).resolves.toEqual({
+          status: 404,
+          errorCode: ErrorCode.GITHUB_API_ERROR,
+        });
+      });
+
+      it('README 404 뒤 저장소 확인에서 토큰이 만료되면 403 GITHUB_API_ERROR다', async () => {
+        fetchMock
+          .mockResolvedValueOnce(jsonResponse({ message: 'Not Found' }, 404))
+          .mockResolvedValueOnce(jsonResponse({ message: 'Bad credentials' }, 401));
+
+        await expect(httpErrorOf(service.getReadme(context))).resolves.toEqual({
+          status: 403,
+          errorCode: ErrorCode.GITHUB_API_ERROR,
+        });
+      });
+
+      it.each([
+        { name: '너무 커서 encoding이 none', body: { path: 'README.md', encoding: 'none', content: '' } },
+        { name: 'content 없음', body: { path: 'README.md', encoding: 'base64' } },
+      ])('$name이면 내용을 읽을 수 없으므로 null이다', async ({ body }) => {
+        fetchMock.mockResolvedValue(jsonResponse(body));
+
+        await expect(service.getReadme(context)).resolves.toBeNull();
+      });
+
+      it('빈 README는 빈 문자열 본문으로 돌려준다', async () => {
+        fetchMock.mockResolvedValue(
+          jsonResponse({ path: 'README.md', html_url: null, encoding: 'base64', content: '' }),
+        );
+
+        await expect(service.getReadme(context)).resolves.toEqual({
+          path: 'README.md',
+          htmlUrl: null,
+          content: '',
+        });
+      });
+
+      it.each(githubErrorCases)('$name → $expected.status $expected.errorCode', async ({ response, expected }) => {
+        fetchMock.mockResolvedValue(response());
+
+        await expect(httpErrorOf(service.getReadme(context))).resolves.toEqual(expected);
+        // 404가 아니면 저장소 재확인을 하지 않는다
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+      });
+
+      it('GitHub에 연결하지 못하면 502 GITHUB_API_ERROR다', async () => {
+        fetchMock.mockRejectedValue(new TypeError('fetch failed'));
+
+        await expect(httpErrorOf(service.getReadme(context))).resolves.toEqual({
+          status: 502,
+          errorCode: ErrorCode.GITHUB_API_ERROR,
+        });
+      });
+    });
+
+    describe('listOpenIssuesForAnalysis', () => {
+      it('열린 Issue만 state=open, per_page=100으로 조회해 번호·제목·본문·링크·라벨을 돌려준다', async () => {
+        fetchMock.mockResolvedValue(
+          jsonResponse([
+            issueFixture({
+              body: '  OAuth 콜백에서 state 검증이 빠져 있습니다.\n\n- 재현 방법 ...  ',
+              labels: [{ name: 'bug' }, { name: 'auth' }],
+              assignees: [
+                { id: 101, login: 'gayeong', avatar_url: 'https://avatars.githubusercontent.com/u/101' },
+              ],
+            }),
+          ]),
+        );
+
+        const issues = await service.listOpenIssuesForAnalysis(context);
+
+        expect(calledUrls()).toEqual([`${REPO_API_URL}/issues?state=open&per_page=100`]);
+        const [, init] = fetchMock.mock.calls[0] as [URL, RequestInit];
+        expect(init.headers).toMatchObject({ Authorization: 'Bearer gho_secret' });
+
+        expect(issues).toEqual([
+          {
+            number: 1,
+            title: '로그인 버그 수정',
+            body: 'OAuth 콜백에서 state 검증이 빠져 있습니다.\n\n- 재현 방법 ...',
+            htmlUrl: 'https://github.com/creative-semester26/backend/issues/1',
+            labels: ['bug', 'auth'],
+          },
+        ]);
+        // 분석에는 담당자 매핑이 필요 없으므로 사용자 DB를 조회하지 않는다
+        expect(prisma.user.findMany).not.toHaveBeenCalled();
+      });
+
+      it.each([
+        ['null', null],
+        ['필드 없음', undefined],
+        ['빈 문자열', ''],
+        ['공백·줄바꿈뿐', '  \r\n\t  '],
+      ])('본문이 %s이면 빈 문자열로 돌려준다', async (_, body) => {
+        fetchMock.mockResolvedValue(jsonResponse([issueFixture({ body })]));
+
+        const [issue] = await service.listOpenIssuesForAnalysis(context);
+
+        expect(issue.body).toBe('');
+      });
+
+      it('Issues API 응답에 섞인 PR(pull_request 필드 보유)은 제외한다', async () => {
+        fetchMock.mockResolvedValue(
+          jsonResponse([
+            issueFixture({ number: 1 }),
+            issueFixture({
+              number: 2,
+              title: 'feat: add GitHub API client',
+              body: 'PR 본문',
+              pull_request: { url: `${REPO_API_URL}/pulls/2` },
+            }),
+            issueFixture({ number: 3 }),
+          ]),
+        );
+
+        const issues = await service.listOpenIssuesForAnalysis(context);
+
+        expect(issues.map((issue) => issue.number)).toEqual([1, 3]);
+      });
+
+      it('라벨은 문자열·객체 형식을 모두 받고 이름이 비어 있으면 뺀다', async () => {
+        fetchMock.mockResolvedValue(
+          jsonResponse([
+            issueFixture({ labels: ['docs', { name: ' enhancement ' }, { name: '' }, { name: null }, '  '] }),
+            issueFixture({ number: 2, labels: null }),
+          ]),
+        );
+
+        const issues = await service.listOpenIssuesForAnalysis(context);
+
+        expect(issues.map((issue) => issue.labels)).toEqual([['docs', 'enhancement'], []]);
+      });
+
+      it('열린 Issue가 없으면 빈 배열이다', async () => {
+        fetchMock.mockResolvedValue(jsonResponse([]));
+
+        await expect(service.listOpenIssuesForAnalysis(context)).resolves.toEqual([]);
+      });
+
+      it.each([
+        ...githubErrorCases,
+        {
+          name: '저장소 없음 또는 접근 불가(404)',
+          response: () => jsonResponse({ message: 'Not Found' }, 404),
+          expected: { status: 404, errorCode: ErrorCode.GITHUB_API_ERROR },
+        },
+      ])('$name → $expected.status $expected.errorCode', async ({ response, expected }) => {
+        fetchMock.mockResolvedValue(response());
+
+        await expect(httpErrorOf(service.listOpenIssuesForAnalysis(context))).resolves.toEqual(expected);
+      });
+
+      it('GitHub에 연결하지 못하면 502 GITHUB_API_ERROR다', async () => {
+        fetchMock.mockRejectedValue(new TypeError('fetch failed'));
+
+        await expect(httpErrorOf(service.listOpenIssuesForAnalysis(context))).resolves.toEqual({
+          status: 502,
+          errorCode: ErrorCode.GITHUB_API_ERROR,
+        });
+      });
+    });
+
+    describe('getRepositoryContext와 함께 쓰는 흐름', () => {
+      it('프로젝트 멤버가 아니면 context를 만들지 못해 GitHub를 호출하지 않는다', async () => {
+        projectAccess.requireMember.mockRejectedValue(
+          new ForbiddenException({
+            errorCode: ErrorCode.PROJECT_ACCESS_DENIED,
+            message: '이 프로젝트에 접근할 권한이 없습니다.',
+          }),
+        );
+
+        await expect(
+          httpErrorOf(service.getRepositoryContext('project-1', 'outsider')),
+        ).resolves.toEqual({ status: 403, errorCode: ErrorCode.PROJECT_ACCESS_DENIED });
+        expect(users.getGithubAccessToken).not.toHaveBeenCalled();
+        expect(fetchMock).not.toHaveBeenCalled();
+      });
+
+      it('연동 저장소가 없으면 404 NOT_FOUND이고 GitHub를 호출하지 않는다', async () => {
+        prisma.project.findUnique.mockResolvedValue({ repositoryFullName: null });
+
+        await expect(httpErrorOf(service.getRepositoryContext('project-1', 'user-1'))).resolves.toEqual({
+          status: 404,
+          errorCode: ErrorCode.NOT_FOUND,
+        });
+        expect(fetchMock).not.toHaveBeenCalled();
+      });
+
+      it('요청자 토큰으로 만든 context로 README와 열린 Issue를 조회한다', async () => {
+        users.getGithubAccessToken.mockResolvedValue('token-of-user-2');
+        fetchMock
+          .mockResolvedValueOnce(
+            jsonResponse({ path: 'README.md', encoding: 'base64', content: githubBase64('# 소개') }),
+          )
+          .mockResolvedValueOnce(jsonResponse([issueFixture({ body: '본문' })]));
+
+        const repoContext = await service.getRepositoryContext('project-1', 'user-2');
+        const readme = await service.getReadme(repoContext);
+        const issues = await service.listOpenIssuesForAnalysis(repoContext);
+
+        expect(readme?.content).toBe('# 소개');
+        expect(issues.map((issue) => issue.body)).toEqual(['본문']);
+        for (const [, init] of fetchMock.mock.calls as [URL, RequestInit][]) {
+          expect(init.headers).toMatchObject({ Authorization: 'Bearer token-of-user-2' });
+        }
+      });
+    });
+
+    it('기존 GET .../github/issues(listIssues) 응답에는 본문·라벨이 섞이지 않는다', async () => {
+      fetchMock.mockResolvedValue(
+        jsonResponse([issueFixture({ body: '본문', labels: [{ name: 'bug' }] })]),
+      );
+
+      const [issue] = await service.listIssues('project-1', 'user-1');
+
+      expect(issue).toEqual({
+        number: 1,
+        title: '로그인 버그 수정',
+        state: 'OPEN',
+        htmlUrl: 'https://github.com/creative-semester26/backend/issues/1',
+        assignees: [],
+      });
+    });
+  });
 });

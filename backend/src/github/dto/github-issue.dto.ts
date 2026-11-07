@@ -17,6 +17,10 @@ export interface GithubIssueResponse {
   pull_request?: unknown;
   /** 예: https://api.github.com/repos/owner/repo. 단건 조회에서 소속 저장소 확인에 쓴다 */
   repository_url?: string;
+  /** 본문(Markdown). 작성하지 않은 Issue는 null이다. 저장소 분석(toGithubIssueAnalysisDto)에서만 쓴다 */
+  body?: string | null;
+  /** GitHub은 label을 객체로 주지만 문자열로 오는 경우도 문서에 있어 둘 다 받는다 */
+  labels?: Array<string | { name?: string | null }> | null;
 }
 
 /** 필드명은 UserProfileDto(githubId/githubLogin/profileUrl)와 맞춘다 */
@@ -62,4 +66,28 @@ export const toGithubIssueDto = (issue: GithubIssueResponse): GithubIssueDto => 
   state: issue.state === 'closed' ? GithubLinkState.CLOSED : GithubLinkState.OPEN,
   htmlUrl: issue.html_url,
   assignees: (issue.assignees ?? []).map(toGithubIssueAssigneeDto),
+});
+
+/**
+ * 저장소 분석(기존 레포에서 Task Tree 만들기)용 열린 Issue. 공개 API 응답(GithubIssueDto)과 분리해
+ * GET /projects/:projectId/github/issues 응답 형식에 본문이 섞이지 않게 한다.
+ */
+export interface GithubIssueAnalysisDto {
+  number: number;
+  title: string;
+  /** 앞뒤 공백을 지운 본문. 본문이 없거나 공백뿐이면 빈 문자열이다 */
+  body: string;
+  htmlUrl: string;
+  labels: string[];
+}
+
+const toLabelName = (label: string | { name?: string | null }): string =>
+  (typeof label === 'string' ? label : (label?.name ?? '')).trim();
+
+export const toGithubIssueAnalysisDto = (issue: GithubIssueResponse): GithubIssueAnalysisDto => ({
+  number: issue.number,
+  title: issue.title,
+  body: issue.body?.trim() ?? '',
+  htmlUrl: issue.html_url,
+  labels: (issue.labels ?? []).map(toLabelName).filter((name) => name.length > 0),
 });
