@@ -7,10 +7,11 @@
 | 엔터티 | 주요 속성 | 관계 |
 |---|---|---|
 | User | githubId(unique), githubLogin(unique, nullable), name, profileUrl, accessToken | Project(owner) 1:N, Member 1:N, Task(assignee) 1:N |
-| Project | ownerId, name, visibility, repositoryFullName | User N:1, Member 1:N, Task 1:N, GithubLink 1:N |
+| Project | ownerId, name, visibility, repositoryFullName, lastSyncedAt, dueDate, discordWebhookUrl(암호문), lastDiscordSummaryAt | User N:1, Member 1:N, Task 1:N, GithubLink 1:N, ProgressSnapshot 1:N |
 | Member | userId, projectId, role | User·Project 다대다를 표현하는 연결 엔터티 |
 | Task | projectId, parentId(self-ref), assigneeId, status, progressRate | 상하위 Task 자기참조, GithubLink 1:N |
 | GithubLink | projectId, taskId, issuePrNumber, type, state, lastSyncedAt | Project/Task ↔ GitHub Issue·PR 매핑 전용 |
+| ProgressSnapshot | projectId, date(DATE, 서울 기준), progress, 리프 상태별 개수 | Project N:1. `(projectId, date)` 유일 — 하루 한 건 (9회차) |
 
 ## 1주차 대비 변경한 부분 (정규화)
 
