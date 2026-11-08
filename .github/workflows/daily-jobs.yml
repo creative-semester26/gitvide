@@ -1,0 +1,35 @@
+# 하루 한 번 백엔드 일일 작업(진행률 스냅샷 + Discord 일일 요약)을 깨운다. 팀원 A, backend/docs/deployment.md 3절.
+# 저장소 Secrets에 BACKEND_URL, CRON_SECRET이 없으면 아무것도 하지 않는다.
+name: daily-jobs
+
+on:
+  schedule:
+    - cron: '5 0 * * *' # UTC 00:05 = 서울 09:05
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: POST /internal/daily-jobs
+        env:
+          BACKEND_URL: ${{ secrets.BACKEND_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          if [ -z "$BACKEND_URL" ] || [ -z "$CRON_SECRET" ]; then
+            echo "BACKEND_URL / CRON_SECRET이 설정되지 않아 건너뜁니다."
+            exit 0
+          fi
+          # Render 무료 플랜은 잠들어 있으면 첫 요청이 늦거나 실패하므로 세 번까지 시도한다
+          for attempt in 1 2 3; do
+            if curl -fsS -X POST "$BACKEND_URL/internal/daily-jobs" \
+              -H "x-cron-secret: $CRON_SECRET" --max-time 90; then
+              exit 0
+            fi
+            echo "시도 $attempt 실패, 30초 후 다시 시도합니다."
+            sleep 30
+          done
+          exit 1

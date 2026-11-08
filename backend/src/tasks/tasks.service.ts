@@ -312,8 +312,24 @@ export class TasksService {
   ): Promise<string[]> {
     if (taskIds.length === 0) return [];
 
-    const depths = new Map<string, number>();
-    for (const id of taskIds) depths.set(id, await this.getDepth(tx, id));
+    // 대상마다 부모를 따라 올라가며 조회하면 (대상 수 × 깊이)번 쿼리가 나간다(10회차 성능 점검).
+    // 프로젝트 Task의 부모 관계를 한 번에 읽어 메모리에서 깊이를 구한다.
+    const parentById = new Map(
+      (
+        await tx.task.findMany({ where: { projectId }, select: { id: true, parentId: true } })
+      ).map((task) => [task.id, task.parentId] as const),
+    );
+    const depthOf = (id: string): number => {
+      let depth = 0;
+      let currentId: string | null | undefined = id;
+      // 데이터가 순환 상태로 깨져 있어도 끝나도록 getDepth와 같은 한도에서 멈춘다
+      while (currentId && depth <= MAX_TASK_TREE_DEPTH) {
+        depth += 1;
+        currentId = parentById.get(currentId);
+      }
+      return depth;
+    };
+    const depths = new Map(taskIds.map((id) => [id, depthOf(id)] as const));
     const ordered = [...taskIds].sort((a, b) => depths.get(b)! - depths.get(a)!);
 
     const completed: string[] = [];

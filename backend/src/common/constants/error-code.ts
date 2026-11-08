@@ -36,6 +36,11 @@ export enum ErrorCode {
   // 저장소 기반 Task Tree 초안 저장(POST /projects/:projectId/repository-task-drafts/apply)
   TASK_TREE_NOT_EMPTY = 'TASK_TREE_NOT_EMPTY',
   REPOSITORY_MISMATCH = 'REPOSITORY_MISMATCH',
+  // 수동 동기화(POST /projects/:projectId/syncs)가 같은 프로젝트에서 이미 진행 중 (10회차)
+  SYNC_IN_PROGRESS = 'SYNC_IN_PROGRESS',
+  // Discord 일일 요약(POST /projects/:projectId/discord-summaries, 11회차)
+  DISCORD_WEBHOOK_NOT_CONFIGURED = 'DISCORD_WEBHOOK_NOT_CONFIGURED',
+  DISCORD_WEBHOOK_FAILED = 'DISCORD_WEBHOOK_FAILED',
   AI_RATE_LIMIT_EXCEEDED = 'AI_RATE_LIMIT_EXCEEDED',
   INTERNAL_SERVER_ERROR = 'INTERNAL_SERVER_ERROR',
 }

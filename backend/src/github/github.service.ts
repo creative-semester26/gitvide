@@ -306,6 +306,59 @@ export class GithubService {
     return (await response.json()) as T;
   }
 
+  /**
+   * 연동 저장소에 Issue를 만든다 (10회차 팀원 A, "Task에서 GitHub Issue 만들기").
+   * 로그인 때 받은 `repo` 권한에 Issue 쓰기가 포함되어 있어 OAuth 권한 범위를 늘리지 않는다
+   * (backend/docs/oauth-scope-review.md). 권한·저장소·토큰 확인은 호출하는 쪽이 getRepositoryContext로 먼저 끝낸다.
+   * - 저장소 쓰기 권한이 없으면(GitHub 403·404) GITHUB_REPOSITORY_NOT_ACCESSIBLE
+   * - 저장소에서 Issue 기능을 꺼 두었으면(410) GITHUB_API_ERROR
+   */
+  async createIssue(
+    context: GithubRepositoryContext,
+    input: { title: string; body: string },
+  ): Promise<GithubIssueDto> {
+    const response = await this.fetchGithub(
+      context.accessToken,
+      `${this.repositoryPath(context.owner, context.repo)}/issues`,
+      undefined,
+      { method: 'POST', body: input },
+    );
+
+    if (!response.ok) {
+      const rateLimited = response.headers.get('x-ratelimit-remaining') === '0';
+      if (response.status === HttpStatus.UNAUTHORIZED) {
+        throw new ForbiddenException({
+          errorCode: ErrorCode.GITHUB_TOKEN_INVALID,
+          message: 'GitHub 인증 정보가 유효하지 않습니다(만료 또는 권한 철회). 다시 로그인해 주세요.',
+        });
+      }
+      if (
+        (response.status === HttpStatus.FORBIDDEN && !rateLimited) ||
+        response.status === HttpStatus.NOT_FOUND
+      ) {
+        throw new ForbiddenException({
+          errorCode: ErrorCode.GITHUB_REPOSITORY_NOT_ACCESSIBLE,
+          message: '연결된 저장소에 Issue를 만들 권한이 없습니다. 저장소의 쓰기 권한을 확인해 주세요.',
+        });
+      }
+      if (response.status === HttpStatus.GONE) {
+        throw new BadRequestException({
+          errorCode: ErrorCode.GITHUB_API_ERROR,
+          message: '연결된 저장소에서 Issue 기능이 꺼져 있습니다. 저장소 설정에서 Issues를 켜 주세요.',
+        });
+      }
+      if (response.status === HttpStatus.UNPROCESSABLE_ENTITY) {
+        throw new BadRequestException({
+          errorCode: ErrorCode.VALIDATION_ERROR,
+          message: 'GitHub이 Issue 내용을 받아들이지 않았습니다. 제목과 본문을 확인해 주세요.',
+        });
+      }
+      throw this.toGithubApiException(response);
+    }
+
+    return toGithubIssueDto((await response.json()) as GithubIssueResponse);
+  }
+
   /** 생략하면 undefined(전체 조회). 허용 목록에 없는 값은 쿼리를 보내기 전에 400으로 거른다. */
   private parseStateFilter<T extends GithubLinkState>(
     value: unknown,
@@ -400,11 +453,12 @@ export class GithubService {
     return [owner, repo];
   }
 
-  /** 인증 헤더를 붙여 GitHub에 GET 요청한다. 응답 상태 처리는 호출하는 쪽에서 한다. */
+  /** 인증 헤더를 붙여 GitHub에 요청한다(기본 GET). 응답 상태 처리는 호출하는 쪽에서 한다. */
   private async fetchGithub(
     accessToken: string,
     path: string,
     query?: GithubQuery,
+    init?: { method: 'POST'; body: unknown },
   ): Promise<Response> {
     const url = new URL(path, GITHUB_API_BASE_URL);
     for (const [key, value] of Object.entries(query ?? {})) {
@@ -414,12 +468,15 @@ export class GithubService {
     let response: Response;
     try {
       response = await fetch(url, {
+        method: init?.method ?? 'GET',
         headers: {
           Accept: 'application/vnd.github+json',
           Authorization: `Bearer ${accessToken}`,
           'X-GitHub-Api-Version': GITHUB_API_VERSION,
           'User-Agent': GITHUB_USER_AGENT,
+          ...(init ? { 'Content-Type': 'application/json' } : {}),
         },
+        ...(init ? { body: JSON.stringify(init.body) } : {}),
       });
     } catch {
       // 네트워크 오류 등으로 GitHub에 닿지 못한 경우

@@ -15,8 +15,16 @@ const projectFixture = {
   visibility: ProjectVisibility.PRIVATE,
   repositoryFullName: null,
   lastSyncedAt: null,
+  dueDate: null,
+  discordWebhookUrl: null,
   createdAt: new Date('2026-09-28T00:00:00Z'),
   updatedAt: new Date('2026-09-28T00:00:00Z'),
+};
+
+/** 응답에서는 웹훅 URL 대신 설정 여부만 내려간다 */
+const { discordWebhookUrl: _webhook, ...projectView } = {
+  ...projectFixture,
+  discordWebhookConfigured: false,
 };
 
 describe('ProjectsService - 프로젝트 및 멤버 관리', () => {
@@ -50,6 +58,7 @@ describe('ProjectsService - 프로젝트 및 멤버 관리', () => {
       },
       user: { findFirst: jest.fn() },
       githubLink: { deleteMany: jest.fn() },
+      progressSnapshot: { deleteMany: jest.fn() },
       task: { deleteMany: jest.fn(), updateMany: jest.fn() },
     };
     prisma.$transaction = jest.fn((callback: (tx: typeof prisma) => Promise<unknown>) =>
@@ -123,7 +132,7 @@ describe('ProjectsService - 프로젝트 및 멤버 관리', () => {
     const result = await service.update('project-1', { name: '새 이름' }, 'admin-1');
 
     expect(result).toEqual({
-      ...projectFixture,
+      ...projectView,
       myRole: MemberRole.ADMIN,
       memberCount: 3,
       taskCount: 7,
@@ -152,6 +161,7 @@ describe('ProjectsService - 프로젝트 및 멤버 관리', () => {
     expect(access.requireOwner).toHaveBeenCalledWith('project-1', 'owner-1');
     expect(prisma.$transaction).toHaveBeenCalledTimes(1);
     expect(prisma.githubLink.deleteMany).toHaveBeenCalledWith({ where: { projectId: 'project-1' } });
+    expect(prisma.progressSnapshot.deleteMany).toHaveBeenCalledWith({ where: { projectId: 'project-1' } });
     expect(prisma.task.deleteMany).toHaveBeenCalledWith({ where: { projectId: 'project-1' } });
     expect(prisma.member.deleteMany).toHaveBeenCalledWith({ where: { projectId: 'project-1' } });
     expect(prisma.project.delete).toHaveBeenCalledWith({ where: { id: 'project-1' } });

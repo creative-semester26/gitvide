@@ -4,16 +4,34 @@ import { ErrorCode } from '../common/constants/error-code';
 import { GithubService } from '../github/github.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { ProjectAccessService } from '../project-access/project-access.service';
+import { ProgressSnapshotsService } from '../snapshots/progress-snapshots.service';
 import { createFakeTaskPrisma } from '../tasks/fixtures/fake-task-prisma';
 import { TasksService } from '../tasks/tasks.service';
 import { SyncsService } from './syncs.service';
 
 const context = { owner: 'team', repo: 'repo', fullName: 'team/repo', accessToken: 'token' };
 
+interface PullFixture {
+  number: number;
+  state: 'open' | 'closed';
+  merged_at: string | null;
+  body?: string | null;
+  head?: { ref: string };
+  title: string;
+  html_url: string;
+}
+
 describe('SyncsService - 수동 GitHub 동기화', () => {
   let prisma: ReturnType<typeof createFakeTaskPrisma>;
   let tasksService: TasksService;
-  let github: { getRepositoryContext: jest.Mock; getRepositoryItemState: jest.Mock };
+  let github: {
+    getRepositoryContext: jest.Mock;
+    getRepositoryItemState: jest.Mock;
+    requestRepository: jest.Mock;
+  };
+  let snapshots: { recordToday: jest.Mock };
+  /** 매핑 자동 인식이 읽는 최근 PR 목록 */
+  let pulls: PullFixture[];
   let service: SyncsService;
   let links: Array<{
     id: string;
@@ -50,13 +68,24 @@ describe('SyncsService - 수동 GitHub 동기화', () => {
     prisma = createFakeTaskPrisma();
     links = [];
     remote = new Map();
+    pulls = [];
     prisma.githubLink.findMany = jest.fn(({ where }) =>
-      Promise.resolve(links.filter((item) => item.projectId === where.projectId).map((item) => ({ ...item }))),
+      Promise.resolve(
+        links
+          .filter((item) => item.projectId === where.projectId)
+          .filter((item) => !where.type || item.type === where.type)
+          .filter((item) => !where.issuePrNumber || where.issuePrNumber.in.includes(item.issuePrNumber))
+          .map((item) => ({ ...item })),
+      ),
     );
-    prisma.githubLink.update = jest.fn(({ where, data }) => {
-      const item = links.find((candidate) => candidate.id === where.id)!;
-      Object.assign(item, data);
-      return Promise.resolve({ ...item });
+    prisma.githubLink.updateMany = jest.fn(({ where, data }) => {
+      const targets = links.filter((candidate) => where.id.in.includes(candidate.id));
+      targets.forEach((item) => Object.assign(item, data));
+      return Promise.resolve({ count: targets.length });
+    });
+    prisma.githubLink.createMany = jest.fn(({ data }) => {
+      for (const item of data) links.push({ id: `link-${links.length + 1}`, ...item });
+      return Promise.resolve({ count: data.length });
     });
     prisma.project.update = jest.fn().mockResolvedValue({});
 
@@ -77,11 +106,14 @@ describe('SyncsService - 수동 GitHub 동기화', () => {
         }
         return Promise.resolve(state);
       }),
+      requestRepository: jest.fn(() => Promise.resolve(pulls)),
     };
+    snapshots = { recordToday: jest.fn().mockResolvedValue({}) };
     service = new SyncsService(
       prisma as PrismaService,
       github as unknown as GithubService,
       tasksService,
+      snapshots as unknown as ProgressSnapshotsService,
     );
   });
 
@@ -99,6 +131,7 @@ describe('SyncsService - 수동 GitHub 동기화', () => {
       syncedAt: expect.any(String),
       updatedTaskCount: 1,
       syncedLinkCount: 2,
+      autoLinkedCount: 0,
     });
     expect(statusOf(task.id)).toBe(TaskStatus.DONE);
     expect(statusOf(other.id)).toBe(TaskStatus.NOT_STARTED);
@@ -208,7 +241,7 @@ describe('SyncsService - 수동 GitHub 동기화', () => {
     await expect(service.sync('project-1', 'user-1')).rejects.toMatchObject({
       response: { errorCode: ErrorCode.GITHUB_TOKEN_INVALID },
     });
-    expect(prisma.githubLink.update).not.toHaveBeenCalled();
+    expect(prisma.githubLink.updateMany).not.toHaveBeenCalled();
     expect(prisma.project.update).not.toHaveBeenCalled();
   });
 
@@ -221,5 +254,148 @@ describe('SyncsService - 수동 GitHub 동기화', () => {
       response: { errorCode: ErrorCode.PROJECT_ACCESS_DENIED },
     });
     expect(github.getRepositoryItemState).not.toHaveBeenCalled();
+  });
+
+  it('동기화가 끝나면 같은 트랜잭션에서 오늘 진행률 스냅샷을 남긴다', async () => {
+    const result = await service.sync('project-1', 'user-1');
+
+    expect(snapshots.recordToday).toHaveBeenCalledWith('project-1', new Date(result.syncedAt), prisma);
+  });
+
+  it('매핑 상태는 같은 상태끼리 묶어 한 번에 갱신한다', async () => {
+    const task = await createTask('작업');
+    link(task.id, 1);
+    link(task.id, 2);
+    link(task.id, 3);
+    remote.set(`${GithubLinkType.ISSUE}#1`, GithubLinkState.CLOSED);
+    remote.set(`${GithubLinkType.ISSUE}#2`, GithubLinkState.CLOSED);
+
+    await service.sync('project-1', 'user-1');
+
+    // CLOSED 2건 한 번, OPEN 1건 한 번
+    expect(prisma.githubLink.updateMany).toHaveBeenCalledTimes(2);
+  });
+
+  it('같은 프로젝트의 동기화가 진행 중이면 SYNC_IN_PROGRESS로 거절하고, 끝나면 다시 받는다', async () => {
+    let release!: () => void;
+    github.getRepositoryContext.mockImplementationOnce(
+      () => new Promise((resolve) => (release = () => resolve(context))),
+    );
+
+    const first = service.sync('project-1', 'user-1');
+    await expect(service.sync('project-1', 'user-1')).rejects.toMatchObject({
+      response: { errorCode: ErrorCode.SYNC_IN_PROGRESS },
+    });
+    // 다른 프로젝트는 막지 않는다
+    await expect(service.sync('project-2', 'user-1')).resolves.toBeDefined();
+
+    release();
+    await first;
+    await expect(service.sync('project-1', 'user-1')).resolves.toBeDefined();
+  });
+
+  it('실패한 동기화도 잠금을 풀어 다음 요청을 받는다', async () => {
+    github.getRepositoryContext.mockRejectedValueOnce(
+      new ForbiddenException({ errorCode: ErrorCode.PROJECT_ACCESS_DENIED }),
+    );
+    await expect(service.sync('project-1', 'user-1')).rejects.toBeDefined();
+    await expect(service.sync('project-1', 'user-1')).resolves.toBeDefined();
+  });
+
+  describe('매핑 자동 인식 (PR 본문·브랜치의 Task 표기)', () => {
+    // 실제 Task id는 cuid(소문자·숫자, 하이픈 없음)다. 메모리 저장소의 기본 id(task-1)와 달라 직접 넣는다.
+    let sequence = 0;
+    const createCuidTask = async (title: string) => {
+      const task = await createTask(title);
+      sequence += 1;
+      const row = prisma.tasks.find((item: { id: string }) => item.id === task.id);
+      row.id = `cm3x${sequence}abcdefghijklmnop`;
+      return { id: row.id as string };
+    };
+    const pull = (number: number, extra: Partial<PullFixture> = {}): PullFixture => ({
+      number,
+      state: 'open',
+      merged_at: null,
+      title: `PR ${number}`,
+      html_url: `https://github.com/team/repo/pull/${number}`,
+      ...extra,
+    });
+
+    it('PR 본문의 Task: <id>와 브랜치 task/<id>-설명을 인식해 매핑을 만든다', async () => {
+      const login = await createCuidTask('로그인');
+      const dashboard = await createCuidTask('대시보드');
+      pulls.push(pull(21, { body: `로그인 화면 구현\n\nTask: ${login.id}` }));
+      pulls.push(pull(22, { head: { ref: `task/${dashboard.id}-chart` } }));
+      pulls.push(pull(23, { body: '관계없는 PR' }));
+
+      const result = await service.sync('project-1', 'user-1');
+
+      expect(result.autoLinkedCount).toBe(2);
+      expect(github.requestRepository).toHaveBeenCalledWith(context, '/pulls', {
+        state: 'all',
+        sort: 'updated',
+        direction: 'desc',
+        per_page: 100,
+      });
+      expect(links).toEqual([
+        expect.objectContaining({
+          taskId: login.id,
+          issuePrNumber: 21,
+          type: GithubLinkType.PR,
+          state: GithubLinkState.OPEN,
+        }),
+        expect.objectContaining({ taskId: dashboard.id, issuePrNumber: 22, type: GithubLinkType.PR }),
+      ]);
+    });
+
+    it('이미 병합된 PR을 자동 매핑하면 같은 동기화에서 Task가 완료된다', async () => {
+      const task = await createCuidTask('배포');
+      pulls.push(
+        pull(30, { state: 'closed', merged_at: '2026-11-07T00:00:00Z', body: `Task: ${task.id}` }),
+      );
+
+      const result = await service.sync('project-1', 'user-1');
+
+      expect(result).toMatchObject({ autoLinkedCount: 1, updatedTaskCount: 1 });
+      expect(links[0].state).toBe(GithubLinkState.MERGED);
+      expect(statusOf(task.id)).toBe(TaskStatus.DONE);
+    });
+
+    it('이미 매핑된 PR, 다른 프로젝트·없는 Task id는 건드리지 않는다', async () => {
+      const task = await createCuidTask('작업');
+      const other = await createCuidTask('다른 작업');
+      link(other.id, 40, GithubLinkType.PR);
+      prisma.tasks.push({ ...prisma.tasks[0], id: 'foreigntask', projectId: 'project-2' });
+      pulls.push(pull(40, { body: `Task: ${task.id}` }));
+      pulls.push(pull(41, { body: 'Task: foreigntask' }));
+      pulls.push(pull(42, { body: 'Task: nosuchtask' }));
+
+      const result = await service.sync('project-1', 'user-1');
+
+      expect(result.autoLinkedCount).toBe(0);
+      expect(links).toHaveLength(1);
+      expect(links[0].taskId).toBe(other.id);
+    });
+
+    it('본문에 Task가 여러 개면 프로젝트에 있는 첫 번째 Task 하나에만 매핑한다', async () => {
+      const first = await createCuidTask('첫째');
+      const second = await createCuidTask('둘째');
+      pulls.push(pull(50, { body: `Task: nosuchtask\nTask: ${first.id}\nTask: ${second.id}` }));
+
+      await service.sync('project-1', 'user-1');
+
+      expect(links).toEqual([expect.objectContaining({ taskId: first.id, issuePrNumber: 50 })]);
+    });
+
+    it('PR 목록 조회가 실패하면 동기화 전체를 실패시키고 아무것도 저장하지 않는다', async () => {
+      github.requestRepository.mockRejectedValueOnce(
+        new ForbiddenException({ errorCode: ErrorCode.GITHUB_API_ERROR }),
+      );
+
+      await expect(service.sync('project-1', 'user-1')).rejects.toMatchObject({
+        response: { errorCode: ErrorCode.GITHUB_API_ERROR },
+      });
+      expect(prisma.project.update).not.toHaveBeenCalled();
+    });
   });
 });

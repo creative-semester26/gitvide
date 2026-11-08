@@ -40,12 +40,15 @@
 - `description`: 선택, 최대 5,000자
 - `visibility`: `PUBLIC` 또는 `PRIVATE`, 기본값 `PRIVATE`
 - `repositoryFullName`: 선택, `owner/repository` 형식. `null` 또는 빈 문자열로 연결 해제
+- `dueDate`: 선택, 프로젝트 마감일(예: 발표일) `YYYY-MM-DD`. 달력에 없는 날짜(`2026-02-30`)는 `VALIDATION_ERROR`. `null` 또는 빈 문자열로 해제 (11회차)
 
 ### 공통 응답 필드
 
 생성·목록·상세·수정 응답의 프로젝트 객체에는 위 필드와 `id`, `ownerId`, `createdAt`, `updatedAt`, `lastSyncedAt`이 들어 있습니다.
 
-- `lastSyncedAt`: 마지막으로 GitHub 동기화에 성공한 시각(ISO 8601). 한 번도 동기화하지 않았으면 `null`입니다. 요청으로는 바꿀 수 없고 동기화 API가 갱신합니다(동기화 API는 팀원 B와 연동 예정).
+- `lastSyncedAt`: 마지막으로 GitHub 동기화에 성공한 시각(ISO 8601). 한 번도 동기화하지 않았으면 `null`입니다. 요청으로는 바꿀 수 없고 동기화 API(`POST /projects/:projectId/syncs`)가 갱신합니다.
+- `dueDate`: 마감일 `YYYY-MM-DD` 또는 `null`.
+- `discordWebhookConfigured`: Discord 일일 요약 웹훅이 설정돼 있는지(`true`/`false`). 웹훅 URL 자체는 채널에 글을 쓸 수 있는 비밀 값이라 응답에 넣지 않습니다.
 
 ### 내가 참여한 프로젝트 목록
 
@@ -63,7 +66,9 @@
 
 `PATCH /projects/:projectId`
 
-OWNER와 ADMIN이 `name`, `description`, `visibility`, `repositoryFullName`을 수정할 수 있습니다. 요청에는 적어도 하나의 수정 필드가 있어야 합니다.
+OWNER와 ADMIN이 `name`, `description`, `visibility`, `repositoryFullName`, `dueDate`, `discordWebhookUrl`을 수정할 수 있습니다. 요청에는 적어도 하나의 수정 필드가 있어야 합니다.
+
+- `discordWebhookUrl`: Discord 채널 설정 → 연동 → 웹후크에서 복사한 주소. `https://discord.com/api/webhooks/<숫자>/<토큰>` 형식만 받습니다(`discordapp.com`, `canary.`·`ptb.` 포함). 서버가 임의 주소로 요청을 보내지 않도록 다른 주소는 `VALIDATION_ERROR`입니다. DB에는 GitHub 토큰처럼 암호화해 저장합니다. `null` 또는 빈 문자열로 해제합니다.
 
 응답은 상세 조회와 같은 형태로 `myRole`, `memberCount`, `taskCount`를 포함합니다.
 
@@ -71,7 +76,49 @@ OWNER와 ADMIN이 `name`, `description`, `visibility`, `repositoryFullName`을 �
 
 `DELETE /projects/:projectId`
 
-OWNER만 호출할 수 있습니다. `GithubLink`, `Task`, `Member`, `Project`를 하나의 트랜잭션에서 순서대로 삭제합니다.
+OWNER만 호출할 수 있습니다. `GithubLink`, `ProgressSnapshot`, `Task`, `Member`, `Project`를 하나의 트랜잭션에서 순서대로 삭제합니다.
+
+## 진행률 스냅샷 (9회차)
+
+`GET /projects/:projectId/progress-snapshots?days=30`
+
+프로젝트 멤버가 조회합니다. 하루(Asia/Seoul 기준) 한 건씩 남긴 진행률 기록을 날짜 오름차순으로 돌려줍니다. 마감일 기준 완료 예측(11회차 C, 여유 시)이 씁니다.
+
+```json
+[
+  { "date": "2026-11-07", "progress": 41, "totalLeafCount": 160, "doneLeafCount": 66, "inProgressCount": 40, "notStartedCount": 54 },
+  { "date": "2026-11-08", "progress": 50, "totalLeafCount": 160, "doneLeafCount": 80, "inProgressCount": 40, "notStartedCount": 40 }
+]
+```
+
+- `days`: 오늘 포함 최근 며칠(1~180, 기본 30). 기록이 없는 날은 빠집니다.
+- `progress`와 개수는 `GET /projects/:projectId/progress`와 같은 규칙(리프 Task 기준)으로 계산합니다.
+- 기록 시점: 동기화 성공 직후, 그리고 하루 한 번 도는 일일 작업. 같은 날 여러 번 기록하면 마지막 값으로 덮어씁니다.
+
+## Discord 일일 요약 (11회차)
+
+하루 한 번 진행률 변화, 마감까지 남은 날, 살펴볼(정체) Task를 팀 Discord 채널로 보냅니다. 담당자를 지목하지 않고, 멘션 알림도 막습니다(`allowed_mentions: { parse: [] }`).
+
+### 지금 보내기
+
+`POST /projects/:projectId/discord-summaries` — OWNER·ADMIN. 설정 화면의 "테스트 전송" 버튼용입니다.
+
+```json
+{ "sentAt": "2026-11-08T00:30:00.000Z", "content": "📊 **GitVide** 일일 요약 (2026-11-08)\n\n진행률 **50%** (지난 기록보다 +9%p) · 완료 80/160 · 진행 중 40\n🗓 마감까지 37일 (D-37)\n\n⏸ 살펴볼 Task 3건\n- 로그인 화면 — 진행 중이지만 연결된 Issue/PR이 없어요\n..." }
+```
+
+| 상태 | errorCode | 상황 |
+|---|---|---|
+| 400 | `DISCORD_WEBHOOK_NOT_CONFIGURED` | 웹훅 URL이 설정되지 않음 |
+| 403 | `PROJECT_ACCESS_DENIED` | OWNER·ADMIN이 아님 |
+| 502 | `DISCORD_WEBHOOK_FAILED` | Discord가 거절(웹훅 삭제·주소 오류) 또는 연결 실패 |
+
+### 자동 전송 (일일 작업)
+
+- 서버 안 타이머가 10분마다 확인해 서울 기준 `DAILY_JOB_HOUR`시(기본 9시)가 지나면 하루 한 번 실행합니다: 모든 프로젝트 스냅샷 기록 → 웹훅이 있는 프로젝트에 요약 전송. `DAILY_JOBS_ENABLED=false`면 끕니다.
+- 요청이 없으면 잠드는 배포(Render 무료 플랜)에서는 외부 크론이 `POST /internal/daily-jobs`를 부릅니다. 헤더 `x-cron-secret`이 서버의 `CRON_SECRET`과 같아야 하며, `CRON_SECRET`이 없으면 항상 `403 FORBIDDEN`입니다.
+- `Project.lastDiscordSummaryAt`으로 하루 한 번만 보내므로 두 방법이 겹쳐도 중복 전송되지 않습니다. 한 프로젝트가 실패해도 나머지는 보냅니다.
+- 정체 Task 판정은 **임시 기준**입니다: 진행 중인 리프 Task 중 연결된 Issue/PR이 없거나, Task·연결 항목 모두 3일 이상 바뀌지 않은 것. 기준 정의는 팀원 B의 9회차 항목이며, 정해지면 `backend/src/discord/stalled-tasks.ts`만 바꿉니다.
 
 ## 멤버
 
@@ -138,3 +185,5 @@ OWNER 멤버는 역할 변경과 제거가 모두 금지됩니다.
 | 404 | `PROJECT_MEMBER_NOT_FOUND` | 프로젝트 멤버 없음 |
 | 404 | `USER_NOT_FOUND` | 해당 GitHub 로그인으로 가입한 사용자 없음 |
 | 409 | `PROJECT_MEMBER_ALREADY_EXISTS` | 프로젝트 멤버 중복 추가 |
+| 400 | `DISCORD_WEBHOOK_NOT_CONFIGURED` | 웹훅 없이 Discord 요약 보내기 |
+| 502 | `DISCORD_WEBHOOK_FAILED` | Discord 전송 실패 |

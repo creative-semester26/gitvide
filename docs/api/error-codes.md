@@ -58,6 +58,14 @@
 | 400 | `TASK_INVALID_STATUS_TRANSITION` | 허용하지 않는 상태 전이 (예: DONE → NOT_STARTED) | 안내 문구 표시 |
 | 409 | `TASK_CHILDREN_NOT_DONE` | 완료되지 않은 하위 Task가 있는 상태에서 DONE 요청 | "하위 Task를 먼저 완료해 주세요" |
 
+## 동기화 · 알림 (팀원 A, 10~11회차)
+
+| HTTP | errorCode | 상황 | 프론트 처리 |
+|---:|---|---|---|
+| 409 | `SYNC_IN_PROGRESS` | 같은 프로젝트의 동기화가 이미 진행 중 (버튼 연타, 다른 팀원이 동시에 누름) | 동기화 버튼을 진행 중 상태로 두고 잠시 후 프로젝트를 다시 조회 |
+| 400 | `DISCORD_WEBHOOK_NOT_CONFIGURED` | Discord 요약 보내기를 눌렀는데 웹훅 URL이 없음 | 설정 화면의 웹훅 입력란으로 안내 |
+| 502 | `DISCORD_WEBHOOK_FAILED` | Discord가 거절함(웹훅 삭제·주소 오류) 또는 연결 실패 | 서버 `message`를 표시하고 웹훅 URL 확인 안내 |
+
 ## AI Task 생성
 
 | HTTP | errorCode | 상황 | 프론트 처리 |
