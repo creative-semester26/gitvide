@@ -16,6 +16,10 @@ export interface GithubPullResponse {
   merged_at: string | null;
   /** PR이 merge될 저장소. 단건 조회에서 소속 저장소 확인에 쓴다 */
   base?: { repo?: { full_name: string } | null };
+  /** PR 본문. 동기화의 매핑 자동 인식(`Task: <taskId>`)에 쓴다 (팀원 A, 10회차) */
+  body?: string | null;
+  /** PR 브랜치. 동기화의 매핑 자동 인식(`task/<taskId>-설명`)에 쓴다 (팀원 A, 10회차) */
+  head?: { ref?: string | null } | null;
 }
 
 export interface GithubPullDto {

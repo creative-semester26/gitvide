@@ -292,19 +292,40 @@ Dashboard의 동기화 버튼이 호출합니다. 요청 본문은 없고, 프�
 {
   "syncedAt": "2026-11-01T03:00:00.000Z",
   "updatedTaskCount": 2,
-  "syncedLinkCount": 5
+  "syncedLinkCount": 5,
+  "autoLinkedCount": 1
 }
 ```
 
 - `syncedAt`: 동기화 시각. `Project.lastSyncedAt`(프로젝트 응답의 `lastSyncedAt`)과, 이번에 상태를 확인한 매핑의 `lastSyncedAt`에 같은 값으로 저장합니다.
 - `updatedTaskCount`: 이번 동기화로 `DONE`이 된 Task 수입니다.
 - `syncedLinkCount`: GitHub에서 상태를 다시 확인한 매핑 수입니다.
+- `autoLinkedCount`: PR 본문·브랜치의 Task 표기로 이번에 새로 만든 매핑 수입니다(10회차 추가, 아래 "매핑 자동 인식").
 
 처리 순서:
 
 1. 멤버 권한, 연동 저장소, 요청자의 GitHub 토큰을 확인합니다(Issue/PR 조회와 같은 `getRepositoryContext`).
 2. 프로젝트의 매핑마다 GitHub에서 현재 상태를 조회합니다. 매핑 등록 때와 같은 `getRepositoryItemState`를 쓰고, 동시에 최대 5건씩 보냅니다.
-3. 한 트랜잭션에서 매핑의 `githubState`·`lastSyncedAt`, 완료 Task, `Project.lastSyncedAt`을 저장합니다.
+3. 최근 수정된 PR 첫 페이지(최대 100개)를 한 번 조회해, 본문·브랜치에 이 프로젝트의 Task id가 적힌 PR 중 아직 매핑되지 않은 것을 고릅니다(10회차).
+4. 한 트랜잭션에서 매핑의 `githubState`·`lastSyncedAt`(같은 상태끼리 묶어 갱신), 자동 매핑, 완료 Task, `Project.lastSyncedAt`, 오늘의 진행률 스냅샷을 저장합니다.
+
+같은 프로젝트의 동기화가 이미 돌고 있으면 `409 SYNC_IN_PROGRESS`로 거절합니다(버튼 연타·동시 클릭). 끝나거나 실패하면 바로 다시 받습니다.
+
+### 매핑 자동 인식 (10회차, 팀원 A)
+
+PRD "Issue / PR ↔ Task 매핑 자동 추천"의 1단계입니다. PR에 아래처럼 Task id를 적어 두면 다음 동기화 때 그 Task에 자동으로 매핑합니다.
+
+| 위치 | 표기 | 예 |
+|---|---|---|
+| PR 본문 | `Task: <taskId>` (대소문자 무관, 콜론 앞뒤 공백 허용) | `Task: cm3x1abcdefghijklmnop` |
+| 브랜치 이름 | `task/<taskId>` 또는 `task/<taskId>-설명` (`task-<taskId>-설명`도 허용) | `task/cm3x1abcdefghijklmnop-login` |
+
+- Task id는 Task 응답의 `id`(cuid, 소문자·숫자)입니다. 브랜치에서는 첫 `-` 앞까지를 id로 봅니다.
+- 이 프로젝트의 Task가 아닌 id, 없는 id는 무시합니다. 여러 개가 적혀 있으면 프로젝트에 있는 첫 번째(본문 → 브랜치 순) 하나에만 매핑합니다.
+- 이미 매핑된 PR은 Task가 달라도 건드리지 않습니다(같은 PR은 프로젝트에서 한 Task에만, 수동 매핑의 `LINK_ALREADY_EXISTS` 규칙과 같음).
+- 이미 병합된 PR을 자동 매핑하면 같은 동기화에서 Task 완료 규칙이 바로 적용됩니다.
+- PR 목록 조회가 실패하면 다른 GitHub 오류처럼 동기화 전체가 실패합니다.
+- 2단계(제목이 비슷한 Task 추천)는 아직 없습니다. 화면에서 Task id를 복사하는 버튼은 프론트 담당과 협의 대상입니다.
 
 Task 완료 규칙:
 
@@ -322,7 +343,56 @@ GitHub에서 삭제되었거나 다른 저장소로 옮겨진 항목(`GITHUB_ITE
 | 403 | `PROJECT_ACCESS_DENIED` | 프로젝트 멤버가 아님 |
 | 404 | `PROJECT_NOT_FOUND` | 프로젝트 없음 |
 | 404 | `NOT_FOUND` | 연동된 저장소가 없음 |
+| 409 | `SYNC_IN_PROGRESS` | 같은 프로젝트의 동기화가 이미 진행 중 |
 | 401·403·502 | `GITHUB_TOKEN_INVALID` / `GITHUB_API_ERROR` 등 | GitHub 호출 실패(Issue / PR 공통 오류와 같음) |
+
+## Task에서 GitHub Issue 만들기 (10회차, 팀원 A)
+
+PRD "Task에서 AI로 GitHub Issue 만들기"의 서버 API입니다. 화면은 11회차(C 진입 버튼, D 미리보기·수정·생성)입니다. 프로젝트 멤버면 누구나 호출할 수 있습니다. OAuth 권한 범위는 바꾸지 않습니다(로그인 때 받는 `repo`에 Issue 쓰기가 포함됨, `backend/docs/oauth-scope-review.md`).
+
+### 초안 미리보기
+
+`GET /tasks/:taskId/github-issues/draft` — GitHub을 호출하지 않고 기본 초안을 돌려줍니다.
+
+```json
+{
+  "title": "JWT 재발급",
+  "body": "## 할 일\n\n- JWT 재발급\n\n## 세부 작업\n\n- [ ] 만료 처리\n\n## 상위 작업\n\n백엔드 › 인증\n\n## 완료 조건\n\n- [ ] 기능이 동작하고 관련 테스트를 통과한다\n\n---\nTask: cm3x1abcdefghijklmnop"
+}
+```
+
+- AI가 할 일·완료 조건·관련 파일 힌트를 채우는 본문 생성은 팀원 B의 10회차 항목입니다. 그 API가 나오면 화면은 AI 결과를, 실패하면 이 초안을 씁니다.
+- 본문 끝의 `Task: <taskId>` 줄을 이 Issue를 처리하는 PR 본문에 그대로 옮기면, 동기화가 PR도 같은 Task에 자동 매핑합니다.
+
+### 생성 + 자동 매핑
+
+`POST /tasks/:taskId/github-issues`
+
+```json
+{ "title": "JWT 재발급", "body": "사용자가 고친 본문" }
+```
+
+- `title`(선택, 1~256자), `body`(선택, 최대 60,000자, 빈 문자열 허용). 생략한 값은 위 초안으로 채웁니다.
+- 연결 저장소에 Issue를 만들고, 그 Issue를 이 Task에 `OPEN` 상태로 매핑합니다. 응답의 `link`는 매핑 API와 같은 형식입니다.
+
+```json
+{
+  "issue": { "number": 77, "title": "JWT 재발급", "state": "OPEN", "htmlUrl": "https://github.com/owner/repo/issues/77", "assignees": [] },
+  "link": { "id": "...", "projectId": "...", "taskId": "...", "itemType": "issue", "githubItemNumber": 77, "githubState": "OPEN", "lastSyncedAt": "2026-11-08T09:00:00.000Z" }
+}
+```
+
+| 상태 | errorCode | 상황 |
+|---|---|---|
+| 400 | `VALIDATION_ERROR` | 제목·본문 형식·길이 오류, GitHub이 내용을 거절(422) |
+| 400 | `GITHUB_API_ERROR` | 저장소에서 Issues 기능이 꺼져 있음(410) |
+| 403 | `PROJECT_ACCESS_DENIED` | 프로젝트 멤버가 아님 |
+| 403 | `GITHUB_TOKEN_INVALID` | GitHub 토큰 만료·철회 |
+| 403 | `GITHUB_REPOSITORY_NOT_ACCESSIBLE` | 저장소 쓰기 권한 없음(GitHub 403·404) |
+| 404 | `TASK_NOT_FOUND` / `NOT_FOUND` | Task 없음 / 연동 저장소 없음 |
+| 429·502 | `GITHUB_API_ERROR` | 호출 한도 초과, GitHub 오류 |
+
+Issue는 GitHub에 만들어진 뒤 매핑을 저장하므로, 저장 단계에서 서버 오류가 나면 Issue만 남을 수 있습니다. 이때는 Issue/PR 화면에서 수동으로 매핑합니다.
 
 ## 저장소 기반 Task Tree 초안 (협의 전 초안)
 

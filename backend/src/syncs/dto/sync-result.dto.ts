@@ -6,4 +6,6 @@ export interface SyncResultDto {
   updatedTaskCount: number;
   /** GitHub 상태를 다시 확인한 매핑 수 (GitHub에서 사라진 항목은 세지 않는다) */
   syncedLinkCount: number;
+  /** PR 본문·브랜치의 Task 표기로 이번에 새로 만든 매핑 수 (10회차, 기존 필드는 그대로) */
+  autoLinkedCount: number;
 }
