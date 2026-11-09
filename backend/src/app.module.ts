@@ -10,6 +10,10 @@ import { GithubLinkModule } from './github-link/github-link.module';
 import { GithubModule } from './github/github.module';
 import { ProgressModule } from './progress/progress.module';
 import { SyncsModule } from './syncs/syncs.module';
+import { RepositoryTaskDraftsModule } from './repository-task-drafts/repository-task-drafts.module';
+import { SnapshotsModule } from './snapshots/snapshots.module';
+import { TaskIssuesModule } from './task-issues/task-issues.module';
+import { DiscordModule } from './discord/discord.module';
 
 @Module({
   imports: [
@@ -24,6 +28,10 @@ import { SyncsModule } from './syncs/syncs.module';
     GithubModule,
     ProgressModule,
     SyncsModule,
+    RepositoryTaskDraftsModule,
+    SnapshotsModule,
+    TaskIssuesModule,
+    DiscordModule,
   ],
   controllers: [AppController],
 })

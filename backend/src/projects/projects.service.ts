@@ -9,6 +9,7 @@ import { MemberRole, Prisma, ProjectVisibility } from '@prisma/client';
 import { AiRateLimiterService } from '../ai/ai-rate-limiter.service';
 import { AiService, TaskTree } from '../ai/ai.service';
 import { ErrorCode } from '../common/constants/error-code';
+import { EncryptionService } from '../common/crypto/encryption.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { ProjectAccessService } from '../project-access/project-access.service';
 import { TasksService } from '../tasks/tasks.service';
@@ -27,9 +28,32 @@ const PROJECT_FIELDS = {
   visibility: true,
   repositoryFullName: true,
   lastSyncedAt: true,
+  dueDate: true,
+  discordWebhookUrl: true,
   createdAt: true,
   updatedAt: true,
 } satisfies Prisma.ProjectSelect;
+
+// Discord가 발급하는 웹훅 주소 형식. 다른 주소로 서버가 요청을 보내지 않도록(SSRF) 이 형식만 받는다.
+const DISCORD_WEBHOOK_PATTERN =
+  /^https:\/\/(?:(?:canary|ptb)\.)?(?:discord|discordapp)\.com\/api\/webhooks\/\d+\/[A-Za-z0-9_-]+$/;
+const DUE_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * DB 값을 응답 형태로 바꾼다.
+ * - dueDate: 날짜만 의미가 있으므로 'YYYY-MM-DD' 문자열(없으면 null)
+ * - discordWebhookUrl: 채널에 글을 쓸 수 있는 비밀 값이라 내려주지 않고, 설정 여부만 discordWebhookConfigured로 알린다
+ */
+const toProjectView = <T extends { dueDate: Date | null; discordWebhookUrl: string | null }>(
+  project: T,
+) => {
+  const { discordWebhookUrl, dueDate, ...rest } = project;
+  return {
+    ...rest,
+    dueDate: dueDate ? dueDate.toISOString().slice(0, 10) : null,
+    discordWebhookConfigured: Boolean(discordWebhookUrl),
+  };
+};
 
 const MEMBER_FIELDS = {
   id: true,
@@ -54,6 +78,8 @@ export class ProjectsService {
     private readonly tasksService: TasksService,
     private readonly aiRateLimiter: AiRateLimiterService,
     private readonly projectAccess: ProjectAccessService,
+    // Discord 웹훅 URL을 저장할 때만 쓴다
+    private readonly encryption?: EncryptionService,
   ) {}
 
   async create(input: CreateProjectDto, userId: string) {
@@ -69,7 +95,7 @@ export class ProjectsService {
       select: PROJECT_FIELDS,
     });
 
-    return { ...project, myRole: MemberRole.OWNER, memberCount: 1 };
+    return { ...toProjectView(project), myRole: MemberRole.OWNER, memberCount: 1 };
   }
 
   async findMine(userId: string) {
@@ -86,7 +112,7 @@ export class ProjectsService {
     });
 
     return projects.map(({ members, _count, ...project }) => ({
-      ...project,
+      ...toProjectView(project),
       myRole: project.ownerId === userId ? MemberRole.OWNER : members[0]?.role,
       memberCount: _count.members,
     }));
@@ -107,7 +133,7 @@ export class ProjectsService {
 
     const { _count, ...fields } = project;
     return {
-      ...fields,
+      ...toProjectView(fields),
       myRole,
       memberCount: _count.members,
       taskCount: _count.tasks,
@@ -128,7 +154,7 @@ export class ProjectsService {
       },
     });
     return {
-      ...fields,
+      ...toProjectView(fields),
       myRole,
       memberCount: _count.members,
       taskCount: _count.tasks,
@@ -140,6 +166,7 @@ export class ProjectsService {
 
     await this.prisma.$transaction(async (tx) => {
       await tx.githubLink.deleteMany({ where: { projectId } });
+      await tx.progressSnapshot.deleteMany({ where: { projectId } });
       await tx.task.deleteMany({ where: { projectId } });
       await tx.member.deleteMany({ where: { projectId } });
       await tx.project.delete({ where: { id: projectId } });
@@ -261,6 +288,7 @@ export class ProjectsService {
       description: this.optionalText(input?.description, '프로젝트 설명', 5000),
       visibility: this.validateVisibility(input?.visibility ?? ProjectVisibility.PRIVATE),
       repositoryFullName: this.validateRepositoryFullName(input?.repositoryFullName),
+      dueDate: this.validateDueDate(input?.dueDate),
     };
   }
 
@@ -277,6 +305,10 @@ export class ProjectsService {
     if ('visibility' in input) data.visibility = this.validateVisibility(input.visibility);
     if ('repositoryFullName' in input) {
       data.repositoryFullName = this.validateRepositoryFullName(input.repositoryFullName);
+    }
+    if ('dueDate' in input) data.dueDate = this.validateDueDate(input.dueDate);
+    if ('discordWebhookUrl' in input) {
+      data.discordWebhookUrl = this.encryptWebhookUrl(input.discordWebhookUrl);
     }
 
     if (Object.keys(data).length === 0) {
@@ -349,6 +381,32 @@ export class ProjectsService {
       throw this.validationError('저장소 이름은 owner/repository 형식이어야 합니다.');
     }
     return value.trim();
+  }
+
+  /** 'YYYY-MM-DD'만 받는다. null·빈 문자열은 마감일 해제 */
+  private validateDueDate(value: string | null | undefined): Date | null {
+    if (value === undefined || value === null || value === '') return null;
+    if (typeof value !== 'string' || !DUE_DATE_PATTERN.test(value)) {
+      throw this.validationError('마감일은 YYYY-MM-DD 형식이어야 합니다.');
+    }
+    const date = new Date(`${value}T00:00:00.000Z`);
+    // 2026-02-30처럼 달력에 없는 날짜는 Date가 다음 달로 넘겨 버리므로 되돌려 비교한다
+    if (Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== value) {
+      throw this.validationError('존재하지 않는 날짜입니다.');
+    }
+    return date;
+  }
+
+  /** Discord 웹훅 URL을 검증해 암호화한다. null·빈 문자열은 연결 해제 */
+  private encryptWebhookUrl(value: string | null | undefined): string | null {
+    if (value === undefined || value === null || value === '') return null;
+    if (typeof value !== 'string' || !DISCORD_WEBHOOK_PATTERN.test(value.trim())) {
+      throw this.validationError(
+        'Discord 웹훅 URL은 https://discord.com/api/webhooks/... 형식이어야 합니다.',
+      );
+    }
+    if (!this.encryption) throw new Error('EncryptionService가 주입되지 않았습니다.');
+    return this.encryption.encrypt(value.trim());
   }
 
   private optionalText(

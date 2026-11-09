@@ -25,7 +25,8 @@ npm run build
 
 ## 구조
 
-- `src/<도메인>/` — 모듈 단위: `auth`, `users`, `projects`, `tasks`·`syncs`(A), `github`, `github-link`, `ai`(B).
+- `src/<도메인>/` — 모듈 단위: `auth`, `users`, `projects`, `tasks`·`syncs`·`snapshots`·`task-issues`·`discord`(A),
+  `github`, `github-link`, `ai`, `progress`, `repository-task-drafts`(B).
   모듈마다 `*.module.ts` / `*.controller.ts` / `*.service.ts` / `*.spec.ts`가 같은 폴더에 있다.
 - `src/project-access/` — 프로젝트 멤버·역할 확인(`requireMember` 등). 프로젝트 하위 리소스를 다루는
   서비스는 직접 권한을 계산하지 말고 이 서비스를 거친다.
@@ -71,4 +72,10 @@ npm run build
 - `syncs` 모듈(A)이 `POST /projects/:projectId/syncs`로 매핑된 Issue/PR 상태를 다시 조회한다.
   연결 항목이 모두 닫히거나 병합된 Task를 `TasksService.completeTasksFromGithub`로 DONE 처리하고
   `Project.lastSyncedAt`을 갱신한다. 진행률은 이렇게 바뀐 Task 상태를 따라간다.
+- 동기화는 PR 본문 `Task: <taskId>`·브랜치 `task/<taskId>-설명`을 인식해 자동 매핑하고(`syncs/task-reference.ts`),
+  같은 프로젝트 동시 동기화는 `SYNC_IN_PROGRESS`로 막는다. 끝나면 오늘 진행률 스냅샷을 남긴다.
+- `snapshots` 모듈이 하루 한 건 진행률을 `ProgressSnapshot`에 남기고 `GET /projects/:projectId/progress-snapshots`로 준다.
+- `task-issues` 모듈이 `POST /tasks/:taskId/github-issues`로 연결 저장소에 Issue를 만들고 그 Task에 매핑한다.
+- `discord` 모듈이 Discord 일일 요약과 일일 작업(`DailyJobsService`, 외부 크론 `POST /internal/daily-jobs`)을 맡는다.
+  정체 판정(`stalled-tasks.ts`)은 팀원 B의 기준이 정해질 때까지 쓰는 임시 기준이다.
 - `npm run lint`는 ESLint 설정 파일이 없어 현재 실행되지 않는다.

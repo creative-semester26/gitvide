@@ -58,6 +58,14 @@
 | 400 | `TASK_INVALID_STATUS_TRANSITION` | 허용하지 않는 상태 전이 (예: DONE → NOT_STARTED) | 안내 문구 표시 |
 | 409 | `TASK_CHILDREN_NOT_DONE` | 완료되지 않은 하위 Task가 있는 상태에서 DONE 요청 | "하위 Task를 먼저 완료해 주세요" |
 
+## 동기화 · 알림 (팀원 A, 10~11회차)
+
+| HTTP | errorCode | 상황 | 프론트 처리 |
+|---:|---|---|---|
+| 409 | `SYNC_IN_PROGRESS` | 같은 프로젝트의 동기화가 이미 진행 중 (버튼 연타, 다른 팀원이 동시에 누름) | 동기화 버튼을 진행 중 상태로 두고 잠시 후 프로젝트를 다시 조회 |
+| 400 | `DISCORD_WEBHOOK_NOT_CONFIGURED` | Discord 요약 보내기를 눌렀는데 웹훅 URL이 없음 | 설정 화면의 웹훅 입력란으로 안내 |
+| 502 | `DISCORD_WEBHOOK_FAILED` | Discord가 거절함(웹훅 삭제·주소 오류) 또는 연결 실패 | 서버 `message`를 표시하고 웹훅 URL 확인 안내 |
+
 ## AI Task 생성
 
 | HTTP | errorCode | 상황 | 프론트 처리 |
@@ -75,6 +83,8 @@
 | 403·404 | `GITHUB_REPOSITORY_NOT_ACCESSIBLE` | 저장소가 없거나 접근·읽기 권한 없음 | 저장소 이름·권한 확인 |
 | 404 | `GITHUB_ITEM_NOT_FOUND` | 매핑할 Issue/PR이 연결된 저장소에 없음 (번호 없음, 삭제됨, 유형 불일치, 다른 저장소로 이동) | 번호·유형 확인 후 목록 새로고침 |
 | 409 | `LINK_ALREADY_EXISTS` | 같은 Issue/PR이 이 프로젝트의 Task에 이미 매핑됨 | 기존 매핑을 해제한 뒤 다시 매핑 |
+| 409 | `TASK_TREE_NOT_EMPTY` | 저장소 기반 초안 저장 시 프로젝트에 이미 Task가 있음 (같은 저장 요청을 다시 보낸 경우 포함, 협의 전 초안) | Task Tree로 이동. 다시 눌러도 같은 결과이므로 재시도 버튼 잠금 |
+| 409 | `REPOSITORY_MISMATCH` | 초안을 만든 뒤 프로젝트의 연결 저장소가 바뀜 (협의 전 초안) | 새 저장소로 초안을 다시 생성 |
 | 404 | `LINK_NOT_FOUND` | 해제할 매핑이 없음 (이미 해제됨, 다른 프로젝트의 매핑 포함) | 매핑 목록 새로고침 |
 
 상황별 세부 조건은 [api-github.md](api-github.md), [api-projects.md](api-projects.md), [api-tasks.md](api-tasks.md)의 오류 표를 참고합니다.

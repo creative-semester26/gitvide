@@ -55,6 +55,18 @@ export type TaskTreeNode = TaskView & { children: TaskTreeNode[] };
 /** 트랜잭션 안팎에서 같은 조회 로직을 쓰기 위한 최소 타입. */
 type TaskClient = Pick<Prisma.TransactionClient, 'task'>;
 
+/** insertTaskTree가 받는 트리 노드. AI 생성 노드(TaskNode)나 저장소 초안 노드처럼 필드가 더 있어도 된다. */
+export interface TaskTreeInputNode<T> {
+  title: string;
+  children: T[];
+}
+
+/** insertTaskTree 결과: 입력 노드와 그 노드로 생성된 Task */
+export interface InsertedTaskNode<T> {
+  node: T;
+  task: Task;
+}
+
 export interface TaskStatusChange {
   id: string;
   status: TaskStatus;
@@ -88,33 +100,51 @@ export class TasksService {
    */
   async createTaskTree(projectId: string, tasks: TaskNode[]): Promise<Task[]> {
     return this.prisma.$transaction(async (tx) => {
-      const created: Task[] = [];
+      const inserted = await this.insertTaskTree(tx, projectId, tasks);
+      return inserted.map(({ task }) => task);
+    });
+  }
 
-      const insertNode = async (node: TaskNode, parentId: string | null, depth: number) => {
-        if (depth > MAX_TASK_TREE_DEPTH) {
-          throw this.treeTooDeep();
-        }
+  /**
+   * createTaskTree의 저장 로직을 호출하는 쪽의 트랜잭션 안에서 실행한다.
+   * 저장 규칙은 createTaskTree와 같다: 최상위는 parentId = null, 자식은 방금 생성된 부모의 id,
+   * status/progressRate/assigneeId는 Prisma 기본값, MAX_TASK_TREE_DEPTH 초과 시 TASK_TREE_TOO_DEEP.
+   * 제목 검증과 권한 확인은 하지 않는다(호출하는 쪽 책임).
+   *
+   * 입력 노드와 생성된 Task를 생성 순서(부모 → 자식, 형제는 입력 순서)대로 짝지어 돌려준다.
+   * 저장소 초안 저장처럼 노드에 딸린 정보(Issue 번호 등)를 생성된 Task id에 연결할 때 쓴다.
+   */
+  async insertTaskTree<T extends TaskTreeInputNode<T>>(
+    tx: TaskClient,
+    projectId: string,
+    nodes: T[],
+  ): Promise<InsertedTaskNode<T>[]> {
+    const inserted: InsertedTaskNode<T>[] = [];
 
-        const task = await tx.task.create({
-          data: {
-            projectId,
-            parentId,
-            title: node.title,
-          },
-        });
-        created.push(task);
-
-        for (const child of node.children) {
-          await insertNode(child, task.id, depth + 1);
-        }
-      };
-
-      for (const node of tasks) {
-        await insertNode(node, null, 1);
+    const insertNode = async (node: T, parentId: string | null, depth: number) => {
+      if (depth > MAX_TASK_TREE_DEPTH) {
+        throw this.treeTooDeep();
       }
 
-      return created;
-    });
+      const task = await tx.task.create({
+        data: {
+          projectId,
+          parentId,
+          title: node.title,
+        },
+      });
+      inserted.push({ node, task });
+
+      for (const child of node.children) {
+        await insertNode(child, task.id, depth + 1);
+      }
+    };
+
+    for (const node of nodes) {
+      await insertNode(node, null, 1);
+    }
+
+    return inserted;
   }
 
   /** 프로젝트의 전체 Task를 트리 형태로 돌려준다. 같은 부모 아래에서는 생성 순서대로 정렬한다. */
@@ -282,8 +312,24 @@ export class TasksService {
   ): Promise<string[]> {
     if (taskIds.length === 0) return [];
 
-    const depths = new Map<string, number>();
-    for (const id of taskIds) depths.set(id, await this.getDepth(tx, id));
+    // 대상마다 부모를 따라 올라가며 조회하면 (대상 수 × 깊이)번 쿼리가 나간다(10회차 성능 점검).
+    // 프로젝트 Task의 부모 관계를 한 번에 읽어 메모리에서 깊이를 구한다.
+    const parentById = new Map(
+      (
+        await tx.task.findMany({ where: { projectId }, select: { id: true, parentId: true } })
+      ).map((task) => [task.id, task.parentId] as const),
+    );
+    const depthOf = (id: string): number => {
+      let depth = 0;
+      let currentId: string | null | undefined = id;
+      // 데이터가 순환 상태로 깨져 있어도 끝나도록 getDepth와 같은 한도에서 멈춘다
+      while (currentId && depth <= MAX_TASK_TREE_DEPTH) {
+        depth += 1;
+        currentId = parentById.get(currentId);
+      }
+      return depth;
+    };
+    const depths = new Map(taskIds.map((id) => [id, depthOf(id)] as const));
     const ordered = [...taskIds].sort((a, b) => depths.get(b)! - depths.get(a)!);
 
     const completed: string[] = [];
