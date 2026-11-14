@@ -106,6 +106,7 @@ function IssueForm({
     "loading",
   );
   const [draftAttempt, setDraftAttempt] = useState(0);
+  const [draftError, setDraftError] = useState<string | null>(null);
   const [preview, setPreview] = useState(false);
   const [step, setStep] = useState<Step>("edit");
   const [error, setError] = useState<string | null>(null);
@@ -130,8 +131,10 @@ function IssueForm({
         setBody(draft.body);
         setDraftState("ready");
       })
-      .catch(() => {
-        if (!cancelled) setDraftState("error");
+      .catch((err) => {
+        if (cancelled) return;
+        setDraftError(describeApiError(err, "잠시 후 다시 시도해 주세요"));
+        setDraftState("error");
       });
     return () => {
       cancelled = true;
@@ -228,6 +231,7 @@ function IssueForm({
           <p className="text-body font-medium text-foreground">
             초안을 불러오지 못했어요
           </p>
+          {draftError && <p className="text-sm text-muted-foreground">{draftError}</p>}
           <Button
             variant="outline"
             onClick={retryDraft}

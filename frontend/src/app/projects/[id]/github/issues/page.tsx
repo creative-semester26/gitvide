@@ -1,6 +1,6 @@
 "use client";
 
-import { use, useEffect, useState } from "react";
+import { use, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { AlertCircle, ExternalLink, Inbox, RotateCw } from "lucide-react";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -61,6 +61,12 @@ export default function GithubIssuesPage({
   // Issue를 만든 뒤 목록·매핑을 다시 불러오려고 값을 바꾼다.
   const [reloadKey, setReloadKey] = useState(0);
   const [loadError, setLoadError] = useState<string | null>(null);
+  // 목록이 이미 있는 상태에서 다시 불러오기(Issue 만든 뒤 등)만 실패하면 목록은 두고 이것만 알린다.
+  const [refreshError, setRefreshError] = useState<string | null>(null);
+  const hasItems = useRef(false);
+  useEffect(() => {
+    hasItems.current = items !== null;
+  }, [items]);
 
   function retryLoad() {
     setLoadError(null);
@@ -91,6 +97,7 @@ export default function GithubIssuesPage({
           setRepoLinked(false);
           return;
         }
+        setRefreshError(null);
         const [issues, pulls, linkData, taskData] = result;
         setItems([...issues, ...pulls]);
         setLinks(linkData ?? []);
@@ -100,8 +107,13 @@ export default function GithubIssuesPage({
       })
       .catch((err) => {
         if (cancelled) return;
+        const message = describeApiError(err, "잠시 후 다시 시도해 주세요");
+        if (hasItems.current) {
+          setRefreshError(message);
+          return;
+        }
         // 빈 목록으로 두면 "아직 Issue나 PR이 없어요"로 잘못 안내하므로 실패를 따로 보여 준다.
-        setLoadError(describeApiError(err, "잠시 후 다시 시도해 주세요"));
+        setLoadError(message);
       });
     return () => {
       cancelled = true;
@@ -187,6 +199,27 @@ export default function GithubIssuesPage({
       </Tabs>
 
       <div className="space-y-3">
+        {refreshError && (
+          <div
+            role="alert"
+            className="flex flex-col gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive sm:flex-row sm:items-center sm:justify-between"
+          >
+            <p>목록을 새로 불러오지 못했어요. 지금 보이는 목록은 이전 내용이에요. ({refreshError})</p>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setRefreshError(null);
+                setReloadKey((n) => n + 1);
+              }}
+              className="shrink-0 gap-2 border-border"
+            >
+              <RotateCw aria-hidden className="h-4 w-4" />
+              다시 시도
+            </Button>
+          </div>
+        )}
+
         {loadError && (
           <EmptyState
             icon={AlertCircle}

@@ -2,6 +2,7 @@ import { Suspense } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { toast } from "sonner";
 import ProjectSettingsPage from "@/app/projects/[id]/settings/page";
 import { projectApi } from "@/lib/services/project";
 import type { Project } from "@/lib/domains/project";
@@ -178,6 +179,22 @@ describe("Discord 일일 요약", () => {
     expect(await screen.findByRole("button", { name: "테스트 전송" })).toBeEnabled();
   });
 
+  it("테스트 전송 성공 알림에 보낸 시각을 함께 보여 준다", async () => {
+    vi.spyOn(projectApi, "get").mockResolvedValue(makeProject({ discordWebhookConfigured: true }));
+    vi.spyOn(projectApi, "sendDiscordSummary").mockResolvedValue({
+      sentAt: new Date(2026, 10, 14, 14, 5).toISOString(),
+      content: "요약",
+    });
+    const success = vi.spyOn(toast, "success");
+    renderPage();
+
+    await userEvent.click(await screen.findByRole("button", { name: "테스트 전송" }));
+
+    await waitFor(() =>
+      expect(success).toHaveBeenCalledWith("Discord로 요약을 보냈어요 (14:05)")
+    );
+  });
+
   it("연결 해제는 discordWebhookUrl: null을 보낸다", async () => {
     vi.spyOn(projectApi, "get").mockResolvedValue(makeProject({ discordWebhookConfigured: true }));
     const update = vi
@@ -205,5 +222,7 @@ describe("멤버 권한", () => {
     expect(screen.getByRole("button", { name: "테스트 전송" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "연결 해제" })).toBeDisabled();
     expect(screen.getByText(/소유자와 관리자만/)).toBeInTheDocument();
+    // 바꿀 수 없는 사람에게 "새 주소를 저장하면 바뀌어요"는 맞지 않는 안내다.
+    expect(screen.queryByText(/새 주소를 저장하면 바뀌어요/)).not.toBeInTheDocument();
   });
 });

@@ -74,6 +74,15 @@ describe("CreateIssueDialog", () => {
     expect(getDraft).toHaveBeenCalledTimes(2);
   });
 
+  it("초안을 못 받은 이유를 함께 보여 준다", async () => {
+    vi.spyOn(githubApi, "getIssueDraft").mockRejectedValue(
+      new ApiError("권한 없음", { code: "PROJECT_ACCESS_DENIED", status: 403 })
+    );
+    renderDialog();
+    expect(await screen.findByText("초안을 불러오지 못했어요")).toBeInTheDocument();
+    expect(screen.getByText("이 프로젝트에 대한 권한이 없어요")).toBeInTheDocument();
+  });
+
   it("미리보기는 본문을 줄바꿈을 살린 글자로 보여 준다", async () => {
     vi.spyOn(githubApi, "getIssueDraft").mockResolvedValue(draft);
     renderDialog();

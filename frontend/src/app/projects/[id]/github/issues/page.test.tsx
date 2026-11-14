@@ -174,6 +174,36 @@ describe("Issue/PR 화면 점검(11회차 D)", () => {
   });
 });
 
+describe("Issue를 만든 뒤 다시 불러오기 실패", () => {
+  it("목록은 그대로 두고 새로고침 실패만 알린다", async () => {
+    const { listIssues } = mockLoad("o/r");
+    listIssues.mockResolvedValueOnce([issue]).mockRejectedValue(new TypeError("Failed to fetch"));
+    vi.spyOn(githubApi, "getIssueDraft").mockResolvedValue({
+      title: "진행률 차트",
+      body: "Task: t-chart",
+    });
+    vi.spyOn(githubApi, "createIssueFromTask").mockResolvedValue({
+      issue: { ...issue, number: 6, title: "진행률 차트" },
+      link: { ...link, id: "gl-2", taskId: "t-chart", githubItemNumber: 6 },
+    });
+    renderPage();
+
+    await userEvent.click(await screen.findByRole("button", { name: "Task로 Issue 만들기" }));
+    const picker = await screen.findByRole("dialog", { name: "어떤 Task로 만들까요?" });
+    await userEvent.click(within(picker).getByRole("radio", { name: /진행률 차트/ }));
+    await userEvent.click(within(picker).getByRole("button", { name: "다음" }));
+    await userEvent.click(await screen.findByRole("button", { name: "GitHub에 Issue 만들기" }));
+    await screen.findByText("#6 Issue를 만들었어요");
+    await userEvent.click(screen.getByRole("button", { name: "닫기" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("목록을 새로 불러오지 못했어요");
+    expect(within(alert).getByRole("button", { name: /다시 시도/ })).toBeInTheDocument();
+    expect(screen.getByText("로그인 버그")).toBeInTheDocument();
+    expect(screen.queryByText("Issue/PR 목록을 불러오지 못했어요")).not.toBeInTheDocument();
+  });
+});
+
 describe("매핑 조회 실패 시 Issue 만들기(최종 리뷰)", () => {
   it("연결 여부를 모르면 중복 확인을 할 수 없으므로 Issue 만들기를 막고 이유를 알린다", async () => {
     mockLoad("o/r");

@@ -15,6 +15,13 @@ import { cn } from "@/lib/utils";
 
 const INVALID_MESSAGE = "Discord 웹훅 주소 형식이 아니에요";
 
+/** 보낸 시각을 사용자 시간대의 HH:mm으로 */
+function formatClock(iso: string) {
+  const date = new Date(iso);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
 /**
  * Discord 일일 요약 웹훅(11회차 D). 서버는 웹훅 주소를 돌려주지 않으므로(비밀 값) 입력칸은 항상
  * 비어 있고, 연결 여부는 discordWebhookConfigured로만 보여 준다. 저장한 주소도 화면에 남기지 않는다.
@@ -63,8 +70,8 @@ export function DiscordSummaryCard({
     if (busy) return;
     setSending(true);
     try {
-      await projectApi.sendDiscordSummary(project.id);
-      toast.success("Discord로 요약을 보냈어요");
+      const { sentAt } = await projectApi.sendDiscordSummary(project.id);
+      toast.success(`Discord로 요약을 보냈어요 (${formatClock(sentAt)})`);
     } catch (err) {
       toast.error(describeApiError(err, "Discord로 보내지 못했어요"));
     } finally {
@@ -122,7 +129,7 @@ export function DiscordSummaryCard({
           )}
           <p id="discord-webhook-hint" className="text-xs text-muted-foreground">
             Discord 채널 설정 → 연동 → 웹후크에서 복사한 주소예요.
-            {configured && " 새 주소를 저장하면 바뀌어요."}
+            {configured && canEdit && " 새 주소를 저장하면 바뀌어요."}
           </p>
         </div>
 
