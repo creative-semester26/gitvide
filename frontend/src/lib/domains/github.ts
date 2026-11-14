@@ -219,3 +219,87 @@ export const mockTaskGithubLinks: TaskGithubLink[] = [
     lastSyncedAt: "2026-09-21T07:05:00Z",
   },
 ];
+
+/**
+ * 저장소 기반 Task Tree 초안(팀원 B 10주차, docs/api/api-github.md "저장소 기반 Task Tree 초안").
+ * **협의 전 초안** 계약이라 바뀔 수 있다. id·상태·담당자가 없는 재귀 트리다.
+ */
+export type RepositoryTaskDraftNode = {
+  title: string;
+  /** 이 Task에 연결할 열린 Issue 번호. 트리 전체에서 한 Issue는 한 Task에만 나온다 */
+  issueNumbers: number[];
+  children: RepositoryTaskDraftNode[];
+};
+
+/** 초안을 만들 때 AI에 넘긴 열린 Issue. mapped: false면 어떤 Task에도 연결되지 않았다 */
+export type RepositoryDraftIssue = {
+  number: number;
+  title: string;
+  htmlUrl: string;
+  labels: string[];
+  mapped: boolean;
+};
+
+/** POST /projects/:projectId/repository-task-drafts 응답 (DB에 저장하지 않음) */
+export type RepositoryTaskDraft = {
+  repositoryFullName: string;
+  readme: { path: string; htmlUrl: string } | null;
+  tasks: RepositoryTaskDraftNode[];
+  issues: RepositoryDraftIssue[];
+  source: {
+    readmeIncluded: boolean;
+    readmeTruncated: boolean;
+    issueCount: number;
+    /** 50개를 넘어 AI에 넘기지 않은 Issue 수(issues에도 없음) */
+    omittedIssueCount: number;
+    truncatedIssueBodyCount: number;
+  };
+  adjustments: {
+    invalidIssueNumbers: number[];
+    duplicateIssueNumbers: number[];
+    emptyTitleCount: number;
+    truncatedTitleCount: number;
+    depthLimitedCount: number;
+    droppedTaskCount: number;
+  };
+};
+
+/** 저장 응답의 트리. 요청과 같은 모양에 생성된 Task id가 붙는다 */
+export type AppliedDraftNode = {
+  id: string;
+  title: string;
+  issueNumbers: number[];
+  children: AppliedDraftNode[];
+};
+
+/** POST /projects/:projectId/repository-task-drafts/apply 응답 (201) */
+export type AppliedRepositoryTaskDraft = {
+  createdTaskCount: number;
+  createdLinkCount: number;
+  tasks: AppliedDraftNode[];
+};
+
+/** 목업: 저장소만 연결되고 Task가 없는 프로젝트 4의 열린 Issue(최근 생성순) */
+export const mockDocsSiteIssues: MockGithubItem[] = [
+  { number: 9, title: "다크 모드 코드 블록 색 대비", state: "OPEN", assignees: [] },
+  { number: 8, title: "GitHub Actions로 배포 자동화", state: "OPEN", assignees: [] },
+  { number: 5, title: "문서 검색 기능 추가", state: "OPEN", assignees: [] },
+  { number: 3, title: "사이드바 문서 구조 개편", state: "OPEN", assignees: [] },
+];
+
+/** 목업: 프로젝트 4 README·Issue로 AI가 만들었다고 가정한 고정 초안. #9는 어디에도 연결하지 않는다 */
+export const mockRepositoryTaskDraftTree: RepositoryTaskDraftNode[] = [
+  {
+    title: "문서 구조 정리",
+    issueNumbers: [3],
+    children: [
+      { title: "검색 기능", issueNumbers: [5], children: [] },
+      { title: "용어집 페이지", issueNumbers: [], children: [] },
+    ],
+  },
+  {
+    title: "배포 자동화",
+    issueNumbers: [8],
+    children: [{ title: "미리보기 배포", issueNumbers: [], children: [] }],
+  },
+];

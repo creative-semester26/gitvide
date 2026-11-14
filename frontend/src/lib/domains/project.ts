@@ -100,4 +100,16 @@ export const mockProjects: Project[] = [
     2,
     91
   ),
+  // 저장소만 연결되고 Task가 없는 프로젝트. "이 레포로 Task Tree 만들기" 흐름(시연·캡처)용.
+  {
+    ...mockProject(
+      "4",
+      "문서 사이트 개편",
+      "팀 기술 문서 사이트 구조 개편과 배포 자동화",
+      "OWNER",
+      3,
+      0
+    ),
+    repositoryFullName: "creative-semester26/docs-site",
+  },
 ];

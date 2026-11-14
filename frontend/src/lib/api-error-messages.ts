@@ -38,6 +38,9 @@ export const API_ERROR_MESSAGES: Record<string, string> = {
   TASK_NOT_FOUND: "Task를 찾을 수 없어요",
   TASK_TREE_TOO_DEEP: "Task는 최대 5단계까지만 만들 수 있어요",
   TASK_PARENT_INVALID: "그 위치로는 Task를 옮길 수 없어요",
+  // 저장소 기반 Task Tree 초안 저장 (팀원 B 10주차, 확인 화면용으로 팀원 D가 추가)
+  TASK_TREE_NOT_EMPTY: "이미 Task가 있는 프로젝트예요",
+  REPOSITORY_MISMATCH: "연결 저장소가 바뀌었어요. 초안을 다시 만들어 주세요",
   TASK_ASSIGNEE_NOT_MEMBER: "프로젝트 멤버만 담당자로 지정할 수 있어요",
   TASK_INVALID_STATUS_TRANSITION: "완료된 Task는 미시작으로 되돌릴 수 없어요. 진행 중으로 다시 열어주세요",
   TASK_CHILDREN_NOT_DONE: "하위 Task가 모두 완료되어야 완료로 바꿀 수 있어요",

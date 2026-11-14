@@ -313,6 +313,26 @@ export const handlers = [
     return ok({ tasks: mockGeneratedTasks });
   }),
 
+  // --- 저장소 기반 Task Tree 초안 (팀원 B 10주차, 협의 전 초안 — docs/api/api-github.md) ---
+  // 초안은 저장하지 않으므로 200. 프로젝트 멤버면 누구나.
+  http.post("*/api/projects/:id/repository-task-drafts", ({ params }) => {
+    const projectId = params.id as string;
+    return handle(() => {
+      requireRole(projectId);
+      return ok(db.github.repositoryTaskDraft(projectId));
+    });
+  }),
+
+  http.post("*/api/projects/:id/repository-task-drafts/apply", async ({ params, request }) => {
+    const projectId = params.id as string;
+    const body = (await request.json()) as { repositoryFullName?: unknown; tasks?: unknown };
+    return handle(() => {
+      requireRole(projectId);
+      const result = db.github.applyRepositoryTaskDraft(projectId, body);
+      return ok(result, "Task Tree를 저장했어요", 201);
+    });
+  }),
+
   // --- Members (팀원 A) ---
   // 역할·공개 프로필만 준다. 담당 건수·완료율은 화면이 Task에서 산출한다(5주차 확정).
   http.get("*/api/projects/:id/members", ({ params }) => {

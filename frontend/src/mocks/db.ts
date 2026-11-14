@@ -11,13 +11,19 @@ import {
 import { mockMembers, type Member } from "@/lib/domains/member";
 import {
   isSameRepository,
+  mockDocsSiteIssues,
   mockIssues,
+  mockRepositoryTaskDraftTree,
   mockPulls,
   mockRepositories,
   mockTaskGithubLinks,
   type GithubItem,
+  type AppliedDraftNode,
+  type AppliedRepositoryTaskDraft,
   type GithubItemType,
   type LinkSuggestion,
+  type RepositoryTaskDraft,
+  type RepositoryTaskDraftNode,
   type MockGithubItem,
   type Repository,
   type TaskGithubLink,
@@ -62,7 +68,10 @@ let repositories: Repository[] = clone(mockRepositories);
 
 // 연결 상태는 서버처럼 프로젝트의 repositoryFullName 하나로만 관리한다(별도 연결 테이블 없음).
 // Issue/PR은 프로젝트 "1"(GitVide)에만 있다.
-const issuesByProject = new Map<string, MockGithubItem[]>([["1", clone(mockIssues)]]);
+const issuesByProject = new Map<string, MockGithubItem[]>([
+  ["1", clone(mockIssues)],
+  ["4", clone(mockDocsSiteIssues)],
+]);
 const pullsByProject = new Map<string, MockGithubItem[]>([["1", clone(mockPulls)]]);
 const linksByProject = new Map<string, TaskGithubLink[]>([
   ["1", clone(mockTaskGithubLinks)],
@@ -299,6 +308,59 @@ function syncAncestorStatuses(
     status = "IN_PROGRESS";
   }
   return changed;
+}
+
+
+/** 저장소 기반 초안 저장 한도(docs/api/api-github.md "초안 저장", Task 생성 API와 같은 한도) */
+const MAX_DRAFT_TASKS = 80;
+
+function requireLinkedRepository(projectId: string): string {
+  const fullName = db.projects.get(projectId)?.repositoryFullName;
+  if (!fullName) throw new MockApiError("NOT_FOUND", "연동된 저장소가 없습니다.", 404);
+  return fullName;
+}
+
+/**
+ * 초안 저장 요청 검증. 서버처럼 고치지 않고 거부하며, DB를 건드리기 전에 모두 확인한다.
+ * 위치는 `tasks[0].children[1].title`처럼 메시지에 넣는다.
+ */
+function validateDraftTree(tasks: unknown): RepositoryTaskDraftNode[] {
+  if (!Array.isArray(tasks) || tasks.length === 0) {
+    throw new MockApiError("VALIDATION_ERROR", "tasks는 1개 이상이어야 합니다.");
+  }
+  const seen = new Set<number>();
+  let count = 0;
+  const walk = (nodes: unknown[], path: string, depth: number) => {
+    nodes.forEach((raw, index) => {
+      const at = `${path}[${index}]`;
+      const node = raw as Partial<RepositoryTaskDraftNode>;
+      if (depth > MAX_TASK_TREE_DEPTH) throw treeTooDeep();
+      count += 1;
+      if (count > MAX_DRAFT_TASKS) {
+        throw new MockApiError("VALIDATION_ERROR", `Task는 최대 ${MAX_DRAFT_TASKS}개까지 저장할 수 있습니다.`);
+      }
+      const title = typeof node.title === "string" ? node.title.trim() : "";
+      if (title.length < 1 || title.length > 200) {
+        throw new MockApiError("VALIDATION_ERROR", `${at}.title은 1~200자여야 합니다.`);
+      }
+      if (!Array.isArray(node.issueNumbers) || !Array.isArray(node.children)) {
+        throw new MockApiError("VALIDATION_ERROR", `${at}의 issueNumbers·children은 배열이어야 합니다.`);
+      }
+      node.issueNumbers.forEach((n) => {
+        if (!Number.isInteger(n) || n < 1 || seen.has(n)) {
+          throw new MockApiError("VALIDATION_ERROR", `${at}.issueNumbers에 잘못되거나 중복된 번호가 있습니다.`);
+        }
+        seen.add(n);
+      });
+      walk(node.children, `${at}.children`, depth + 1);
+    });
+  };
+  walk(tasks, "tasks", 1);
+  return tasks as RepositoryTaskDraftNode[];
+}
+
+function issueNumbersOf(nodes: RepositoryTaskDraftNode[]): number[] {
+  return nodes.flatMap((node) => [...node.issueNumbers, ...issueNumbersOf(node.children)]);
 }
 
 export const db = {
@@ -614,6 +676,90 @@ export const db = {
       const link = db.github.createLink(projectId, { taskId, itemType: "issue", githubItemNumber: number });
       return { issue: toServerItem(projectId, "issue", item), link };
     },
+    /**
+     * 저장소 기반 Task Tree 초안(팀원 B 10주차, 협의 전 초안). DB에 저장하지 않는다.
+     * 프로젝트 4는 고정 초안, 그 밖의 프로젝트는 열린 Issue를 한 Task로 묶은 초안을 돌려준다.
+     */
+    repositoryTaskDraft(projectId: string): RepositoryTaskDraft {
+      const repositoryFullName = requireLinkedRepository(projectId);
+      const open = db.github.listIssues(projectId).filter((issue) => issue.state === "OPEN");
+      const tasks: RepositoryTaskDraftNode[] =
+        projectId === "4"
+          ? clone(mockRepositoryTaskDraftTree)
+          : [{ title: "열린 Issue 정리", issueNumbers: open.map((i) => i.number), children: [] }];
+      const used = new Set(issueNumbersOf(tasks));
+      return {
+        repositoryFullName,
+        readme: { path: "README.md", htmlUrl: `https://github.com/${repositoryFullName}/blob/main/README.md` },
+        tasks,
+        issues: open.map((issue) => ({
+          number: issue.number,
+          title: issue.title,
+          htmlUrl: issue.htmlUrl,
+          labels: [],
+          mapped: used.has(issue.number),
+        })),
+        source: {
+          readmeIncluded: true,
+          readmeTruncated: false,
+          issueCount: open.length,
+          omittedIssueCount: 0,
+          truncatedIssueBodyCount: 0,
+        },
+        adjustments: {
+          invalidIssueNumbers: [],
+          duplicateIssueNumbers: [],
+          emptyTitleCount: 0,
+          truncatedTitleCount: 0,
+          depthLimitedCount: 0,
+          droppedTaskCount: 0,
+        },
+      };
+    },
+    /** 초안 저장. 검증·사전 확인을 모두 마친 뒤에만 Task와 매핑을 만든다(서버의 한 트랜잭션과 같은 결과). */
+    applyRepositoryTaskDraft(
+      projectId: string,
+      input: { repositoryFullName?: unknown; tasks?: unknown }
+    ): AppliedRepositoryTaskDraft {
+      const tasks = validateDraftTree(input.tasks);
+      const linked = requireLinkedRepository(projectId);
+      if (typeof input.repositoryFullName !== "string" || !input.repositoryFullName.trim()) {
+        throw new MockApiError("VALIDATION_ERROR", "repositoryFullName은 필수입니다.");
+      }
+      if (!isSameRepository(input.repositoryFullName, linked)) {
+        throw new MockApiError("REPOSITORY_MISMATCH", "초안을 만든 뒤 연결 저장소가 바뀌었습니다.", 409);
+      }
+      if (ensureProjectTasks(projectId).length > 0) {
+        throw new MockApiError("TASK_TREE_NOT_EMPTY", "Task가 없는 프로젝트에서만 저장할 수 있습니다.", 409);
+      }
+      for (const number of issueNumbersOf(tasks)) {
+        if (db.github.findLink(projectId, "issue", number)) {
+          throw new MockApiError("LINK_ALREADY_EXISTS", `#${number}은 이미 매핑된 Issue입니다.`, 409);
+        }
+        if (!findItem(projectId, "issue", number)) {
+          throw new MockApiError("GITHUB_ITEM_NOT_FOUND", `#${number} Issue를 찾을 수 없습니다.`, 404);
+        }
+      }
+      let createdTaskCount = 0;
+      let createdLinkCount = 0;
+      const save = (nodes: RepositoryTaskDraftNode[], parentId: string | null): AppliedDraftNode[] =>
+        nodes.map((node) => {
+          const task = db.tasks.create(projectId, { title: node.title, parentId });
+          createdTaskCount += 1;
+          node.issueNumbers.forEach((githubItemNumber) => {
+            db.github.createLink(projectId, { taskId: task.id, itemType: "issue", githubItemNumber });
+            createdLinkCount += 1;
+          });
+          return {
+            id: task.id,
+            title: task.title,
+            issueNumbers: [...node.issueNumbers],
+            children: save(node.children, task.id),
+          };
+        });
+      const saved = save(tasks, null);
+      return { createdTaskCount, createdLinkCount, tasks: saved };
+    },
     /** 매핑 자동 추천 목록. 그 사이 같은 PR이 매핑됐으면 넣지 않는다. */
     listSuggestions(projectId: string): LinkSuggestion[] {
       return ensure(suggestionsByProject, projectId)
@@ -690,6 +836,7 @@ export function resetDb() {
   repositories = clone(mockRepositories);
   issuesByProject.clear();
   issuesByProject.set("1", clone(mockIssues));
+  issuesByProject.set("4", clone(mockDocsSiteIssues));
   pullsByProject.clear();
   pullsByProject.set("1", clone(mockPulls));
   linksByProject.clear();

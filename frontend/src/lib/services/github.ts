@@ -2,10 +2,13 @@ import { apiDelete, apiGet, apiPatch, apiPost, apiPut, withQuery } from "@/lib/a
 import type {
   GithubItem,
   GithubItemState,
+  AppliedRepositoryTaskDraft,
   GithubItemType,
   LinkSuggestion,
   Repository,
   RepositoryConnection,
+  RepositoryTaskDraft,
+  RepositoryTaskDraftNode,
   TaskGithubLink,
 } from "@/lib/domains/github";
 import type { ProjectFields } from "@/lib/services/project";
@@ -123,6 +126,30 @@ export const githubApi = {
    */
   createIssueFromTask(taskId: string, input: Partial<IssueDraft>) {
     return apiPost<CreatedIssue>(`/api/tasks/${taskId}/github-issues`, input);
+  },
+
+  /**
+   * 저장소 기반 Task Tree 초안(팀원 B 10주차, **협의 전 초안** — docs/api/api-github.md).
+   * README와 열린 Issue를 AI가 읽어 초안을 준다. DB에 저장하지 않지만 AI 호출 횟수를 하나 쓴다
+   * (AI Task 생성과 같은 한도). README도 열린 Issue도 없으면 400 VALIDATION_ERROR.
+   */
+  createRepositoryTaskDraft(projectId: string) {
+    return apiPost<RepositoryTaskDraft>(`/api/projects/${projectId}/repository-task-drafts`);
+  },
+
+  /**
+   * 사용자가 고친 초안을 Task 트리와 Issue 매핑으로 한 번에 저장한다(협의 전 초안, 201).
+   * Task가 있는 프로젝트는 409 TASK_TREE_NOT_EMPTY(재전송도 같음), 연결 저장소가 바뀌었으면
+   * 409 REPOSITORY_MISMATCH. 하나라도 실패하면 아무것도 저장되지 않는다.
+   */
+  applyRepositoryTaskDraft(
+    projectId: string,
+    input: { repositoryFullName: string; tasks: RepositoryTaskDraftNode[] }
+  ) {
+    return apiPost<AppliedRepositoryTaskDraft>(
+      `/api/projects/${projectId}/repository-task-drafts/apply`,
+      input
+    );
   },
 
   /**

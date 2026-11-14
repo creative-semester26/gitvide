@@ -5,9 +5,11 @@ import { resetDb } from "@/mocks/db";
 import type { ApiResponse } from "@/lib/api";
 import type { FlatTask, Task, TaskStatusUpdateResult } from "@/lib/domains/task";
 import type {
+  AppliedRepositoryTaskDraft,
   GithubItem,
   Repository,
   RepositoryConnection,
+  RepositoryTaskDraft,
   TaskGithubLink,
 } from "@/lib/domains/github";
 import type { Project } from "@/lib/domains/project";
@@ -617,7 +619,7 @@ describe("역할별 권한 (팀원 A 권한 표)", () => {
       "/api/projects"
     );
     if (!body.success) throw new Error("실패 응답");
-    expect(body.data.map((p) => p.myRole)).toEqual(["OWNER", "ADMIN", "MEMBER"]);
+    expect(body.data.map((p) => p.myRole)).toEqual(["OWNER", "ADMIN", "MEMBER", "OWNER"]);
   });
 });
 
@@ -869,5 +871,127 @@ describe("매핑 자동 추천 (팀원 D 제안 계약, 서버 미구현)", () =
     expect(again.status).toBe(404);
     if (again.body.success) throw new Error("성공하면 안 됨");
     expect(again.body.errorCode).toBe("NOT_FOUND");
+  });
+});
+
+describe("repository-task-drafts (팀원 B 10주차, 협의 전 초안)", () => {
+  const DRAFT = "/api/projects/4/repository-task-drafts";
+  const APPLY = `${DRAFT}/apply`;
+  const tree = [
+    {
+      title: " 문서 구조 정리 ",
+      issueNumbers: [3],
+      children: [{ title: "검색 기능", issueNumbers: [5], children: [] }],
+    },
+    { title: "배포 자동화", issueNumbers: [], children: [] },
+  ];
+  const applyBody = { repositoryFullName: "creative-semester26/docs-site", tasks: tree };
+
+  it("연결 저장소의 README·열린 Issue로 만든 초안을 저장 없이 돌려준다", async () => {
+    const { status, body } = await call<RepositoryTaskDraft>(DRAFT, json("POST", {}));
+
+    expect(status).toBe(200);
+    if (!body.success) throw new Error("실패 응답");
+    expect(body.data.repositoryFullName).toBe("creative-semester26/docs-site");
+    expect(body.data.tasks.length).toBeGreaterThan(0);
+    const numbers = new Set(body.data.issues.map((issue) => issue.number));
+    const walk = (nodes: RepositoryTaskDraft["tasks"]): number[] =>
+      nodes.flatMap((n) => [...n.issueNumbers, ...walk(n.children)]);
+    walk(body.data.tasks).forEach((n) => expect(numbers.has(n)).toBe(true));
+    expect(body.data.issues.some((issue) => !issue.mapped)).toBe(true);
+    expect(await listTasks("4")).toHaveLength(0);
+  });
+
+  it("Task가 있는 프로젝트도 초안은 만들 수 있다", async () => {
+    const { status } = await call(
+      "/api/projects/1/repository-task-drafts",
+      json("POST", {})
+    );
+    expect(status).toBe(200);
+  });
+
+  it("저장소가 없으면 404 NOT_FOUND", async () => {
+    const { status, body } = await call(
+      "/api/projects/2/repository-task-drafts",
+      json("POST", {})
+    );
+    expect(status).toBe(404);
+    expect(!body.success && body.errorCode).toBe("NOT_FOUND");
+  });
+
+  it("고친 트리를 Task와 Issue 매핑으로 저장하고, 다시 보내면 409 TASK_TREE_NOT_EMPTY", async () => {
+    const { status, body } = await call<AppliedRepositoryTaskDraft>(
+      APPLY,
+      json("POST", applyBody)
+    );
+
+    expect(status).toBe(201);
+    if (!body.success) throw new Error("실패 응답");
+    expect(body.data.createdTaskCount).toBe(3);
+    expect(body.data.createdLinkCount).toBe(2);
+    expect(body.data.tasks[0].title).toBe("문서 구조 정리");
+    expect(body.data.tasks[0].id).toBeTruthy();
+    expect(await listTasks("4")).toHaveLength(3);
+    const links = await call<TaskGithubLink[]>("/api/projects/4/github-links");
+    if (!links.body.success) throw new Error("실패 응답");
+    expect(links.body.data.map((l) => l.githubItemNumber).sort()).toEqual([3, 5]);
+    expect(links.body.data[0].githubState).toBe("OPEN");
+
+    const again = await call(APPLY, json("POST", applyBody));
+    expect(again.status).toBe(409);
+    expect(!again.body.success && again.body.errorCode).toBe("TASK_TREE_NOT_EMPTY");
+  });
+
+  it("연결 저장소와 다르면 409 REPOSITORY_MISMATCH", async () => {
+    const { status, body } = await call(
+      APPLY,
+      json("POST", { ...applyBody, repositoryFullName: "other/repo" })
+    );
+    expect(status).toBe(409);
+    expect(!body.success && body.errorCode).toBe("REPOSITORY_MISMATCH");
+  });
+
+  it("저장소 이름은 대소문자를 구분하지 않는다", async () => {
+    const { status } = await call(
+      APPLY,
+      json("POST", { ...applyBody, repositoryFullName: "Creative-Semester26/Docs-Site" })
+    );
+    expect(status).toBe(201);
+  });
+
+  it.each([
+    ["빈 트리", { tasks: [] }, "VALIDATION_ERROR"],
+    ["공백 제목", { tasks: [{ title: "  ", issueNumbers: [], children: [] }] }, "VALIDATION_ERROR"],
+    [
+      "201자 제목",
+      { tasks: [{ title: "a".repeat(201), issueNumbers: [], children: [] }] },
+      "VALIDATION_ERROR",
+    ],
+    [
+      "같은 Issue 두 번",
+      {
+        tasks: [
+          { title: "a", issueNumbers: [3], children: [] },
+          { title: "b", issueNumbers: [3], children: [] },
+        ],
+      },
+      "VALIDATION_ERROR",
+    ],
+  ])("%s는 400 %s", async (_label, patch, code) => {
+    const { status, body } = await call(APPLY, json("POST", { ...applyBody, ...patch }));
+    expect(status).toBe(400);
+    expect(!body.success && body.errorCode).toBe(code);
+    expect(await listTasks("4")).toHaveLength(0);
+  });
+
+  it("6단계는 400 TASK_TREE_TOO_DEEP", async () => {
+    type Node = { title: string; issueNumbers: number[]; children: Node[] };
+    let node: Node = { title: "6", issueNumbers: [], children: [] };
+    for (let depth = 5; depth >= 1; depth--) {
+      node = { title: String(depth), issueNumbers: [], children: [node] };
+    }
+    const { status, body } = await call(APPLY, json("POST", { ...applyBody, tasks: [node] }));
+    expect(status).toBe(400);
+    expect(!body.success && body.errorCode).toBe("TASK_TREE_TOO_DEEP");
   });
 });
