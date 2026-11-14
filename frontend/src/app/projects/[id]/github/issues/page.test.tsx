@@ -146,3 +146,29 @@ describe("Task로 Issue 만들기 진입점", () => {
     await waitFor(() => expect(listIssues).toHaveBeenCalledTimes(2));
   });
 });
+
+describe("Issue/PR 화면 점검(11회차 D)", () => {
+  it("목록 조회가 실패하면 '없어요' 대신 실패 안내와 다시 시도를 보여 준다", async () => {
+    mockLoad("o/r");
+    const listIssues = vi
+      .spyOn(githubApi, "listIssues")
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockResolvedValue([issue]);
+    renderPage();
+
+    expect(await screen.findByText("Issue/PR 목록을 불러오지 못했어요")).toBeInTheDocument();
+    expect(screen.queryByText("아직 Issue나 PR이 없어요")).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: /다시 시도/ }));
+    expect(await screen.findByText("로그인 버그")).toBeInTheDocument();
+    expect(listIssues).toHaveBeenCalledTimes(2);
+  });
+
+  it("카드마다 매핑 선택 상자의 이름에 Issue/PR 번호와 제목이 들어간다", async () => {
+    mockLoad("o/r");
+    renderPage();
+    expect(
+      await screen.findByRole("combobox", { name: "#5 로그인 버그에 연결할 Task" })
+    ).toBeInTheDocument();
+  });
+});

@@ -2,7 +2,7 @@
 
 import { use, useEffect, useState } from "react";
 import { toast } from "sonner";
-import { ExternalLink, Inbox } from "lucide-react";
+import { AlertCircle, ExternalLink, Inbox, RotateCw } from "lucide-react";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -59,6 +59,13 @@ export default function GithubIssuesPage({
   const [linksAvailable, setLinksAvailable] = useState(true);
   // Issue를 만든 뒤 목록·매핑을 다시 불러오려고 값을 바꾼다.
   const [reloadKey, setReloadKey] = useState(0);
+  const [loadError, setLoadError] = useState<string | null>(null);
+
+  function retryLoad() {
+    setLoadError(null);
+    setItems(null);
+    setReloadKey((n) => n + 1);
+  }
 
   useEffect(() => {
     let cancelled = false;
@@ -92,8 +99,8 @@ export default function GithubIssuesPage({
       })
       .catch((err) => {
         if (cancelled) return;
-        toast.error(describeApiError(err, "Issue/PR 목록을 불러오지 못했어요"));
-        setItems([]);
+        // 빈 목록으로 두면 "아직 Issue나 PR이 없어요"로 잘못 안내하므로 실패를 따로 보여 준다.
+        setLoadError(describeApiError(err, "잠시 후 다시 시도해 주세요"));
       });
     return () => {
       cancelled = true;
@@ -173,7 +180,23 @@ export default function GithubIssuesPage({
       </Tabs>
 
       <div className="space-y-3">
-        {items === null &&
+        {loadError && (
+          <EmptyState
+            icon={AlertCircle}
+            size="compact"
+            title="Issue/PR 목록을 불러오지 못했어요"
+            description={loadError}
+            action={
+              <Button variant="outline" onClick={retryLoad} className="gap-2 border-border">
+                <RotateCw aria-hidden className="h-4 w-4" />
+                다시 시도
+              </Button>
+            }
+          />
+        )}
+
+        {!loadError &&
+          items === null &&
           Array.from({ length: 4 }).map((_, i) => (
             <Skeleton key={i} className="h-24 w-full" />
           ))}
@@ -273,7 +296,7 @@ export default function GithubIssuesPage({
                       href={item.htmlUrl}
                       target="_blank"
                       rel="noreferrer"
-                      className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
+                      className="flex min-h-6 items-center gap-1 rounded-sm text-xs text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
                     >
                       <ExternalLink className="h-3 w-3" />
                       GitHub
@@ -288,7 +311,11 @@ export default function GithubIssuesPage({
                     handleMap(item, value || null)
                   }
                 >
-                  <SelectTrigger className="w-full sm:w-48">
+                  <SelectTrigger
+                    className="w-full sm:w-48"
+                    // 카드마다 같은 "Task 매핑" 버튼이 여러 개라, 스크린리더에서 어느 항목인지 알 수 있게 한다.
+                    aria-label={`#${item.number} ${item.title}에 연결할 Task`}
+                  >
                     <SelectValue placeholder={mappingPlaceholder}>
                       {(value: string) =>
                         linksAvailable

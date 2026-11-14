@@ -4,6 +4,8 @@ import { use, useEffect, useState } from "react";
 import { toast } from "sonner";
 import Link from "next/link";
 import {
+  AlertCircle,
+  RotateCw,
   Search,
   SearchX,
   Check,
@@ -40,6 +42,9 @@ export default function GithubConnectPage({
   const [connectedName, setConnectedName] = useState<string | null>(null);
   const [myRole, setMyRole] = useState<MemberRole | null>(null);
   const [pending, setPending] = useState(false);
+  // 조회 실패를 빈 목록("불러올 Repository가 없어요")과 구분해 보여 주고 다시 시도하게 한다.
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const sessionUser = useSessionUser();
   const userName = sessionUser?.name ?? "사용자";
   // 고정 문구 대신 /users/me의 githubConnected로 실제 연동 여부를 보여준다.
@@ -63,13 +68,18 @@ export default function GithubConnectPage({
       })
       .catch((err) => {
         if (cancelled) return;
-        toast.error(describeApiError(err, "Repository 목록을 불러오지 못했어요"));
-        setRepositories([]);
+        setLoadError(describeApiError(err, "잠시 후 다시 시도해 주세요"));
       });
     return () => {
       cancelled = true;
     };
-  }, [id]);
+  }, [id, loadAttempt]);
+
+  function retryLoad() {
+    setLoadError(null);
+    setRepositories(null);
+    setLoadAttempt((n) => n + 1);
+  }
 
   const canManage = myRole !== null && permissions.canManageRepository(myRole);
   const filtered = (repositories ?? []).filter((repo) =>
@@ -147,8 +157,13 @@ export default function GithubConnectPage({
 
       {myRole !== null && canManage && (
         <div className="relative mb-4">
-          <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+          <Search
+            aria-hidden
+            className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
+          />
           <Input
+            type="search"
+            aria-label="Repository 검색"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Repository 검색"
@@ -158,7 +173,22 @@ export default function GithubConnectPage({
       )}
 
       <div className="space-y-3">
-        {repositories === null &&
+        {loadError && (
+          <EmptyState
+            icon={AlertCircle}
+            size="compact"
+            title="Repository 목록을 불러오지 못했어요"
+            description={loadError}
+            action={
+              <Button variant="outline" onClick={retryLoad} className="gap-2 border-border">
+                <RotateCw aria-hidden className="h-4 w-4" />
+                다시 시도
+              </Button>
+            }
+          />
+        )}
+        {!loadError &&
+          repositories === null &&
           Array.from({ length: 3 }).map((_, i) => (
             <Card key={i} className="border-border bg-card">
               <CardContent className="flex items-center justify-between gap-4 pt-6">
@@ -218,7 +248,7 @@ export default function GithubConnectPage({
                       href={repo.htmlUrl}
                       target="_blank"
                       rel="noreferrer"
-                      className="flex items-center gap-1 hover:text-foreground"
+                      className="flex min-h-6 items-center gap-1 rounded-sm hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
                     >
                       <ExternalLink className="h-3 w-3" />
                       GitHub에서 보기
