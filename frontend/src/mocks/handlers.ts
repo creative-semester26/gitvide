@@ -470,6 +470,28 @@ export const handlers = [
     });
   }),
 
+  // 매핑 자동 추천(팀원 D 제안 계약, 서버 미구현: docs/handoff/2026-11-link-suggestions-proposal.md).
+  http.get("*/api/projects/:id/link-suggestions", ({ params }) => {
+    const projectId = params.id as string;
+    return handle(() => {
+      requireRole(projectId);
+      return ok(db.github.listSuggestions(projectId));
+    });
+  }),
+
+  http.post("*/api/projects/:id/link-suggestions/:sid/:action", ({ params }) => {
+    const projectId = params.id as string;
+    const action = params.action as string;
+    if (action !== "accept" && action !== "dismiss") return fail("NOT_FOUND", "없는 경로입니다.", 404);
+    return handle(() => {
+      requireRole(projectId);
+      const link = db.github.resolveSuggestion(projectId, params.sid as string, action);
+      return action === "accept"
+        ? ok(link, "추천한 PR을 Task에 연결했어요", 201)
+        : ok(null, "추천을 무시했어요");
+    });
+  }),
+
   // 프로젝트 전체 매핑 조회. 삭제된 Task의 매핑(taskId: null)도 포함한다.
   http.get("*/api/projects/:id/github-links", ({ params }) => {
     return ok(db.github.listLinks(params.id as string));

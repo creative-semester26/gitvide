@@ -3,6 +3,7 @@ import type {
   GithubItem,
   GithubItemState,
   GithubItemType,
+  LinkSuggestion,
   Repository,
   RepositoryConnection,
   TaskGithubLink,
@@ -122,6 +123,26 @@ export const githubApi = {
    */
   createIssueFromTask(taskId: string, input: Partial<IssueDraft>) {
     return apiPost<CreatedIssue>(`/api/tasks/${taskId}/github-issues`, input);
+  },
+
+  /**
+   * 매핑 자동 추천 목록. **제안 계약(서버 미구현)** — docs/handoff/2026-11-link-suggestions-proposal.md.
+   * 실제 서버에 API가 없으면 404이므로 화면은 카드를 숨긴다.
+   */
+  listLinkSuggestions(projectId: string) {
+    return apiGet<LinkSuggestion[]>(`/api/projects/${projectId}/link-suggestions`);
+  },
+
+  /** 추천 수락: 매핑을 만든다. 그 사이 같은 PR이 매핑됐으면 409 LINK_ALREADY_EXISTS. (제안 계약) */
+  acceptLinkSuggestion(projectId: string, suggestionId: string) {
+    return apiPost<TaskGithubLink>(
+      `/api/projects/${projectId}/link-suggestions/${suggestionId}/accept`
+    );
+  },
+
+  /** 추천 무시: 같은 PR·Task 조합은 다시 추천하지 않는다. (제안 계약) */
+  dismissLinkSuggestion(projectId: string, suggestionId: string) {
+    return apiPost<null>(`/api/projects/${projectId}/link-suggestions/${suggestionId}/dismiss`);
   },
 
   /** 매핑 해제. GitHub의 Issue/PR은 바뀌지 않는다. 이미 해제됐으면 404 LINK_NOT_FOUND. */

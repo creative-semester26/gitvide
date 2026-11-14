@@ -79,6 +79,7 @@ function mockLoad(repositoryFullName: string | null) {
   const listIssues = vi.spyOn(githubApi, "listIssues").mockResolvedValue([issue]);
   vi.spyOn(githubApi, "listPulls").mockResolvedValue([]);
   vi.spyOn(githubApi, "listProjectLinks").mockResolvedValue([link]);
+  vi.spyOn(githubApi, "listLinkSuggestions").mockResolvedValue([]);
   return { listIssues };
 }
 

@@ -84,6 +84,33 @@ export type TaskGithubLink = {
   lastSyncedAt: string | null;
 };
 
+/**
+ * 매핑 자동 추천 한 건(팀원 D 제안 계약, 서버 미구현 — docs/handoff/2026-11-link-suggestions-proposal.md).
+ * PR 본문 `Task: <id>`·브랜치 `task/<id>-…`로 찾은 PR을 바로 매핑하지 않고 팀원이 확인하게 한다.
+ */
+export type LinkSuggestion = {
+  id: string;
+  itemType: "pr";
+  githubItemNumber: number;
+  title: string;
+  htmlUrl: string;
+  /** PR 작성자 GitHub 로그인 */
+  author: string;
+  /** GitHub author_association 그대로. OWNER·MEMBER·COLLABORATOR가 아니면 외부 기여자로 본다. */
+  authorAssociation: string;
+  /** 포크 저장소에서 연 PR인지 */
+  headRepoIsFork: boolean;
+  branch: string;
+  githubState: GithubItemState;
+  taskId: string;
+  taskTitle: string;
+  /** BODY: PR 본문 표기, BRANCH: 브랜치 이름 */
+  reason: "BODY" | "BRANCH";
+};
+
+/** 팀 안쪽 작성자로 보는 author_association 값 */
+export const TRUSTED_AUTHOR_ASSOCIATIONS = ["OWNER", "MEMBER", "COLLABORATOR"];
+
 /** 목록 화면에서 Issue/PR 한 건을 식별하는 key. */
 export function githubItemKey(item: {
   itemType: GithubItemType;

@@ -799,3 +799,75 @@ describe("Task에서 GitHub Issue 만들기 (팀원 A 10회차 계약)", () => {
     expect(body.errorCode).toBe("NOT_FOUND");
   });
 });
+
+describe("매핑 자동 추천 (팀원 D 제안 계약, 서버 미구현)", () => {
+  type Suggestion = {
+    id: string;
+    githubItemNumber: number;
+    authorAssociation: string;
+    headRepoIsFork: boolean;
+    reason: "BODY" | "BRANCH";
+    taskId: string;
+  };
+
+  async function list() {
+    const { body } = await call<Suggestion[]>("/api/projects/1/link-suggestions");
+    if (!body.success) throw new Error("실패 응답");
+    return body.data;
+  }
+
+  it("추천 2건을 주고, 외부 기여자의 포크 PR을 구분한다", async () => {
+    const data = await list();
+    expect(data).toHaveLength(2);
+    const outside = data.find((s) => s.authorAssociation === "NONE")!;
+    expect(outside.headRepoIsFork).toBe(true);
+    expect(outside.reason).toBe("BODY");
+  });
+
+  it("수락하면 매핑을 만들고 추천 목록에서 뺀다", async () => {
+    const [first] = await list();
+    const { status, body } = await call<TaskGithubLink>(
+      `/api/projects/1/link-suggestions/${first.id}/accept`,
+      { method: "POST" }
+    );
+    expect(status).toBe(201);
+    if (!body.success) throw new Error("실패 응답");
+    expect(body.data.taskId).toBe(first.taskId);
+    expect(body.data.itemType).toBe("pr");
+    expect(body.data.githubItemNumber).toBe(first.githubItemNumber);
+
+    expect((await list()).map((s) => s.id)).not.toContain(first.id);
+    const links = await call<TaskGithubLink[]>("/api/projects/1/github-links");
+    if (!links.body.success) throw new Error("실패 응답");
+    expect(links.body.data.some((l) => l.id === body.data.id)).toBe(true);
+  });
+
+  it("그 사이 같은 PR이 수동으로 매핑됐으면 LINK_ALREADY_EXISTS이고 추천은 빠진다", async () => {
+    const outside = (await list()).find((s) => s.githubItemNumber === 27)!;
+    await call("/api/tasks/t2-2/github-links", json("POST", { itemType: "pr", githubItemNumber: 27 }));
+
+    const { status, body } = await call(`/api/projects/1/link-suggestions/${outside.id}/accept`, {
+      method: "POST",
+    });
+    expect(status).toBe(409);
+    if (body.success) throw new Error("성공하면 안 됨");
+    expect(body.errorCode).toBe("LINK_ALREADY_EXISTS");
+    expect((await list()).map((s) => s.id)).not.toContain(outside.id);
+  });
+
+  it("무시하면 목록에서 빠지고, 없는 추천은 NOT_FOUND다", async () => {
+    const [first] = await list();
+    const dismissed = await call(`/api/projects/1/link-suggestions/${first.id}/dismiss`, {
+      method: "POST",
+    });
+    expect(dismissed.status).toBe(200);
+    expect((await list()).map((s) => s.id)).not.toContain(first.id);
+
+    const again = await call(`/api/projects/1/link-suggestions/${first.id}/dismiss`, {
+      method: "POST",
+    });
+    expect(again.status).toBe(404);
+    if (again.body.success) throw new Error("성공하면 안 됨");
+    expect(again.body.errorCode).toBe("NOT_FOUND");
+  });
+});

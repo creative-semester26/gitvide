@@ -17,6 +17,7 @@ import {
   mockTaskGithubLinks,
   type GithubItem,
   type GithubItemType,
+  type LinkSuggestion,
   type MockGithubItem,
   type Repository,
   type TaskGithubLink,
@@ -66,6 +67,51 @@ const pullsByProject = new Map<string, MockGithubItem[]>([["1", clone(mockPulls)
 const linksByProject = new Map<string, TaskGithubLink[]>([
   ["1", clone(mockTaskGithubLinks)],
 ]);
+
+/**
+ * 매핑 자동 추천 목업(팀원 D 제안 계약, docs/handoff/2026-11-link-suggestions-proposal.md).
+ * PR #38은 팀원이 브랜치 이름으로 표기한 새 PR이라 기존 PR 목록에는 없고, 수락하면 목록에 넣는다.
+ * PR #27은 외부 기여자가 포크에서 본문으로 표기한 뒤 닫은 PR(보안 검토가 짚은 경우)이다.
+ */
+const mockLinkSuggestions: { suggestion: LinkSuggestion; pull: MockGithubItem }[] = [
+  {
+    suggestion: {
+      id: "ls1",
+      itemType: "pr",
+      githubItemNumber: 38,
+      title: "Issue/PR 매핑 추천 카드",
+      htmlUrl: "https://github.com/creative-semester26/front/pull/38",
+      author: "yujin-choi",
+      authorAssociation: "MEMBER",
+      headRepoIsFork: false,
+      branch: "task/t4-2-mapping-suggestions",
+      githubState: "OPEN",
+      taskId: "t4-2",
+      taskTitle: "Issue/PR 매핑 UI",
+      reason: "BRANCH",
+    },
+    pull: { number: 38, title: "Issue/PR 매핑 추천 카드", state: "OPEN", assignees: [] },
+  },
+  {
+    suggestion: {
+      id: "ls2",
+      itemType: "pr",
+      githubItemNumber: 27,
+      title: "README 오타 수정",
+      htmlUrl: "https://github.com/creative-semester26/front/pull/27",
+      author: "outside-contributor",
+      authorAssociation: "NONE",
+      headRepoIsFork: true,
+      branch: "patch-1",
+      githubState: "CLOSED",
+      taskId: "t2-3",
+      taskTitle: "Issue/PR 상태 기반 진행률 계산",
+      reason: "BODY",
+    },
+    pull: { number: 27, title: "README 오타 수정", state: "CLOSED", assignees: [] },
+  },
+];
+const suggestionsByProject = new Map([["1", clone(mockLinkSuggestions)]]);
 
 function ensureProjectTasks(projectId: string): FlatTask[] {
   if (!tasksByProject.has(projectId)) tasksByProject.set(projectId, []);
@@ -568,6 +614,37 @@ export const db = {
       const link = db.github.createLink(projectId, { taskId, itemType: "issue", githubItemNumber: number });
       return { issue: toServerItem(projectId, "issue", item), link };
     },
+    /** 매핑 자동 추천 목록. 그 사이 같은 PR이 매핑됐으면 넣지 않는다. */
+    listSuggestions(projectId: string): LinkSuggestion[] {
+      return ensure(suggestionsByProject, projectId)
+        .filter(({ suggestion }) => !db.github.findLink(projectId, "pr", suggestion.githubItemNumber))
+        .map(({ suggestion }) => suggestion);
+    },
+    /**
+     * 추천 처리. accept면 매핑을 만들고, 이미 같은 PR이 매핑돼 있으면 409를 던진다.
+     * 어느 쪽이든 추천은 목록에서 빠진다. 없는 추천이면 404.
+     */
+    resolveSuggestion(
+      projectId: string,
+      suggestionId: string,
+      action: "accept" | "dismiss"
+    ): TaskGithubLink | null {
+      const list = ensure(suggestionsByProject, projectId);
+      const index = list.findIndex(({ suggestion }) => suggestion.id === suggestionId);
+      if (index === -1) throw new MockApiError("NOT_FOUND", "추천을 찾을 수 없습니다.", 404);
+      const [{ suggestion, pull }] = list.splice(index, 1);
+      if (action === "dismiss") return null;
+      if (db.github.findLink(projectId, "pr", suggestion.githubItemNumber)) {
+        throw new MockApiError("LINK_ALREADY_EXISTS", "이미 매핑된 PR이에요", 409);
+      }
+      const pulls = ensure(pullsByProject, projectId);
+      if (!pulls.some((p) => p.number === pull.number)) pulls.unshift(clone(pull));
+      return db.github.createLink(projectId, {
+        taskId: suggestion.taskId,
+        itemType: "pr",
+        githubItemNumber: suggestion.githubItemNumber,
+      });
+    },
     removeLink(projectId: string, linkId: string): boolean {
       const links = ensure(linksByProject, projectId);
       const index = links.findIndex((link) => link.id === linkId);
@@ -617,4 +694,6 @@ export function resetDb() {
   pullsByProject.set("1", clone(mockPulls));
   linksByProject.clear();
   linksByProject.set("1", clone(mockTaskGithubLinks));
+  suggestionsByProject.clear();
+  suggestionsByProject.set("1", clone(mockLinkSuggestions));
 }

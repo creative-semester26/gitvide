@@ -16,6 +16,7 @@ import {
 } from "@/components/ui/select";
 import { AvatarFallbackCircle } from "@/components/avatar-fallback-circle";
 import { CreateIssueEntry } from "@/components/create-issue-entry";
+import { LinkSuggestionsCard } from "@/components/link-suggestions-card";
 import { GithubStatusBadge } from "@/components/status-badge";
 import { EmptyState } from "@/components/empty-state";
 import { RepoNotLinkedState } from "@/components/repo-not-linked-state";
@@ -164,6 +165,11 @@ export default function GithubIssuesPage({
           />
         )}
       </div>
+
+      {/* 추천은 상태 필터와 상관없으므로 필터 위에 둔다. */}
+      {items !== null && repoLinked && !loadError && (
+        <LinkSuggestionsCard projectId={id} onLinked={() => setReloadKey((n) => n + 1)} />
+      )}
 
       <Tabs value={filter} onValueChange={(v) => setFilter(v as typeof filter)} className="mb-6">
         <TabsList className="bg-secondary">
