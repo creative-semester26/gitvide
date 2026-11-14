@@ -614,6 +614,16 @@ describe("역할별 권한 (팀원 A 권한 표)", () => {
     expect(body.data).not.toHaveProperty("memberCount");
   });
 
+  it("상세·목록 응답의 taskCount는 실제 Task 수다(서버 _count.tasks)", async () => {
+    const one = await call<Project>("/api/projects/1");
+    const four = await call<Project>("/api/projects/4");
+    const list = await call<Project[]>("/api/projects");
+    if (!one.body.success || !four.body.success || !list.body.success) throw new Error("실패 응답");
+    expect(one.body.data.taskCount).toBe((await listTasks("1")).length);
+    expect(four.body.data.taskCount).toBe(0);
+    expect(list.body.data.find((p) => p.id === "4")?.taskCount).toBe(0);
+  });
+
   it("목록 응답에는 내 역할과 멤버 수가 있다", async () => {
     const { body } = await call<Array<{ id: string; myRole: string; memberCount: number }>>(
       "/api/projects"

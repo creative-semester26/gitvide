@@ -365,11 +365,13 @@ function issueNumbersOf(nodes: RepositoryTaskDraftNode[]): number[] {
 
 export const db = {
   projects: {
+    // 서버처럼 taskCount는 저장하지 않고 조회할 때 Task 수로 붙인다(projects.service의 _count.tasks).
     list(): Project[] {
-      return projects;
+      return projects.map((p) => ({ ...p, taskCount: ensureProjectTasks(p.id).length }));
     },
     get(id: string): Project | undefined {
-      return projects.find((p) => p.id === id);
+      const project = projects.find((p) => p.id === id);
+      return project && { ...project, taskCount: ensureProjectTasks(id).length };
     },
     create(input: { name: string; description: string }): Project {
       const createdAt = now();
