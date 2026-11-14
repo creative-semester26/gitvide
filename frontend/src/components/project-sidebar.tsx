@@ -166,7 +166,7 @@ export function ProjectShell({
             <nav aria-label="현재 위치" className="flex min-w-0 items-center gap-1.5 text-sm">
               <Link
                 href="/projects"
-                className="hidden shrink-0 text-muted-foreground hover:text-foreground sm:inline"
+                className="hidden shrink-0 rounded-sm py-0.5 text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:inline"
               >
                 내 프로젝트
               </Link>
