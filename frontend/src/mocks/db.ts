@@ -48,6 +48,9 @@ function clone<T>(value: T): T {
 
 let projects: Project[] = clone(mockProjects);
 
+// Discord 웹훅 주소는 서버처럼 비밀 값이라 프로젝트 객체(응답) 밖에 둔다. 프로젝트에는 설정 여부만 남긴다.
+const webhookByProject = new Map<string, string>();
+
 // task는 프로젝트마다 독립적이어야 하지만, 현재 화면은 전부 프로젝트 "1"(GitVide) 기준
 // mock만 가지고 있다. 그 외 프로젝트 id로 접근하면 빈 배열로 시작한다.
 const tasksByProject = new Map<string, FlatTask[]>([["1", clone(mockFlatTasks)]]);
@@ -282,12 +285,24 @@ export const db = {
     },
     update(
       id: string,
-      patch: Partial<Pick<Project, "name" | "description" | "repositoryFullName">>
+      patch: Partial<Pick<Project, "name" | "description" | "repositoryFullName" | "dueDate">>
     ): Project | undefined {
       const project = projects.find((p) => p.id === id);
       if (!project) return undefined;
       Object.assign(project, patch, { updatedAt: now() });
       return project;
+    },
+    /** 웹훅 주소를 저장하거나(null이면) 지우고, 프로젝트에는 설정 여부만 반영한다. */
+    setDiscordWebhook(id: string, url: string | null) {
+      const project = projects.find((p) => p.id === id);
+      if (!project) return;
+      if (url) webhookByProject.set(id, url);
+      else webhookByProject.delete(id);
+      project.discordWebhookConfigured = url !== null;
+      project.updatedAt = now();
+    },
+    hasDiscordWebhook(id: string): boolean {
+      return webhookByProject.has(id);
     },
     /** 프로젝트와 그에 딸린 Task·GitHub 연동 데이터를 함께 지운다. */
     remove(id: string): boolean {
@@ -557,6 +572,7 @@ export const db = {
 
 export function resetDb() {
   projects = clone(mockProjects);
+  webhookByProject.clear();
   tasksByProject.clear();
   tasksByProject.set("1", clone(mockFlatTasks));
   repositories = clone(mockRepositories);

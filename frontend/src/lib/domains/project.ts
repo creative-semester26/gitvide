@@ -28,6 +28,16 @@ export type Project = {
    * 진행률은 팀원 B의 진행률 API(7주차)로 받을 예정이라 값이 없으면 화면이 표시를 생략한다.
    */
   progress?: number;
+  /**
+   * 아래 세 필드는 서버 공통 응답 필드(docs/api/api-projects.md, 9·11회차)다. 서버는 항상 주지만,
+   * 이 필드가 생기기 전에 만든 화면·테스트 데이터를 그대로 쓰려고 선택 필드로 둔다.
+   */
+  /** 마감일 `YYYY-MM-DD`. 없으면 null */
+  dueDate?: string | null;
+  /** Discord 일일 요약 웹훅이 설정돼 있는지. 웹훅 주소 자체는 비밀 값이라 응답에 없다. */
+  discordWebhookConfigured?: boolean;
+  /** 마지막 GitHub 동기화 성공 시각(ISO 8601). 한 번도 안 했으면 null */
+  lastSyncedAt?: string | null;
 };
 
 function mockProject(
@@ -50,6 +60,9 @@ function mockProject(
     myRole,
     memberCount,
     progress,
+    dueDate: null,
+    discordWebhookConfigured: false,
+    lastSyncedAt: null,
   };
 }
 
@@ -69,6 +82,7 @@ export const mockProjects: Project[] = [
       calcProgress(mockTaskTree)
     ),
     repositoryFullName: "creative-semester26/front",
+    dueDate: "2026-12-21",
   },
   mockProject(
     "2",

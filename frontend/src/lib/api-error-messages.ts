@@ -4,6 +4,7 @@ import { ApiError } from "@/lib/api";
  * 백엔드 ErrorCode(src/common/constants/error-code.ts)를 화면 문구로 옮긴다.
  * 4주차에 백엔드 구현 기준으로 코드 목록을 확정했고, 6주차에 팀원 A가 확정한 31개,
  * 8주차에 팀원 B가 매핑 API와 함께 추가한 3개까지 34개(docs/api/error-codes.md)에 맞췄다.
+ * 11회차에 설정 화면용 Discord 코드 2개를 팀원 D가 더했다(나머지 신규 코드는 팀원 C 담당).
  *
  * 여기 없는 코드는 서버가 내려준 message를 그대로 쓴다. VALIDATION_ERROR처럼 서버 문구가
  * 더 구체적인 코드("프로젝트 이름을 입력해 주세요")는 일부러 넣지 않았다.
@@ -28,6 +29,10 @@ export const API_ERROR_MESSAGES: Record<string, string> = {
   PROJECT_OWNER_IMMUTABLE: "프로젝트 소유자의 역할은 바꾸거나 내보낼 수 없어요",
   PROJECT_MEMBER_NOT_FOUND: "프로젝트 멤버를 찾을 수 없어요",
   PROJECT_MEMBER_ALREADY_EXISTS: "이미 프로젝트에 참여 중인 사용자예요",
+  // Discord 일일 요약 (팀원 A 11회차, 설정 화면용으로 팀원 D가 추가)
+  DISCORD_WEBHOOK_NOT_CONFIGURED: "Discord 웹훅 주소를 먼저 저장해 주세요",
+  DISCORD_WEBHOOK_FAILED:
+    "Discord로 보내지 못했어요. 웹훅 주소가 지워졌거나 바뀌었는지 확인해 주세요",
   INVALID_MEMBER_ROLE: "멤버 역할은 관리자 또는 멤버만 지정할 수 있어요",
   // Task (팀원 A 5주차 docs/api/api-tasks.md). AI 생성과 직접 추가·이동 모두 같은 깊이 제한을 쓴다.
   TASK_NOT_FOUND: "Task를 찾을 수 없어요",

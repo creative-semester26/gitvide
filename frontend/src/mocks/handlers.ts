@@ -1,6 +1,7 @@
 import { http } from "msw";
 import { db, MockApiError } from "@/mocks/db";
 import { ok, fail } from "@/mocks/response";
+import { isDiscordWebhookUrl } from "@/lib/discord-webhook";
 import type { GithubItemState, GithubItemType } from "@/lib/domains/github";
 import type { MemberRole } from "@/lib/domains/member";
 import type { Project } from "@/lib/domains/project";
@@ -13,6 +14,14 @@ import type { GeneratedTaskNode, TaskStatus } from "@/lib/domains/task";
  * 명세에 없어 프론트에서 추가로 요청할 엔드포인트는 [요청 예정] 주석으로 표시했다.
  * AI Task 생성은 4주차에 팀원 B 구현(즉시 저장)으로 확정되어 그 계약을 따른다.
  */
+
+/** 서버(팀원 A)처럼 `YYYY-MM-DD`이면서 달력에 있는 날짜만 받는다(2026-02-30 거부). */
+function isCalendarDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const [year, month, day] = value.split("-").map(Number);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
+}
 
 /** 서버(팀원 B)와 같은 저장소 이름 형식 검사: owner/repository, 앞뒤 공백 제거. */
 const REPOSITORY_FULL_NAME = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
@@ -132,13 +141,29 @@ export const handlers = [
       name?: string;
       description?: string;
       repositoryFullName?: string | null;
+      dueDate?: string | null;
+      discordWebhookUrl?: string | null;
     };
     return handle(() => {
       requireRole(projectId, ["OWNER", "ADMIN"]);
       if (body.name !== undefined && !body.name.trim()) {
         return fail("VALIDATION_ERROR", "프로젝트 이름을 입력해주세요");
       }
-      const patch: Partial<Pick<Project, "name" | "description" | "repositoryFullName">> = {};
+      // 마감일·웹훅(11회차, 팀원 A): null 또는 빈 문자열이면 해제. 검사를 모두 마친 뒤에 저장한다.
+      const dueDate = body.dueDate === undefined ? undefined : body.dueDate?.trim() || null;
+      if (dueDate && !isCalendarDate(dueDate)) {
+        return fail("VALIDATION_ERROR", "마감일은 YYYY-MM-DD 형식의 실제 날짜여야 합니다.");
+      }
+      const webhook =
+        body.discordWebhookUrl === undefined ? undefined : body.discordWebhookUrl?.trim() || null;
+      if (webhook && !isDiscordWebhookUrl(webhook)) {
+        return fail("VALIDATION_ERROR", "Discord 웹훅 주소 형식이 아닙니다.");
+      }
+      if (webhook !== undefined) db.projects.setDiscordWebhook(projectId, webhook);
+      const patch: Partial<
+        Pick<Project, "name" | "description" | "repositoryFullName" | "dueDate">
+      > = {};
+      if (dueDate !== undefined) patch.dueDate = dueDate;
       if (body.name !== undefined) patch.name = body.name.trim();
       if (body.description !== undefined) patch.description = body.description.trim();
       // 서버는 PATCH로 받은 저장소 이름을 형식만 검사한다. 연결은 PUT .../github/repository를,
@@ -154,6 +179,25 @@ export const handlers = [
       // eslint-disable-next-line @typescript-eslint/no-unused-vars
       const { myRole, memberCount, taskCount, progress, ...fields } = project;
       return ok(fields, "프로젝트를 수정했어요");
+    });
+  }),
+
+  // Discord 일일 요약 지금 보내기(설정 화면 테스트 전송, 11회차 팀원 A). OWNER·ADMIN.
+  http.post("*/api/projects/:id/discord-summaries", ({ params }) => {
+    const projectId = params.id as string;
+    return handle(() => {
+      const project = requireRole(projectId, ["OWNER", "ADMIN"]);
+      if (!db.projects.hasDiscordWebhook(projectId)) {
+        return fail("DISCORD_WEBHOOK_NOT_CONFIGURED", "Discord 웹훅이 설정되지 않았습니다.");
+      }
+      const due = project.dueDate ? ` · 마감 ${project.dueDate}` : "";
+      return ok(
+        {
+          sentAt: new Date().toISOString(),
+          content: `📊 **${project.name}** 일일 요약\n\n진행률 **${project.progress ?? 0}%**${due}`,
+        },
+        "Discord로 요약을 보냈어요"
+      );
     });
   }),
 

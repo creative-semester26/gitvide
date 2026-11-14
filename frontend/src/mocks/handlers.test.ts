@@ -620,3 +620,91 @@ describe("역할별 권한 (팀원 A 권한 표)", () => {
     expect(body.data.map((p) => p.myRole)).toEqual(["OWNER", "ADMIN", "MEMBER"]);
   });
 });
+
+describe("프로젝트 마감일·Discord 일일 요약 (팀원 A 11회차 계약)", () => {
+  const WEBHOOK = "https://discord.com/api/webhooks/123/secret-token_1";
+
+  it("마감일을 저장하고, 빈 문자열이면 해제한다", async () => {
+    const saved = await call<Project>("/api/projects/1", json("PATCH", { dueDate: "2026-12-21" }));
+    expect(saved.status).toBe(200);
+    if (!saved.body.success) throw new Error("실패 응답");
+    expect(saved.body.data.dueDate).toBe("2026-12-21");
+
+    const cleared = await call<Project>("/api/projects/1", json("PATCH", { dueDate: "" }));
+    if (!cleared.body.success) throw new Error("실패 응답");
+    expect(cleared.body.data.dueDate).toBeNull();
+  });
+
+  it("달력에 없는 날짜는 VALIDATION_ERROR다", async () => {
+    const { status, body } = await call<Project>(
+      "/api/projects/1",
+      json("PATCH", { dueDate: "2026-02-30" })
+    );
+    expect(status).toBe(400);
+    expect(body.success).toBe(false);
+    if (body.success) return;
+    expect(body.errorCode).toBe("VALIDATION_ERROR");
+  });
+
+  it("웹훅 주소를 저장하면 설정 여부만 돌려주고 주소는 응답에 넣지 않는다", async () => {
+    const res = await fetch(`${BASE}/api/projects/1`, {
+      headers: { "Content-Type": "application/json" },
+      ...json("PATCH", { discordWebhookUrl: WEBHOOK }),
+    });
+    const text = await res.text();
+    expect(res.status).toBe(200);
+    expect(text).not.toContain("secret-token_1");
+    expect((JSON.parse(text) as ApiResponse<Project>).success).toBe(true);
+    const detail = await call<Project>("/api/projects/1");
+    if (!detail.body.success) throw new Error("실패 응답");
+    expect(detail.body.data.discordWebhookConfigured).toBe(true);
+    expect(JSON.stringify(detail.body)).not.toContain("secret-token_1");
+  });
+
+  it("Discord 웹훅 형식이 아닌 주소는 VALIDATION_ERROR이고, null이면 해제한다", async () => {
+    const bad = await call<Project>(
+      "/api/projects/1",
+      json("PATCH", { discordWebhookUrl: "https://evil.com/api/webhooks/1/x" })
+    );
+    expect(bad.status).toBe(400);
+
+    await call<Project>("/api/projects/1", json("PATCH", { discordWebhookUrl: WEBHOOK }));
+    const cleared = await call<Project>("/api/projects/1", json("PATCH", { discordWebhookUrl: null }));
+    if (!cleared.body.success) throw new Error("실패 응답");
+    expect(cleared.body.data.discordWebhookConfigured).toBe(false);
+  });
+
+  it("MEMBER는 마감일·웹훅을 바꿀 수 없다", async () => {
+    const { status, body } = await call<Project>(
+      "/api/projects/3",
+      json("PATCH", { dueDate: "2026-12-21" })
+    );
+    expect(status).toBe(403);
+    if (body.success) throw new Error("성공하면 안 됨");
+    expect(body.errorCode).toBe("PROJECT_ACCESS_DENIED");
+  });
+
+  it("웹훅이 없으면 테스트 전송은 DISCORD_WEBHOOK_NOT_CONFIGURED다", async () => {
+    const { status, body } = await call("/api/projects/1/discord-summaries", { method: "POST" });
+    expect(status).toBe(400);
+    if (body.success) throw new Error("성공하면 안 됨");
+    expect(body.errorCode).toBe("DISCORD_WEBHOOK_NOT_CONFIGURED");
+  });
+
+  it("웹훅을 저장한 뒤 테스트 전송하면 보낸 시각과 내용을 준다", async () => {
+    await call<Project>("/api/projects/1", json("PATCH", { discordWebhookUrl: WEBHOOK }));
+    const { status, body } = await call<{ sentAt: string; content: string }>(
+      "/api/projects/1/discord-summaries",
+      { method: "POST" }
+    );
+    expect(status).toBe(200);
+    if (!body.success) throw new Error("실패 응답");
+    expect(body.data.sentAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+    expect(body.data.content.length).toBeGreaterThan(0);
+  });
+
+  it("MEMBER는 테스트 전송을 할 수 없다", async () => {
+    const { status } = await call("/api/projects/3/discord-summaries", { method: "POST" });
+    expect(status).toBe(403);
+  });
+});
