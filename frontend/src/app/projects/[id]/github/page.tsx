@@ -14,8 +14,10 @@ import {
   GitBranch,
   GitPullRequest,
   ShieldCheck,
+  Sparkles,
 } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { FEATURE_REPOSITORY_TASK_DRAFT, repositoryTaskDraftPath } from "@/lib/feature-flags";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -45,6 +47,8 @@ export default function GithubConnectPage({
   // 조회 실패를 빈 목록("불러올 Repository가 없어요")과 구분해 보여 주고 다시 시도하게 한다.
   const [loadError, setLoadError] = useState<string | null>(null);
   const [loadAttempt, setLoadAttempt] = useState(0);
+  // 레포 분해 저장은 Task가 0개인 프로젝트에서만 된다(서버 TASK_TREE_NOT_EMPTY). 상세 조회의 taskCount로 판단한다.
+  const [taskCount, setTaskCount] = useState<number | null>(null);
   const sessionUser = useSessionUser();
   const userName = sessionUser?.name ?? "사용자";
   // 고정 문구 대신 /users/me의 githubConnected로 실제 연동 여부를 보여준다.
@@ -58,6 +62,7 @@ export default function GithubConnectPage({
         if (cancelled) return;
         setConnectedName(project.repositoryFullName);
         setMyRole(project.myRole);
+        setTaskCount(project.taskCount ?? null);
         // 저장소 목록·연결은 OWNER·ADMIN만 할 수 있다(MEMBER는 403). 멤버에게는 현재 연결만 보여준다.
         if (!permissions.canManageRepository(project.myRole)) {
           setRepositories([]);
@@ -128,6 +133,29 @@ export default function GithubConnectPage({
           </p>
         </div>
       </div>
+
+      {FEATURE_REPOSITORY_TASK_DRAFT && connectedName && taskCount === 0 && (
+        <Card className="mb-6 border-primary/30 bg-card">
+          <CardContent className="flex flex-col gap-3 pt-6 sm:flex-row sm:items-center sm:justify-between">
+            <div className="min-w-0 space-y-1">
+              <p className="text-body font-medium text-foreground">
+                이 레포로 Task Tree를 시작해 볼까요?
+              </p>
+              <p className="text-sm text-muted-foreground">
+                README와 열린 Issue를 AI가 읽어 Task Tree 초안을 만들어요. 확인하고 고친 뒤 저장해요.
+              </p>
+            </div>
+            {/* 화면 이동이므로 링크로 읽히게 Button 대신 버튼 모양의 Link를 쓴다. */}
+            <Link
+              href={repositoryTaskDraftPath(id)}
+              className={cn(buttonVariants(), "shrink-0 gap-2")}
+            >
+              <Sparkles aria-hidden className="h-4 w-4" />
+              이 레포로 Task Tree 만들기
+            </Link>
+          </CardContent>
+        </Card>
+      )}
 
       {myRole !== null && !canManage && (
         <EmptyState

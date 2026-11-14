@@ -13,6 +13,15 @@ vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn() }),
 }));
 
+// 레포 분해 진입 카드는 상수로 켜고 끈다. 테스트마다 바꿀 수 있게 getter로 대체한다.
+const flags = vi.hoisted(() => ({ enabled: false }));
+vi.mock("@/lib/feature-flags", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/feature-flags")>()),
+  get FEATURE_REPOSITORY_TASK_DRAFT() {
+    return flags.enabled;
+  },
+}));
+
 const project: Project = {
   id: "1",
   ownerId: "u1",
@@ -70,5 +79,44 @@ describe("GitHub 연동 화면 점검", () => {
     vi.spyOn(githubApi, "listRepos").mockResolvedValue([repo]);
     renderPage();
     expect(await screen.findByRole("searchbox", { name: "Repository 검색" })).toBeInTheDocument();
+  });
+});
+
+describe('"이 레포로 Task Tree 만들기" 진입 카드 (11회차 D)', () => {
+  function mockProject(overrides: Partial<Project>) {
+    vi.spyOn(projectApi, "get").mockResolvedValue({ ...project, ...overrides });
+    vi.spyOn(githubApi, "listRepos").mockResolvedValue([repo]);
+  }
+
+  it("기본(기능 꺼짐)에서는 보이지 않는다", async () => {
+    flags.enabled = false;
+    mockProject({ repositoryFullName: "o/front", taskCount: 0 });
+    renderPage();
+    await screen.findByRole("searchbox", { name: "Repository 검색" });
+    expect(screen.queryByRole("link", { name: /이 레포로 Task Tree 만들기/ })).toBeNull();
+  });
+
+  it("기능을 켜면 저장소가 연결되고 Task가 0개일 때 확인 화면으로 가는 링크를 보여 준다", async () => {
+    flags.enabled = true;
+    mockProject({ repositoryFullName: "o/front", taskCount: 0 });
+    renderPage();
+    const link = await screen.findByRole("link", { name: /이 레포로 Task Tree 만들기/ });
+    expect(link).toHaveAttribute("href", "/projects/1/tasks/from-repository");
+  });
+
+  it("Task가 이미 있으면 보이지 않는다(서버가 TASK_TREE_NOT_EMPTY로 거절)", async () => {
+    flags.enabled = true;
+    mockProject({ repositoryFullName: "o/front", taskCount: 3 });
+    renderPage();
+    await screen.findByRole("searchbox", { name: "Repository 검색" });
+    expect(screen.queryByRole("link", { name: /이 레포로 Task Tree 만들기/ })).toBeNull();
+  });
+
+  it("저장소가 연결되지 않았으면 보이지 않는다", async () => {
+    flags.enabled = true;
+    mockProject({ repositoryFullName: null, taskCount: 0 });
+    renderPage();
+    await screen.findByRole("searchbox", { name: "Repository 검색" });
+    expect(screen.queryByRole("link", { name: /이 레포로 Task Tree 만들기/ })).toBeNull();
   });
 });
