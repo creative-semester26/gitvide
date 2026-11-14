@@ -1,15 +1,15 @@
 /**
- * 다른 팀원의 화면이 준비될 때까지 진입점만 먼저 만들어 두고 숨기는 스위치.
- * 빈 페이지로 보내지 않으려고 기본은 꺼 둔다.
+ * 다른 팀원의 화면이나 서버 계약이 바뀔 수 있는 진입점을 한곳에서 켜고 끄는 스위치.
  */
 
 /**
- * "이 레포로 Task Tree 만들기"(11회차 D 진입 버튼). 버튼이 가는 확인 화면(초안 미리보기·수정·저장)은
- * 팀원 C의 10회차 몫이다. 그 화면이 생기면 true로 바꾼다(docs/handoff/2026-11-member-d-to-c.md).
+ * "이 레포로 Task Tree 만들기"(11회차 D 진입 카드). 확인 화면(초안 다듬기·저장)은 D가 만들었다
+ * (`src/app/projects/[id]/tasks/from-repository/`). 서버 계약이 "협의 전 초안"이라
+ * 바뀌어 화면을 잠시 막아야 할 때 false로 끈다.
  */
-export const FEATURE_REPOSITORY_TASK_DRAFT = false;
+export const FEATURE_REPOSITORY_TASK_DRAFT = true;
 
-/** 확인 화면 주소(팀원 C와 협의 중인 제안). */
+/** 확인 화면 주소 */
 export function repositoryTaskDraftPath(projectId: string) {
   return `/projects/${projectId}/tasks/from-repository`;
 }

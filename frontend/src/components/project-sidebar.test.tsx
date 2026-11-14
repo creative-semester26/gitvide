@@ -9,8 +9,9 @@ import { projectApi } from "@/lib/services/project";
  * 열면 대화 상자로 알리고, Esc·메뉴 선택으로 닫히며, 닫으면 열기 버튼으로 초점이 돌아와야 한다.
  */
 
+const nav = vi.hoisted(() => ({ pathname: "/projects/1/dashboard" }));
 vi.mock("next/navigation", () => ({
-  usePathname: () => "/projects/1/dashboard",
+  usePathname: () => nav.pathname,
   useRouter: () => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn() }),
 }));
 
@@ -40,6 +41,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  nav.pathname = "/projects/1/dashboard";
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -108,5 +110,22 @@ describe("ProjectShell 모바일 메뉴", () => {
       await userEvent.tab();
       await waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true));
     }
+  });
+});
+
+describe("메뉴 밖 하위 화면", () => {
+  it("레포 분해 확인 화면에서는 GNB에 화면 이름을, 사이드바에는 Task Tree를 현재 위치로 보여 준다", async () => {
+    nav.pathname = "/projects/1/tasks/from-repository";
+    render(
+      <ProjectShell projectId="1">
+        <p>본문</p>
+      </ProjectShell>
+    );
+
+    expect(await screen.findByText("레포로 Task Tree 만들기")).toBeInTheDocument();
+    const taskTree = screen
+      .getAllByRole("link", { name: "Task Tree" })
+      .find((link) => link.getAttribute("href") === "/projects/1/tasks");
+    expect(taskTree).toHaveAttribute("aria-current", "page");
   });
 });

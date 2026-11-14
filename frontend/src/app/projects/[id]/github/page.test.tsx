@@ -13,14 +13,19 @@ vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn() }),
 }));
 
-// 레포 분해 진입 카드는 상수로 켜고 끈다. 테스트마다 바꿀 수 있게 getter로 대체한다.
-const flags = vi.hoisted(() => ({ enabled: false }));
-vi.mock("@/lib/feature-flags", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/feature-flags")>()),
-  get FEATURE_REPOSITORY_TASK_DRAFT() {
-    return flags.enabled;
-  },
-}));
+// 레포 분해 진입 카드는 상수로 켜고 끈다. 테스트마다 바꿀 수 있게 getter로 대체하되,
+// 기본값은 실제 모듈 값을 따른다(확인 화면이 생겨 켜 둔 상태인지 확인하려고).
+const flags = vi.hoisted(() => ({ enabled: undefined as boolean | undefined, actual: false }));
+vi.mock("@/lib/feature-flags", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/feature-flags")>();
+  flags.actual = actual.FEATURE_REPOSITORY_TASK_DRAFT;
+  return {
+    ...actual,
+    get FEATURE_REPOSITORY_TASK_DRAFT() {
+      return flags.enabled ?? flags.actual;
+    },
+  };
+});
 
 const project: Project = {
   id: "1",
@@ -56,6 +61,7 @@ function renderPage() {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  flags.enabled = undefined;
 });
 
 describe("GitHub 연동 화면 점검", () => {
@@ -88,7 +94,15 @@ describe('"이 레포로 Task Tree 만들기" 진입 카드 (11회차 D)', () =>
     vi.spyOn(githubApi, "listRepos").mockResolvedValue([repo]);
   }
 
-  it("기본(기능 꺼짐)에서는 보이지 않는다", async () => {
+  it("확인 화면이 생겨 기본으로 켜져 있다", async () => {
+    mockProject({ repositoryFullName: "o/front", taskCount: 0 });
+    renderPage();
+    expect(
+      await screen.findByRole("link", { name: /이 레포로 Task Tree 만들기/ })
+    ).toHaveAttribute("href", "/projects/1/tasks/from-repository");
+  });
+
+  it("기능을 끄면 보이지 않는다", async () => {
     flags.enabled = false;
     mockProject({ repositoryFullName: "o/front", taskCount: 0 });
     renderPage();
