@@ -26,6 +26,8 @@ import { cn } from "@/lib/utils";
 
 const TITLE_MAX = 256;
 const BODY_MAX = 60000;
+/** 확인 단계가 나타난 뒤 이 시간 안의 "그래도 만들기" 클릭은 무시한다(더블클릭 방지). */
+const CONFIRM_GUARD_MS = 400;
 
 type Step = "edit" | "confirm" | "done";
 
@@ -111,6 +113,12 @@ function IssueForm({
   const [result, setResult] = useState<CreatedIssue | null>(null);
   // 같은 이벤트 루프에서 두 번 눌러도 상태가 반영되기 전이라 막히지 않으므로 ref로 한 번 더 막는다.
   const inFlight = useRef(false);
+  const confirmShownAt = useRef(0);
+  // 확인 단계에서는 확인 문구를 읽기 전에 Enter로 바로 만들지 않도록 "돌아가기"에 포커스를 둔다.
+  const backButtonRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (step === "confirm") backButtonRef.current?.focus();
+  }, [step]);
 
   useEffect(() => {
     let cancelled = false;
@@ -171,9 +179,16 @@ function IssueForm({
   function handleSubmit() {
     if (!canSubmit) return;
     if (linkedCount > 0 && step === "edit") {
+      // 더블클릭의 두 번째 클릭이 같은 자리에 나타난 "그래도 만들기"를 누르지 않도록 잠시 막는다.
+      confirmShownAt.current = Date.now();
       setStep("confirm");
       return;
     }
+    void create();
+  }
+
+  function confirmCreate() {
+    if (Date.now() - confirmShownAt.current < CONFIRM_GUARD_MS) return;
     void create();
   }
 
@@ -339,11 +354,12 @@ function IssueForm({
               onClick={() => setStep("edit")}
               disabled={submitting}
               className="border-border"
+              ref={backButtonRef}
             >
               돌아가기
             </Button>
             <Button
-              onClick={() => void create()}
+              onClick={confirmCreate}
               disabled={!canSubmit}
               className="gap-2"
             >

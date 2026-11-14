@@ -173,3 +173,15 @@ describe("Issue/PR 화면 점검(11회차 D)", () => {
     ).toBeInTheDocument();
   });
 });
+
+describe("매핑 조회 실패 시 Issue 만들기(최종 리뷰)", () => {
+  it("연결 여부를 모르면 중복 확인을 할 수 없으므로 Issue 만들기를 막고 이유를 알린다", async () => {
+    mockLoad("o/r");
+    vi.spyOn(githubApi, "listProjectLinks").mockRejectedValue(new TypeError("Failed to fetch"));
+    renderPage();
+
+    const button = await screen.findByRole("button", { name: "Task로 Issue 만들기" });
+    expect(button).toBeDisabled();
+    expect(button).toHaveAccessibleDescription(/연결 정보를 불러오지 못해/);
+  });
+});

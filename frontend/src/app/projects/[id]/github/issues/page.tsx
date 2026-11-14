@@ -161,6 +161,7 @@ export default function GithubIssuesPage({
           <CreateIssueEntry
             tasks={allTasks}
             links={links}
+            linksAvailable={linksAvailable}
             onCreated={() => setReloadKey((n) => n + 1)}
           />
         )}

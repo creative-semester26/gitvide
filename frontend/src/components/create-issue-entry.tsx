@@ -33,12 +33,20 @@ export function countLinksByTask(links: TaskGithubLink[]): Map<string, number> {
 export function CreateIssueEntry({
   tasks,
   links,
+  linksAvailable,
   onCreated,
 }: {
   tasks: FlatTask[];
   links: TaskGithubLink[];
+  /** 매핑 목록을 못 받았으면 Task마다 연결 수를 몰라 중복 확인을 할 수 없으므로 막는다. */
+  linksAvailable: boolean;
   onCreated: (result: CreatedIssue) => void;
 }) {
+  const disabledReason = !linksAvailable
+    ? "연결 정보를 불러오지 못해 중복 여부를 확인할 수 없어요. 새로고침 후 다시 시도해 주세요"
+    : tasks.length === 0
+      ? "Task를 먼저 만들어 주세요"
+      : null;
   const [pickerOpen, setPickerOpen] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -58,16 +66,23 @@ export function CreateIssueEntry({
 
   return (
     <>
-      <Button
-        variant="outline"
-        onClick={openPicker}
-        disabled={tasks.length === 0}
-        title={tasks.length === 0 ? "Task를 먼저 만들어 주세요" : undefined}
-        className="gap-2 border-border"
-      >
-        <FilePlus2 aria-hidden className="h-4 w-4" />
-        Task로 Issue 만들기
-      </Button>
+      <div className="flex flex-col items-start gap-1 sm:items-end">
+        <Button
+          variant="outline"
+          onClick={openPicker}
+          disabled={disabledReason !== null}
+          aria-describedby={disabledReason ? "create-issue-disabled-reason" : undefined}
+          className="gap-2 border-border"
+        >
+          <FilePlus2 aria-hidden className="h-4 w-4" />
+          Task로 Issue 만들기
+        </Button>
+        {disabledReason && (
+          <p id="create-issue-disabled-reason" className="max-w-xs text-xs text-muted-foreground">
+            {disabledReason}
+          </p>
+        )}
+      </div>
 
       <Dialog open={pickerOpen} onOpenChange={setPickerOpen}>
         <DialogContent className="sm:max-w-md">

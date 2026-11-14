@@ -152,6 +152,8 @@ describe("CreateIssueDialog", () => {
     ).toBeInTheDocument();
     expect(create).not.toHaveBeenCalled();
 
+    // 확인 문구를 읽고 누르는 흐름(더블클릭 방지 시간 400ms 이후)
+    await new Promise((resolve) => setTimeout(resolve, 450));
     await userEvent.click(screen.getByRole("button", { name: "그래도 만들기" }));
     await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
   });
@@ -169,5 +171,23 @@ describe("CreateIssueDialog", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(/저장소/);
     expect(title).toHaveValue(draft.title);
     expect(screen.getByRole("button", { name: "GitHub에 Issue 만들기" })).toBeEnabled();
+  });
+});
+
+describe("CreateIssueDialog 확인 단계 연타 방지(최종 리뷰)", () => {
+  it("확인 단계로 바뀐 직후 같은 자리를 다시 눌러도 바로 만들지 않고, 잠시 뒤 눌러야 만든다", async () => {
+    vi.spyOn(githubApi, "getIssueDraft").mockResolvedValue(draft);
+    const create = vi.spyOn(githubApi, "createIssueFromTask").mockResolvedValue(created);
+    renderDialog({ linkedCount: 1 });
+
+    fireEvent.click(await screen.findByRole("button", { name: "GitHub에 Issue 만들기" }));
+    // 더블클릭의 두 번째 클릭이 같은 자리에 나타난 "그래도 만들기"에 맞는 경우
+    fireEvent.click(screen.getByRole("button", { name: "그래도 만들기" }));
+    expect(create).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "돌아가기" })).toHaveFocus();
+
+    await new Promise((resolve) => setTimeout(resolve, 450));
+    fireEvent.click(screen.getByRole("button", { name: "그래도 만들기" }));
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
   });
 });
