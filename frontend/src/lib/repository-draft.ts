@@ -119,3 +119,21 @@ export function draftTitleError(title: string): string | null {
 export function hasInvalidTitle(nodes: EditableDraftNode[]): boolean {
   return nodes.some((node) => draftTitleError(node.title) !== null || hasInvalidTitle(node.children));
 }
+
+/**
+ * key를 지운 뒤 키보드 포커스를 둘 노드(지우기 전 트리 기준). 다음 형제 → 이전 형제 → 부모 순이고,
+ * 남는 노드가 없으면 null. 누르던 버튼이 사라져 포커스가 페이지 맨 위로 튀지 않게 한다(WCAG 2.4.3).
+ */
+export function focusTargetAfterRemove(nodes: EditableDraftNode[], key: string): string | null {
+  const find = (list: EditableDraftNode[], parentKey: string | null): string | null | undefined => {
+    const index = list.findIndex((node) => node.key === key);
+    if (index !== -1) {
+      return list[index + 1]?.key ?? list[index - 1]?.key ?? parentKey;
+    }
+    for (const node of list) {
+      if (key.startsWith(`${node.key}.`)) return find(node.children, node.key);
+    }
+    return undefined;
+  };
+  return find(nodes, null) ?? null;
+}

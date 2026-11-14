@@ -6,6 +6,11 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import type { RepositoryDraftIssue } from "@/lib/domains/github";
 import { draftTitleError, type EditableDraftNode } from "@/lib/repository-draft";
+
+/** 편집 후 포커스를 옮길 때 쓰는 제목칸 id */
+export function draftTitleInputId(key: string) {
+  return `draft-title-${key}`;
+}
 import { cn } from "@/lib/utils";
 
 type EditorHandlers = {
@@ -57,6 +62,7 @@ function DraftNodeRow({
         <div className="flex items-start gap-2">
           <div className="min-w-0 flex-1">
             <Input
+              id={draftTitleInputId(node.key)}
               value={node.title}
               onChange={(event) => onRename(node.key, event.target.value)}
               aria-label={`${label} 제목`}

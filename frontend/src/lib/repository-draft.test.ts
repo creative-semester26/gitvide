@@ -4,6 +4,7 @@ import {
   countDescendants,
   countNodes,
   draftTitleError,
+  focusTargetAfterRemove,
   hasInvalidTitle,
   linkedIssueNumbers,
   removeNode,
@@ -93,5 +94,16 @@ describe("repository-draft", () => {
     const nodes = renameNode(toEditable(draft), "0.0", " ");
     expect(hasInvalidTitle(nodes)).toBe(true);
     expect(hasInvalidTitle(toEditable(draft))).toBe(false);
+  });
+
+  it("지운 뒤 포커스는 다음 형제 → 이전 형제 → 부모 순으로 옮긴다", () => {
+    const nodes = toEditable(draft);
+    expect(focusTargetAfterRemove(nodes, "0.0")).toBe("0.1");
+    expect(focusTargetAfterRemove(nodes, "0.1")).toBe("0.0");
+    expect(focusTargetAfterRemove(nodes, "1")).toBe("0");
+    expect(focusTargetAfterRemove(nodes, "0")).toBe("1");
+    const onlyChild = removeNode(nodes, "0.1");
+    expect(focusTargetAfterRemove(onlyChild, "0.0")).toBe("0");
+    expect(focusTargetAfterRemove(removeNode(nodes, "1"), "0")).toBeNull();
   });
 });

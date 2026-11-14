@@ -16,6 +16,7 @@ import type { RepositoryTaskDraft } from "@/lib/domains/github";
 import {
   countDescendants,
   countNodes,
+  focusTargetAfterRemove,
   hasInvalidTitle,
   removeNode,
   renameNode,
@@ -29,7 +30,7 @@ import { githubApi } from "@/lib/services/github";
 import { projectApi } from "@/lib/services/project";
 import { cn } from "@/lib/utils";
 import { ConfirmDialog } from "./confirm-dialog";
-import { DraftEditor, UnlinkedIssues } from "./draft-editor";
+import { DraftEditor, draftTitleInputId, UnlinkedIssues } from "./draft-editor";
 
 /**
  * "이 레포로 Task Tree 만들기" 확인 화면(11회차 D, 설계 frontend/docs/specs/2026-11-14-member-d-precomplete-design.md).
@@ -47,12 +48,41 @@ function tasksPath(projectId: string) {
   return `/projects/${projectId}/tasks`;
 }
 
+/**
+ * 저장 오류 문구. Issue 하나가 문제인 오류(없어짐·PR·이미 매핑됨)는 서버 message에 번호가 들어 있으므로
+ * 그대로 보여 주고, 공통 문구의 "새로고침" 대신 그 연결을 빼고 다시 저장하라고 안내한다(새로고침하면 고친 내용이 사라진다).
+ */
+function describeSaveError(err: unknown) {
+  if (err instanceof ApiError && err.is("GITHUB_ITEM_NOT_FOUND", "LINK_ALREADY_EXISTS")) {
+    return `${err.message} 그 Issue의 연결을 빼고 다시 저장해 주세요.`;
+  }
+  return describeApiError(err, "저장하지 못했어요. 잠시 후 다시 시도해 주세요");
+}
+
 function describeDraftError(err: unknown) {
   // 초안 400은 "README와 열린 Issue가 모두 없음" 하나뿐이다(AI 호출 횟수를 쓰지 않음).
   if (err instanceof ApiError && err.is("VALIDATION_ERROR")) {
     return "README도 열린 Issue도 없어 초안을 만들 수 없어요";
   }
   return describeApiError(err, "초안을 만들지 못했어요. 잠시 후 다시 시도해 주세요");
+}
+
+const EMPTY_TREE_ID = "draft-empty-tree";
+
+/** 포커스를 둘 제목칸. 남은 Task가 없으면 빈 트리 안내로 */
+function titleElement(key: string | null): HTMLElement | null {
+  return document.getElementById(key ? draftTitleInputId(key) : EMPTY_TREE_ID);
+}
+
+function focusTitle(key: string | null) {
+  titleElement(key)?.focus();
+}
+
+function countLinkedBelow(node: EditableDraftNode): number {
+  return node.children.reduce(
+    (sum, child) => sum + child.issueNumbers.length + countLinkedBelow(child),
+    0
+  );
 }
 
 function sourceSummary(draft: RepositoryTaskDraft) {
@@ -94,6 +124,16 @@ export default function RepositoryTaskDraftPage({
   const [saveError, setSaveError] = useState<SaveError | null>(null);
   const saveInFlight = useRef(false);
   const [confirm, setConfirm] = useState<Confirm | null>(null);
+  // 지우기·Issue 빼기로 누르던 버튼이 사라지면 포커스를 옮길 제목칸과 화면 낭독기 알림
+  const [focusRequest, setFocusRequest] = useState<{ key: string | null; seq: number } | null>(null);
+  const [announcement, setAnnouncement] = useState("");
+  // undefined: 옮길 포커스 없음(대화 상자 기본 동작), null: 남은 Task 없음
+  const pendingFocusKey = useRef<string | null | undefined>(undefined);
+
+  useEffect(() => {
+    if (!focusRequest) return;
+    focusTitle(focusRequest.key);
+  }, [focusRequest]);
 
   useEffect(() => {
     let cancelled = false;
@@ -171,7 +211,7 @@ export default function RepositoryTaskDraftPage({
       setSaveError({
         message: treeNotEmpty
           ? "그 사이 Task가 생겼어요. 레포로 만들기는 Task가 없는 프로젝트에서만 할 수 있어요"
-          : describeApiError(err, "저장하지 못했어요. 잠시 후 다시 시도해 주세요"),
+          : describeSaveError(err),
         blocked: treeNotEmpty || mismatch,
         treeNotEmpty,
       });
@@ -180,19 +220,38 @@ export default function RepositoryTaskDraftPage({
     setSaving(false);
   }
 
+  function removeAndAnnounce(node: EditableDraftNode) {
+    const target = focusTargetAfterRemove(nodes, node.key);
+    setNodes((prev) => removeNode(prev, node.key));
+    const name = node.title.trim() || "제목 없는 Task";
+    const moved = node.issueNumbers.length + countLinkedBelow(node);
+    setAnnouncement(
+      `${name}을(를) 지웠어요` + (moved > 0 ? `. Issue ${moved}건은 연결 안 된 Issue로 옮겼어요` : "")
+    );
+    return target;
+  }
+
   function requestRemove(node: EditableDraftNode) {
     const descendants = countDescendants(node);
     if (descendants === 0) {
-      setNodes((prev) => removeNode(prev, node.key));
+      const target = removeAndAnnounce(node);
+      setFocusRequest((prev) => ({ key: target, seq: (prev?.seq ?? 0) + 1 }));
       return;
     }
     setConfirm({ kind: "remove", node, descendants });
   }
 
+  function unlinkAndFocus(key: string, issueNumber: number) {
+    setNodes((prev) => unlinkIssue(prev, key, issueNumber));
+    setAnnouncement(`#${issueNumber} 연결을 뺐어요`);
+    setFocusRequest((prev) => ({ key, seq: (prev?.seq ?? 0) + 1 }));
+  }
+
   function confirmAction() {
     if (!confirm) return;
     if (confirm.kind === "remove") {
-      setNodes((prev) => removeNode(prev, confirm.node.key));
+      // 대화 상자를 연 버튼이 사라지므로, 닫힌 뒤 포커스는 finalFocus로 이웃 제목칸에 둔다.
+      pendingFocusKey.current = removeAndAnnounce(confirm.node);
     } else {
       void generate();
     }
@@ -268,6 +327,9 @@ export default function RepositoryTaskDraftPage({
           <p aria-live="polite" className="sr-only">
             {generating ? "README와 Issue를 읽고 초안을 만들고 있어요" : ""}
           </p>
+          <p role="status" className="sr-only">
+            {announcement}
+          </p>
 
           {draftError && (
             <p role="alert" className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive">
@@ -297,11 +359,15 @@ export default function RepositoryTaskDraftPage({
                   issueTitle={(number) => issueTitles.get(number)}
                   onRename={(key, title) => setNodes((prev) => renameNode(prev, key, title))}
                   onRemove={requestRemove}
-                  onUnlink={(key, number) => setNodes((prev) => unlinkIssue(prev, key, number))}
+                  onUnlink={unlinkAndFocus}
                   disabled={busy}
                 />
               ) : (
-                <p className="rounded-md border border-dashed border-border px-4 py-6 text-center text-sm text-muted-foreground">
+                <p
+                  id={EMPTY_TREE_ID}
+                  tabIndex={-1}
+                  className="rounded-md border border-dashed border-border px-4 py-6 text-center text-sm text-muted-foreground outline-none"
+                >
                   Task가 하나 이상 있어야 저장할 수 있어요
                 </p>
               )}
@@ -359,6 +425,12 @@ export default function RepositoryTaskDraftPage({
         destructive={confirm?.kind === "remove"}
         onConfirm={confirmAction}
         onCancel={() => setConfirm(null)}
+        finalFocus={() => {
+          const key = pendingFocusKey.current;
+          if (key === undefined) return true;
+          pendingFocusKey.current = undefined;
+          return titleElement(key) ?? true;
+        }}
       />
     </div>
   );

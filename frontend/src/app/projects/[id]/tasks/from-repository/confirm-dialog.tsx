@@ -19,6 +19,7 @@ export function ConfirmDialog({
   destructive = false,
   onConfirm,
   onCancel,
+  finalFocus,
 }: {
   open: boolean;
   title: string;
@@ -27,10 +28,12 @@ export function ConfirmDialog({
   destructive?: boolean;
   onConfirm: () => void;
   onCancel: () => void;
+  /** 닫힌 뒤 포커스를 둘 곳. 연 버튼이 사라졌을 때(지우기) 쓴다 */
+  finalFocus?: () => HTMLElement | null | true;
 }) {
   return (
     <Dialog open={open} onOpenChange={(next) => !next && onCancel()}>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent className="sm:max-w-md" finalFocus={finalFocus}>
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>{description}</DialogDescription>

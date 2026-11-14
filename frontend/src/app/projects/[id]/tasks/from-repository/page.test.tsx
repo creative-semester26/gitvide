@@ -266,6 +266,35 @@ describe("초안 다듬기", () => {
   });
 });
 
+describe("편집 후 포커스", () => {
+  it("하위 없는 Task를 지우면 이웃 Task 제목칸으로 포커스를 옮기고 알린다", async () => {
+    setup();
+    await openDraft();
+    await userEvent.click(screen.getByRole("button", { name: "배포 자동화 지우기" }));
+
+    expect(screen.getByLabelText("문서 구조 정리 제목")).toHaveFocus();
+    expect(screen.getByRole("status")).toHaveTextContent("배포 자동화을(를) 지웠어요");
+  });
+
+  it("확인 후 하위까지 지우면 대화 상자가 닫힌 뒤 이웃 Task 제목칸으로 포커스가 간다", async () => {
+    setup();
+    await openDraft();
+    await userEvent.click(screen.getByRole("button", { name: "문서 구조 정리 지우기" }));
+    await userEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "지우기" }));
+
+    await waitFor(() => expect(screen.getByLabelText("배포 자동화 제목")).toHaveFocus());
+  });
+
+  it("Issue 연결을 빼면 그 Task 제목칸으로 포커스를 옮기고 알린다", async () => {
+    setup();
+    await openDraft();
+    await userEvent.click(screen.getByRole("button", { name: "#8 연결 빼기" }));
+
+    expect(screen.getByLabelText("배포 자동화 제목")).toHaveFocus();
+    expect(screen.getByRole("status")).toHaveTextContent("#8 연결을 뺐어요");
+  });
+});
+
 describe("저장", () => {
   it("고친 트리를 그대로 보내고 Task Tree로 이동한다", async () => {
     const { apply } = setup();
@@ -329,11 +358,25 @@ describe("저장", () => {
     expect(push).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["GITHUB_ITEM_NOT_FOUND", 404, "연결된 저장소에서 Issue #5을(를) 찾을 수 없습니다."],
+    ["LINK_ALREADY_EXISTS", 409, "Issue #5은(는) 이미 이 프로젝트에 매핑되어 있습니다."],
+  ])("%s는 서버가 알려 준 Issue 번호와 함께 그 연결을 빼라고 안내한다(새로고침 권하지 않음)", async (code, status, message) => {
+    const { apply } = setup();
+    apply.mockRejectedValue(new ApiError(message, { code, status }));
+    await openDraft();
+    await userEvent.click(screen.getByRole("button", { name: "Task 3개 저장" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(message);
+    expect(alert).toHaveTextContent("연결을 빼고 다시 저장해 주세요");
+    expect(alert).not.toHaveTextContent("새로고침");
+    expect(screen.getByRole("button", { name: "Task 3개 저장" })).toBeEnabled();
+  });
+
   it("그 밖의 오류는 알리고 고친 내용을 그대로 둔다", async () => {
     const { apply } = setup();
-    apply.mockRejectedValue(
-      new ApiError("#5 Issue를 찾을 수 없습니다.", { code: "GITHUB_ITEM_NOT_FOUND", status: 404 })
-    );
+    apply.mockRejectedValue(new TypeError("Failed to fetch"));
     await openDraft();
     await userEvent.click(screen.getByRole("button", { name: "Task 3개 저장" }));
 
