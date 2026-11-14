@@ -159,7 +159,6 @@ export const handlers = [
       if (webhook && !isDiscordWebhookUrl(webhook)) {
         return fail("VALIDATION_ERROR", "Discord 웹훅 주소 형식이 아닙니다.");
       }
-      if (webhook !== undefined) db.projects.setDiscordWebhook(projectId, webhook);
       const patch: Partial<
         Pick<Project, "name" | "description" | "repositoryFullName" | "dueDate">
       > = {};
@@ -175,6 +174,7 @@ export const handlers = [
         }
         patch.repositoryFullName = name;
       }
+      if (webhook !== undefined) db.projects.setDiscordWebhook(projectId, webhook);
       const project = db.projects.update(projectId, patch)!;
       // eslint-disable-next-line @typescript-eslint/no-unused-vars
       const { myRole, memberCount, taskCount, progress, ...fields } = project;

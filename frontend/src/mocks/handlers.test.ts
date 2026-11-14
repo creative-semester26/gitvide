@@ -884,6 +884,23 @@ describe("매핑 자동 추천 (팀원 D 제안 계약, 서버 미구현)", () =
   });
 });
 
+describe("프로젝트 수정 검증 순서 (목업)", () => {
+  it("저장소 이름이 잘못되면 함께 보낸 웹훅도 저장하지 않는다", async () => {
+    const res = await call(
+      "/api/projects/1",
+      json("PATCH", {
+        discordWebhookUrl: "https://discord.com/api/webhooks/1/token",
+        repositoryFullName: "잘못된 이름",
+      })
+    );
+    expect(res.status).toBe(400);
+
+    const send = await call("/api/projects/1/discord-summaries", json("POST", {}));
+    expect(send.status).toBe(400);
+    expect(!send.body.success && send.body.errorCode).toBe("DISCORD_WEBHOOK_NOT_CONFIGURED");
+  });
+});
+
 describe("repository-task-drafts (팀원 B 10주차, 협의 전 초안)", () => {
   const DRAFT = "/api/projects/4/repository-task-drafts";
   const APPLY = `${DRAFT}/apply`;
