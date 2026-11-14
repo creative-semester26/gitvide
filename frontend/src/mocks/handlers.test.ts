@@ -708,3 +708,94 @@ describe("프로젝트 마감일·Discord 일일 요약 (팀원 A 11회차 계�
     expect(status).toBe(403);
   });
 });
+
+describe("Task에서 GitHub Issue 만들기 (팀원 A 10회차 계약)", () => {
+  type Draft = { title: string; body: string };
+  type Created = { issue: GithubItem; link: TaskGithubLink };
+
+  /** 하위 Task가 있는 Task와 그 하위 제목들 */
+  async function parentWithChildren() {
+    const tasks = await listTasks("1");
+    const parent = tasks.find((t) => tasks.some((c) => c.parentId === t.id))!;
+    const children = tasks.filter((t) => t.parentId === parent.id);
+    return { parent, children };
+  }
+
+  it("초안은 Task 제목을 제목으로, 본문 마지막 줄에 Task id를 담는다", async () => {
+    const { parent, children } = await parentWithChildren();
+    const { status, body } = await call<Draft>(`/api/tasks/${parent.id}/github-issues/draft`);
+
+    expect(status).toBe(200);
+    if (!body.success) throw new Error("실패 응답");
+    expect(body.data.title).toBe(parent.title);
+    expect(body.data.body.trimEnd().split("\n").at(-1)).toBe(`Task: ${parent.id}`);
+    for (const child of children) {
+      expect(body.data.body).toContain(`- [ ] ${child.title}`);
+    }
+  });
+
+  it("만들면 다음 번호의 OPEN Issue를 만들고 그 Task에 매핑한다", async () => {
+    const { parent } = await parentWithChildren();
+    const before = await call<GithubItem[]>("/api/projects/1/github/issues");
+    if (!before.body.success) throw new Error("실패 응답");
+    const maxNumber = Math.max(...before.body.data.map((i) => i.number));
+
+    const { status, body } = await call<Created>(
+      `/api/tasks/${parent.id}/github-issues`,
+      json("POST", { title: "새 Issue", body: "본문" })
+    );
+
+    expect(status).toBe(201);
+    if (!body.success) throw new Error("실패 응답");
+    expect(body.data.issue.number).toBeGreaterThan(maxNumber);
+    expect(body.data.issue.state).toBe("OPEN");
+    expect(body.data.issue.title).toBe("새 Issue");
+    expect(body.data.link.taskId).toBe(parent.id);
+    expect(body.data.link.githubState).toBe("OPEN");
+    expect(body.data.link.githubItemNumber).toBe(body.data.issue.number);
+
+    const issues = await call<GithubItem[]>("/api/projects/1/github/issues");
+    if (!issues.body.success) throw new Error("실패 응답");
+    expect(issues.body.data.some((i) => i.number === body.data.issue.number)).toBe(true);
+    const links = await call<TaskGithubLink[]>("/api/projects/1/github-links");
+    if (!links.body.success) throw new Error("실패 응답");
+    expect(links.body.data.some((l) => l.id === body.data.link.id)).toBe(true);
+  });
+
+  it("제목·본문을 생략하면 초안으로 채운다", async () => {
+    const { parent } = await parentWithChildren();
+    const { body } = await call<Created>(`/api/tasks/${parent.id}/github-issues`, json("POST", {}));
+    if (!body.success) throw new Error("실패 응답");
+    expect(body.data.issue.title).toBe(parent.title);
+  });
+
+  it("제목이 256자를 넘으면 VALIDATION_ERROR다", async () => {
+    const { parent } = await parentWithChildren();
+    const { status, body } = await call<Created>(
+      `/api/tasks/${parent.id}/github-issues`,
+      json("POST", { title: "가".repeat(257) })
+    );
+    expect(status).toBe(400);
+    if (body.success) throw new Error("성공하면 안 됨");
+    expect(body.errorCode).toBe("VALIDATION_ERROR");
+  });
+
+  it("없는 Task는 TASK_NOT_FOUND다", async () => {
+    const { status, body } = await call<Draft>("/api/tasks/nope/github-issues/draft");
+    expect(status).toBe(404);
+    if (body.success) throw new Error("성공하면 안 됨");
+    expect(body.errorCode).toBe("TASK_NOT_FOUND");
+  });
+
+  it("저장소가 연결되지 않은 프로젝트의 Task는 NOT_FOUND다", async () => {
+    const { parent } = await parentWithChildren();
+    await call<Project>("/api/projects/1", json("PATCH", { repositoryFullName: null }));
+    const { status, body } = await call<Created>(
+      `/api/tasks/${parent.id}/github-issues`,
+      json("POST", { title: "x" })
+    );
+    expect(status).toBe(404);
+    if (body.success) throw new Error("성공하면 안 됨");
+    expect(body.errorCode).toBe("NOT_FOUND");
+  });
+});

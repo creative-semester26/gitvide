@@ -15,6 +15,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { AvatarFallbackCircle } from "@/components/avatar-fallback-circle";
+import { CreateIssueEntry } from "@/components/create-issue-entry";
 import { GithubStatusBadge } from "@/components/status-badge";
 import { EmptyState } from "@/components/empty-state";
 import { RepoNotLinkedState } from "@/components/repo-not-linked-state";
@@ -56,6 +57,8 @@ export default function GithubIssuesPage({
   const [repoLinked, setRepoLinked] = useState(true);
   // 매핑 목록 조회(팀원 B 8주차 API)가 실패하면 Issue/PR 목록은 그대로 보여주고 매핑 선택만 막는다.
   const [linksAvailable, setLinksAvailable] = useState(true);
+  // Issue를 만든 뒤 목록·매핑을 다시 불러오려고 값을 바꾼다.
+  const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -95,7 +98,7 @@ export default function GithubIssuesPage({
     return () => {
       cancelled = true;
     };
-  }, [id]);
+  }, [id, reloadKey]);
 
   const filtered = (items ?? []).filter((item) =>
     filter === "전체" ? true : item.state === filter
@@ -144,9 +147,16 @@ export default function GithubIssuesPage({
 
   return (
     <div className="mx-auto w-full max-w-4xl px-4 py-6 sm:px-6 sm:py-10">
-      <h1 className="mb-6 text-heading-page font-semibold text-foreground">
-        Issue / PR 목록
-      </h1>
+      <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <h1 className="text-heading-page font-semibold text-foreground">Issue / PR 목록</h1>
+        {items !== null && repoLinked && (
+          <CreateIssueEntry
+            tasks={allTasks}
+            links={links}
+            onCreated={() => setReloadKey((n) => n + 1)}
+          />
+        )}
+      </div>
 
       <Tabs value={filter} onValueChange={(v) => setFilter(v as typeof filter)} className="mb-6">
         <TabsList className="bg-secondary">

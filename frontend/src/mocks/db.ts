@@ -533,6 +533,41 @@ export const db = {
       ensure(linksByProject, projectId).push(link);
       return link;
     },
+    /**
+     * GET /tasks/:taskId/github-issues/draft 의 기본 초안(팀원 A 10회차). 서버와 같은 절 순서:
+     * 할 일 → 세부 작업(하위 Task) → 상위 작업 → 완료 조건 → 구분선 → `Task: <id>`.
+     */
+    issueDraft(projectId: string, taskId: string): { title: string; body: string } {
+      const tasks = ensureProjectTasks(projectId);
+      const task = tasks.find((t) => t.id === taskId)!;
+      const children = tasks.filter((t) => t.parentId === taskId);
+      const ancestors: string[] = [];
+      for (let p = tasks.find((t) => t.id === task.parentId); p; p = tasks.find((t) => t.id === p!.parentId)) {
+        ancestors.unshift(p.title);
+      }
+      const sections = [`## 할 일\n\n- ${task.title}`];
+      if (children.length > 0) {
+        sections.push(`## 세부 작업\n\n${children.map((c) => `- [ ] ${c.title}`).join("\n")}`);
+      }
+      if (ancestors.length > 0) sections.push(`## 상위 작업\n\n${ancestors.join(" › ")}`);
+      sections.push("## 완료 조건\n\n- [ ] 기능이 동작하고 관련 테스트를 통과한다");
+      return { title: task.title, body: `${sections.join("\n\n")}\n\n---\nTask: ${task.id}` };
+    },
+    /** POST /tasks/:taskId/github-issues 의 목업: 다음 번호로 OPEN Issue를 만들고 그 Task에 매핑한다. */
+    createIssue(
+      projectId: string,
+      taskId: string,
+      input: { title: string; body: string }
+    ): { issue: Omit<GithubItem, "itemType">; link: TaskGithubLink } {
+      const issues = ensure(issuesByProject, projectId);
+      const pulls = ensure(pullsByProject, projectId);
+      // GitHub은 Issue와 PR이 번호를 함께 쓴다.
+      const number = Math.max(0, ...issues.map((i) => i.number), ...pulls.map((p) => p.number)) + 1;
+      const item: MockGithubItem = { number, title: input.title, state: "OPEN", assignees: [] };
+      issues.unshift(item);
+      const link = db.github.createLink(projectId, { taskId, itemType: "issue", githubItemNumber: number });
+      return { issue: toServerItem(projectId, "issue", item), link };
+    },
     removeLink(projectId: string, linkId: string): boolean {
       const links = ensure(linksByProject, projectId);
       const index = links.findIndex((link) => link.id === linkId);

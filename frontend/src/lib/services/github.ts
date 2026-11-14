@@ -26,6 +26,12 @@ export type SyncResult = {
 
 type ServerGithubItem = Omit<GithubItem, "itemType">;
 
+/** GET /tasks/:taskId/github-issues/draft 응답 */
+export type IssueDraft = { title: string; body: string };
+
+/** POST /tasks/:taskId/github-issues 응답. link는 매핑 API와 같은 형식이다. */
+export type CreatedIssue = { issue: ServerGithubItem; link: TaskGithubLink };
+
 function withType(itemType: GithubItemType) {
   return (items: ServerGithubItem[]): GithubItem[] =>
     items.map((item) => ({ ...item, itemType }));
@@ -100,6 +106,22 @@ export const githubApi = {
    */
   listProjectLinks(projectId: string) {
     return apiGet<TaskGithubLink[]>(`/api/projects/${projectId}/github-links`);
+  },
+
+  /**
+   * Task로 만들 Issue의 기본 초안(팀원 A 10회차). GitHub을 호출하지 않는다.
+   * AI 본문 생성(팀원 B)이 생기면 화면은 그 결과를, 실패하면 이 초안을 쓴다.
+   */
+  getIssueDraft(taskId: string) {
+    return apiGet<IssueDraft>(`/api/tasks/${taskId}/github-issues/draft`);
+  },
+
+  /**
+   * 연결 저장소에 Issue를 만들고 그 Task에 OPEN으로 매핑한다. 생략한 제목·본문은 초안으로 채운다.
+   * 서버는 같은 Task로 Issue를 또 만드는 것을 막지 않으므로 중복 확인은 화면이 한다.
+   */
+  createIssueFromTask(taskId: string, input: Partial<IssueDraft>) {
+    return apiPost<CreatedIssue>(`/api/tasks/${taskId}/github-issues`, input);
   },
 
   /** 매핑 해제. GitHub의 Issue/PR은 바뀌지 않는다. 이미 해제됐으면 404 LINK_NOT_FOUND. */

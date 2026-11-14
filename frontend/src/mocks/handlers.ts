@@ -435,6 +435,41 @@ export const handlers = [
     return ok(link, "Task에 매핑했어요");
   }),
 
+  // Task에서 GitHub Issue 만들기(팀원 A 10회차, docs/api/api-github.md). 프로젝트 멤버면 누구나.
+  http.get("*/api/tasks/:taskId/github-issues/draft", ({ params }) => {
+    const taskId = params.taskId as string;
+    const projectId = db.tasks.findProjectByTask(taskId);
+    if (!projectId) return fail("TASK_NOT_FOUND", "Task를 찾을 수 없어요", 404);
+    return handle(() => {
+      requireRole(projectId);
+      return ok(db.github.issueDraft(projectId, taskId));
+    });
+  }),
+
+  http.post("*/api/tasks/:taskId/github-issues", async ({ params, request }) => {
+    const taskId = params.taskId as string;
+    const projectId = db.tasks.findProjectByTask(taskId);
+    if (!projectId) return fail("TASK_NOT_FOUND", "Task를 찾을 수 없어요", 404);
+    const body = (await request.json()) as { title?: unknown; body?: unknown };
+    return handle(() => {
+      requireLinkedRepository(requireRole(projectId));
+      const draft = db.github.issueDraft(projectId, taskId);
+      const title = body.title === undefined ? draft.title : body.title;
+      const text = body.body === undefined ? draft.body : body.body;
+      if (typeof title !== "string" || title.trim().length < 1 || title.length > 256) {
+        return fail("VALIDATION_ERROR", "Issue 제목은 1~256자여야 합니다.");
+      }
+      if (typeof text !== "string" || text.length > 60000) {
+        return fail("VALIDATION_ERROR", "Issue 본문은 60,000자 이하여야 합니다.");
+      }
+      return ok(
+        db.github.createIssue(projectId, taskId, { title: title.trim(), body: text }),
+        "Issue를 만들고 Task에 매핑했어요",
+        201
+      );
+    });
+  }),
+
   // 프로젝트 전체 매핑 조회. 삭제된 Task의 매핑(taskId: null)도 포함한다.
   http.get("*/api/projects/:id/github-links", ({ params }) => {
     return ok(db.github.listLinks(params.id as string));
