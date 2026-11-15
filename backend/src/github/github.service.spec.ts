@@ -7,6 +7,13 @@ import { UsersService } from '../users/users.service';
 import { GithubIssueResponse } from './dto/github-issue.dto';
 import { GithubPullResponse } from './dto/github-pull.dto';
 import { GithubRepositoryResponse } from './dto/github-repository.dto';
+import {
+  checkTextFilePath,
+  GithubTextFileError,
+  TEXT_FILE_LIST_MAX_COUNT,
+  TEXT_FILE_MAX_BYTES,
+  TEXT_FILE_PATH_MAX_LENGTH,
+} from './dto/github-text-file.dto';
 import { GithubService } from './github.service';
 
 const issueFixture = (overrides: Partial<GithubIssueResponse> = {}): GithubIssueResponse => ({
@@ -1195,6 +1202,338 @@ describe('GithubService', () => {
         await expect(httpErrorOf(service.listOpenIssuesForAnalysis(context))).resolves.toEqual({
           status: 502,
           errorCode: ErrorCode.GITHUB_API_ERROR,
+        });
+      });
+    });
+
+    describe('저장소 문서(.md/.txt) 목록·읽기 (11회차 B, 선택 문서)', () => {
+      const blob = (path: string, size = 100) => ({ path, type: 'blob', size, sha: 'x', mode: '100644' });
+      const treeResponse = (tree: unknown[], truncated = false) => jsonResponse({ sha: 'h', tree, truncated });
+      const textFileErrorOf = async (promise: Promise<unknown>) => {
+        const error = await promise.catch((e: unknown) => e);
+        expect(error).toBeInstanceOf(GithubTextFileError);
+        return { reason: (error as GithubTextFileError).reason, path: (error as GithubTextFileError).path };
+      };
+      const fileResponse = (text: string, overrides: Record<string, unknown> = {}) =>
+        jsonResponse({
+          type: 'file',
+          path: 'docs/plan.md',
+          size: Buffer.byteLength(text),
+          html_url: 'https://github.com/creative-semester26/backend/blob/main/docs/plan.md',
+          encoding: 'base64',
+          content: githubBase64(text),
+          ...overrides,
+        });
+
+      describe('listRepositoryTextFiles', () => {
+        it('HEAD 트리를 recursive=1로 한 번 조회하고 위치와 상관없이 .md/.txt 파일만 돌려준다', async () => {
+          fetchMock.mockResolvedValue(
+            treeResponse([
+              blob('README.md', 1200),
+              { path: 'docs', type: 'tree' },
+              blob('docs/plan.md', 300),
+              blob('notes/MEETING.TXT', 50),
+              blob('src/main.ts'),
+              blob('docs/diagram.png'),
+              blob('docs/readme.markdown'),
+              { path: 'lib/sub', type: 'commit' },
+              { path: 'docs/folder.md', type: 'tree' },
+            ]),
+          );
+
+          await expect(service.listRepositoryTextFiles(context)).resolves.toEqual({
+            files: [
+              { path: 'README.md', size: 1200 },
+              { path: 'docs/plan.md', size: 300 },
+              { path: 'notes/MEETING.TXT', size: 50 },
+            ],
+            truncated: false,
+            omittedFileCount: 0,
+          });
+          expect(calledUrls()).toEqual([`${REPO_API_URL}/git/trees/HEAD?recursive=1`]);
+          const [, init] = fetchMock.mock.calls[0] as [URL, RequestInit];
+          expect(init.headers).toMatchObject({ Authorization: 'Bearer gho_secret' });
+          expect(prisma.project.findUnique).not.toHaveBeenCalled();
+        });
+
+        it('생성물·의존성 폴더(어느 단계든, 대소문자 무시)와 민감한 이름은 뺀다', async () => {
+          fetchMock.mockResolvedValue(
+            treeResponse([
+              blob('node_modules/pkg/README.md'),
+              blob('packages/a/node_modules/b/CHANGELOG.md'),
+              blob('vendor/lib/notes.md'),
+              blob('Dist/notes.md'),
+              blob('frontend/build/out.txt'),
+              blob('.git/description.txt'),
+              blob('docs/secret-plan.md'),
+              blob('docs/Credentials.md'),
+              blob('ops/password-reset.txt'),
+              blob('docs/api-token.md'),
+              blob('private/notes.md'),
+              blob('config/.env.example.md'),
+              blob('docs/building.md'),
+              blob('docs/distribution.md'),
+            ]),
+          );
+
+          const { files } = await service.listRepositoryTextFiles(context);
+
+          // build·dist는 폴더 이름이 정확히 같을 때만 뺀다(building.md, distribution.md는 남는다)
+          expect(files.map((file) => file.path)).toEqual(['docs/building.md', 'docs/distribution.md']);
+        });
+
+        it(`${TEXT_FILE_MAX_BYTES}바이트를 넘거나 크기가 없는 파일은 뺀다(정확히 한도면 남긴다)`, async () => {
+          fetchMock.mockResolvedValue(
+            treeResponse([
+              blob('docs/exact.md', TEXT_FILE_MAX_BYTES),
+              blob('docs/large.md', TEXT_FILE_MAX_BYTES + 1),
+              { path: 'docs/nosize.md', type: 'blob' },
+            ]),
+          );
+
+          const { files } = await service.listRepositoryTextFiles(context);
+
+          expect(files).toEqual([{ path: 'docs/exact.md', size: TEXT_FILE_MAX_BYTES }]);
+        });
+
+        it('심볼릭 링크(mode 120000)는 .md/.txt 이름이어도 빼고, 일반·실행 파일 모드는 남긴다', async () => {
+          fetchMock.mockResolvedValue(
+            treeResponse([
+              { ...blob('docs/notes.md'), mode: '120000' },
+              { ...blob('LINK.TXT'), mode: '120000' },
+              blob('docs/plan.md'),
+              { ...blob('scripts/run.txt'), mode: '100755' },
+              { path: 'docs/nomode.md', type: 'blob', size: 10 },
+            ]),
+          );
+
+          const { files } = await service.listRepositoryTextFiles(context);
+
+          expect(files.map((file) => file.path)).toEqual(['docs/nomode.md', 'docs/plan.md', 'scripts/run.txt']);
+        });
+
+        it('얕은 경로부터, 같은 깊이는 경로 문자열 순으로 정렬한다', async () => {
+          fetchMock.mockResolvedValue(
+            treeResponse([blob('b/z.md'), blob('a/b/c.md'), blob('z.md'), blob('B.md'), blob('a/y.txt'), blob('a.md')]),
+          );
+
+          const { files } = await service.listRepositoryTextFiles(context);
+
+          expect(files.map((file) => file.path)).toEqual(['B.md', 'a.md', 'z.md', 'a/y.txt', 'b/z.md', 'a/b/c.md']);
+        });
+
+        it(`${TEXT_FILE_LIST_MAX_COUNT}개까지만 돌려주고 나머지 수를 남긴다`, async () => {
+          const tree = Array.from({ length: TEXT_FILE_LIST_MAX_COUNT + 5 }, (_, i) =>
+            blob(`docs/${String(i).padStart(3, '0')}.md`),
+          );
+          fetchMock.mockResolvedValue(treeResponse([...tree, blob('docs/deep/last.md')]));
+
+          const result = await service.listRepositoryTextFiles(context);
+
+          expect(result.files).toHaveLength(TEXT_FILE_LIST_MAX_COUNT);
+          expect(result.files[0].path).toBe('docs/000.md');
+          expect(result.files.map((file) => file.path)).not.toContain('docs/deep/last.md');
+          expect(result.omittedFileCount).toBe(6);
+        });
+
+        it('GitHub가 트리를 잘라 보내면 truncated: true로 알린다', async () => {
+          fetchMock.mockResolvedValue(treeResponse([blob('README.md')], true));
+
+          await expect(service.listRepositoryTextFiles(context)).resolves.toMatchObject({
+            files: [{ path: 'README.md', size: 100 }],
+            truncated: true,
+          });
+        });
+
+        it('커밋이 없는 빈 저장소(409)는 빈 목록이다', async () => {
+          fetchMock.mockResolvedValue(jsonResponse({ message: 'Git Repository is empty.' }, 409));
+
+          await expect(service.listRepositoryTextFiles(context)).resolves.toEqual({
+            files: [],
+            truncated: false,
+            omittedFileCount: 0,
+          });
+        });
+
+        it('tree가 없거나 항목이 이상해도 빈 목록으로 견딘다', async () => {
+          fetchMock.mockResolvedValue(jsonResponse({ sha: 'h', tree: [null, { type: 'blob', size: 1 }, 'x'] }));
+
+          await expect(service.listRepositoryTextFiles(context)).resolves.toEqual({
+            files: [],
+            truncated: false,
+            omittedFileCount: 0,
+          });
+        });
+
+        it.each([
+          ...githubErrorCases,
+          {
+            name: '저장소를 찾을 수 없음(404)',
+            response: () => jsonResponse({ message: 'Not Found' }, 404),
+            expected: { status: 404, errorCode: ErrorCode.GITHUB_API_ERROR },
+          },
+        ])('$name → 기존 규칙대로 $expected.status $expected.errorCode', async ({ response, expected }) => {
+          fetchMock.mockResolvedValue(response());
+
+          await expect(httpErrorOf(service.listRepositoryTextFiles(context))).resolves.toEqual(expected);
+        });
+
+        it('GitHub에 연결하지 못하면 502 GITHUB_API_ERROR다', async () => {
+          fetchMock.mockRejectedValue(new TypeError('fetch failed'));
+
+          await expect(httpErrorOf(service.listRepositoryTextFiles(context))).resolves.toEqual({
+            status: 502,
+            errorCode: ErrorCode.GITHUB_API_ERROR,
+          });
+        });
+      });
+
+      describe('getRepositoryTextFile', () => {
+        it('Contents API로 읽어 base64를 UTF-8로 디코딩한다(BOM 제거)', async () => {
+          const markdown = '﻿# 기획\n\n- 로그인\n- 대시보드 😀\n';
+          fetchMock.mockResolvedValue(fileResponse(markdown));
+
+          await expect(service.getRepositoryTextFile(context, 'docs/plan.md')).resolves.toEqual({
+            path: 'docs/plan.md',
+            htmlUrl: 'https://github.com/creative-semester26/backend/blob/main/docs/plan.md',
+            size: Buffer.byteLength(markdown),
+            content: '# 기획\n\n- 로그인\n- 대시보드 😀\n',
+          });
+          expect(calledUrls()).toEqual([`${REPO_API_URL}/contents/docs/plan.md`]);
+          const [, init] = fetchMock.mock.calls[0] as [URL, RequestInit];
+          expect(init.headers).toMatchObject({ Authorization: 'Bearer gho_secret' });
+        });
+
+        it('경로를 / 단위로 나눠 각 단계를 인코딩한다(공백·한글·#·?·%)', async () => {
+          // 응답 path는 요청 경로와 같아야 한다(경로가 다르면 NOT_FILE)
+          fetchMock
+            .mockResolvedValueOnce(fileResponse('내용', { path: '회의 기록/1주차 #1?.md' }))
+            .mockResolvedValueOnce(fileResponse('내용', { path: 'docs/100%.txt' }));
+
+          await service.getRepositoryTextFile(context, '회의 기록/1주차 #1?.md');
+          await service.getRepositoryTextFile(context, 'docs/100%.txt');
+
+          expect(calledUrls()).toEqual([
+            `${REPO_API_URL}/contents/${encodeURIComponent('회의 기록')}/${encodeURIComponent('1주차 #1?.md')}`,
+            `${REPO_API_URL}/contents/docs/100%25.txt`,
+          ]);
+        });
+
+        it.each([
+          ['빈 경로', '', 'INVALID_PATH'],
+          ['절대 경로', '/docs/plan.md', 'INVALID_PATH'],
+          ['상위 폴더(..)', 'docs/../secret.md', 'INVALID_PATH'],
+          ['맨 앞 ..', '../other/README.md', 'INVALID_PATH'],
+          ['현재 폴더(.)', './docs/plan.md', 'INVALID_PATH'],
+          ['백슬래시', 'docs\\plan.md', 'INVALID_PATH'],
+          ['빈 단계(//)', 'docs//plan.md', 'INVALID_PATH'],
+          ['끝이 /', 'docs/plan.md/', 'INVALID_PATH'],
+          ['제어문자(줄바꿈)', 'docs/pl\nan.md', 'INVALID_PATH'],
+          ['NUL', 'docs/plan\u0000.md', 'INVALID_PATH'],
+          ['너무 긴 경로', `${'a'.repeat(TEXT_FILE_PATH_MAX_LENGTH)}.md`, 'INVALID_PATH'],
+          ['다른 확장자', 'src/main.ts', 'UNSUPPORTED_EXTENSION'],
+          ['확장자 없음', 'LICENSE', 'UNSUPPORTED_EXTENSION'],
+          ['의존성 폴더', 'node_modules/pkg/README.md', 'EXCLUDED'],
+          ['민감한 이름', 'docs/github-token.txt', 'EXCLUDED'],
+          ['.env 포함', 'config/.env.local.md', 'EXCLUDED'],
+        ])('%s이면 GitHub를 호출하지 않고 %s', async (_label, path, reason) => {
+          await expect(textFileErrorOf(service.getRepositoryTextFile(context, path))).resolves.toEqual({
+            reason,
+            path,
+          });
+          expect(fetchMock).not.toHaveBeenCalled();
+        });
+
+        it('문자열이 아닌 경로도 INVALID_PATH다', async () => {
+          await expect(
+            textFileErrorOf(service.getRepositoryTextFile(context, 123 as unknown as string)),
+          ).resolves.toEqual({ reason: 'INVALID_PATH', path: '' });
+          expect(checkTextFilePath(undefined)).toBe('INVALID_PATH');
+          expect(fetchMock).not.toHaveBeenCalled();
+        });
+
+        it('경로 길이가 정확히 한도면 허용한다', () => {
+          expect(checkTextFilePath(`${'a'.repeat(TEXT_FILE_PATH_MAX_LENGTH - 3)}.md`)).toBeNull();
+        });
+
+        it.each([
+          ['GitHub에 없음(404)', () => jsonResponse({ message: 'Not Found' }, 404), 'NOT_FOUND'],
+          ['폴더(배열 응답)', () => jsonResponse([{ type: 'file', path: 'docs/plan.md/a.md' }]), 'NOT_FILE'],
+          ['심볼릭 링크', () => fileResponse('x', { type: 'symlink' }), 'NOT_FILE'],
+          ['서브모듈', () => fileResponse('x', { type: 'submodule' }), 'NOT_FILE'],
+          ['size가 한도 초과', () => fileResponse('x', { size: TEXT_FILE_MAX_BYTES + 1 }), 'TOO_LARGE'],
+          [
+            '디코딩한 내용이 한도 초과',
+            () => fileResponse('a'.repeat(TEXT_FILE_MAX_BYTES + 1), { size: 10 }),
+            'TOO_LARGE',
+          ],
+          ['1MB 초과로 encoding none', () => fileResponse('', { encoding: 'none', content: '' }), 'NOT_TEXT'],
+          ['content 없음', () => fileResponse('x', { content: undefined }), 'NOT_TEXT'],
+          [
+            'UTF-8이 아님(CP949 바이트)',
+            () => fileResponse('', { content: Buffer.from([0xc7, 0xd1, 0xb1, 0xdb]).toString('base64') }),
+            'NOT_TEXT',
+          ],
+          ['NUL 포함(바이너리)', () => fileResponse('abc\u0000def'), 'NOT_TEXT'],
+        ])('%s → GithubTextFileError %s (그 파일만 건너뛸 수 있다)', async (_label, response, reason) => {
+          fetchMock.mockResolvedValue(response());
+
+          await expect(textFileErrorOf(service.getRepositoryTextFile(context, 'docs/plan.md'))).resolves.toEqual({
+            reason,
+            path: 'docs/plan.md',
+          });
+        });
+
+        it.each([
+          [
+            '심볼릭 링크를 따라가 대상 파일(민감한 이름)을 돌려줌',
+            () => fileResponse('SECRET=1', { path: 'config/.env.production' }),
+          ],
+          ['다른 파일 경로', () => fileResponse('x', { path: 'docs/other.md' })],
+          ['대소문자만 다름', () => fileResponse('x', { path: 'docs/Plan.md' })],
+          ['path 없음', () => fileResponse('x', { path: undefined })],
+        ])('응답 path가 요청 경로와 다르면(%s) 내용을 돌려주지 않고 NOT_FILE', async (_label, response) => {
+          fetchMock.mockResolvedValue(response());
+
+          const error = await service.getRepositoryTextFile(context, 'docs/plan.md').catch((e: unknown) => e);
+
+          expect(error).toBeInstanceOf(GithubTextFileError);
+          expect(error).toMatchObject({ reason: 'NOT_FILE', path: 'docs/plan.md' });
+          expect(JSON.stringify(error)).not.toContain('SECRET');
+        });
+
+        it(`정확히 ${TEXT_FILE_MAX_BYTES}바이트인 파일과 빈 파일은 읽는다`, async () => {
+          const exact = 'a'.repeat(TEXT_FILE_MAX_BYTES);
+          fetchMock.mockResolvedValueOnce(fileResponse(exact)).mockResolvedValueOnce(fileResponse(''));
+
+          await expect(service.getRepositoryTextFile(context, 'docs/plan.md')).resolves.toMatchObject({
+            size: TEXT_FILE_MAX_BYTES,
+            content: exact,
+          });
+          await expect(service.getRepositoryTextFile(context, 'docs/plan.md')).resolves.toMatchObject({
+            size: 0,
+            content: '',
+          });
+        });
+
+        it.each(githubErrorCases)(
+          '$name → 저장소 전체 문제라 기존 규칙대로 $expected.status $expected.errorCode',
+          async ({ response, expected }) => {
+            fetchMock.mockResolvedValue(response());
+
+            await expect(httpErrorOf(service.getRepositoryTextFile(context, 'docs/plan.md'))).resolves.toEqual(
+              expected,
+            );
+          },
+        );
+
+        it('GitHub에 연결하지 못하면 502 GITHUB_API_ERROR다', async () => {
+          fetchMock.mockRejectedValue(new TypeError('fetch failed'));
+
+          await expect(httpErrorOf(service.getRepositoryTextFile(context, 'docs/plan.md'))).resolves.toEqual({
+            status: 502,
+            errorCode: ErrorCode.GITHUB_API_ERROR,
+          });
         });
       });
     });

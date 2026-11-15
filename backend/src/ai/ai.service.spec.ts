@@ -2,6 +2,7 @@ import { ConfigService } from '@nestjs/config';
 import OpenAI from 'openai';
 import { AiService } from './ai.service';
 import {
+  REPOSITORY_DOCUMENT_INSTRUCTIONS,
   REPOSITORY_TASK_INSTRUCTIONS,
   RepositoryAnalysisInput,
   RepositoryContentEmptyError,
@@ -249,6 +250,53 @@ describe('AiService', () => {
         duplicateIssueNumbers: [12],
       });
       expect(draft.unmappedIssues.map((issue) => issue.number)).toEqual([20]);
+    });
+
+    describe('선택 문서 (11회차 B)', () => {
+      beforeEach(() => {
+        parseMock.mockResolvedValue({
+          status: 'completed',
+          output_parsed: { tasks: [{ title: '인증', issueNumbers: [12], children: [] }] },
+        });
+      });
+
+      it.each([
+        ['documents 없음', {}],
+        ['documents: []', { documents: [] }],
+      ])('%s이면 기존 지시문 그대로이고 초안에 documents가 없다', async (_label, overrides) => {
+        const draft = await service.generateRepositoryTaskDraft(repositoryInput(overrides));
+
+        expect(parseMock.mock.calls[0][0].instructions).toBe(REPOSITORY_TASK_INSTRUCTIONS);
+        expect(JSON.parse(parseMock.mock.calls[0][0].input)).not.toHaveProperty('documents');
+        expect(draft).not.toHaveProperty('documents');
+      });
+
+      it('문서가 입력에 들어가면 문서 지침을 붙여 보내고 처리 결과를 초안에 담는다', async () => {
+        const draft = await service.generateRepositoryTaskDraft(
+          repositoryInput({ documents: [{ path: 'docs/plan.md', content: '로그인 기획' }] }),
+        );
+
+        const request = parseMock.mock.calls[0][0];
+        expect(request.instructions).toBe(`${REPOSITORY_TASK_INSTRUCTIONS} ${REPOSITORY_DOCUMENT_INSTRUCTIONS}`);
+        expect(JSON.parse(request.input).documents).toEqual([
+          { path: 'docs/plan.md', content: '로그인 기획', truncated: false },
+        ]);
+        expect(draft.documents).toEqual({ included: [{ path: 'docs/plan.md', truncated: false }], skipped: [] });
+        // 기존 응답 검증(Issue 번호·깊이·개수)은 그대로 거친다
+        expect(draft.tasks).toEqual([{ title: '인증', issueNumbers: [12], children: [] }]);
+      });
+
+      it('넘긴 문서를 모두 건너뛰면 기존 지시문 그대로이고 건너뛴 이유만 담는다', async () => {
+        const draft = await service.generateRepositoryTaskDraft(
+          repositoryInput({ documents: [{ path: 'README.md', content: '# 중복' }] }),
+        );
+
+        expect(parseMock.mock.calls[0][0].instructions).toBe(REPOSITORY_TASK_INSTRUCTIONS);
+        expect(draft.documents).toEqual({
+          included: [],
+          skipped: [{ path: 'README.md', reason: 'DUPLICATE_README' }],
+        });
+      });
     });
 
     it('README가 없어도 열린 Issue만으로 초안을 만든다', async () => {

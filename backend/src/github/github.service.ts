@@ -30,6 +30,16 @@ import {
   GithubRepositoryResponse,
   toGithubRepositoryDto,
 } from './dto/github-repository.dto';
+import {
+  checkTextFilePath,
+  GithubTextFileDto,
+  GithubTextFileError,
+  GithubTextFileListDto,
+  GithubTreeResponse,
+  toContentsPath,
+  toGithubTextFileDto,
+  toGithubTextFileListDto,
+} from './dto/github-text-file.dto';
 
 const GITHUB_API_BASE_URL = 'https://api.github.com';
 // GitHub REST API의 페이지당 최대값. Issue/PR/Repository 목록은 현재 이 크기의 첫 페이지까지만 조회한다.
@@ -242,6 +252,54 @@ export class GithubService {
     });
 
     return items.filter((item) => !item.pull_request).map(toGithubIssueAnalysisDto);
+  }
+
+  /**
+   * 저장소 분석에 고를 수 있는 .md/.txt 문서 목록(11회차 B). 기본 브랜치(HEAD)의 Git 트리 한 번으로 조회한다.
+   * - 확장자로만 판단하고, 생성물·의존성 폴더와 민감한 이름, 200KB 초과 파일은 뺀다(checkTextFilePath).
+   * - 얕은 경로부터 최대 200개. GitHub가 트리를 잘라 보냈으면 truncated: true.
+   * - 커밋이 없는 빈 저장소(GitHub 409)는 빈 목록이다. 그 밖의 실패는 기존 규칙(GITHUB_API_ERROR)을 따른다.
+   * 권한·저장소·토큰 확인은 호출하는 쪽이 getRepositoryContext로 먼저 끝낸다.
+   */
+  async listRepositoryTextFiles(context: GithubRepositoryContext): Promise<GithubTextFileListDto> {
+    const repoPath = this.repositoryPath(context.owner, context.repo);
+    const response = await this.fetchGithub(context.accessToken, `${repoPath}/git/trees/HEAD`, {
+      recursive: 1,
+    });
+
+    if (response.status === HttpStatus.CONFLICT) {
+      return { files: [], truncated: false, omittedFileCount: 0 };
+    }
+    if (!response.ok) {
+      throw this.toGithubApiException(response);
+    }
+
+    return toGithubTextFileListDto((await response.json()) as GithubTreeResponse);
+  }
+
+  /**
+   * 저장소 문서 하나를 UTF-8 텍스트로 읽는다(11회차 B). GET /repos/{owner}/{repo}/contents/{path}
+   * - 경로가 잘못됐거나(INVALID_PATH·UNSUPPORTED_EXTENSION·EXCLUDED) GitHub에 없거나(NOT_FOUND),
+   *   파일이 아니거나(NOT_FILE) 너무 크거나(TOO_LARGE) 텍스트가 아니면(NOT_TEXT) GithubTextFileError.
+   *   잘못된 경로는 GitHub를 호출하지 않는다. 호출하는 쪽은 이 오류로 그 파일만 건너뛸 수 있다.
+   * - 토큰 만료·권한·rate limit·5xx·연결 실패는 저장소 전체 문제라 기존 규칙(GITHUB_API_ERROR)으로 던진다.
+   * 권한·저장소·토큰 확인은 호출하는 쪽이 getRepositoryContext로 먼저 끝낸다.
+   */
+  async getRepositoryTextFile(context: GithubRepositoryContext, path: string): Promise<GithubTextFileDto> {
+    const invalid = checkTextFilePath(path);
+    if (invalid) throw new GithubTextFileError(invalid, typeof path === 'string' ? path : '');
+
+    const repoPath = this.repositoryPath(context.owner, context.repo);
+    const response = await this.fetchGithub(context.accessToken, `${repoPath}/contents/${toContentsPath(path)}`);
+
+    if (response.status === HttpStatus.NOT_FOUND) {
+      throw new GithubTextFileError('NOT_FOUND', path);
+    }
+    if (!response.ok) {
+      throw this.toGithubApiException(response);
+    }
+
+    return toGithubTextFileDto(path, await response.json());
   }
 
   /**
