@@ -80,3 +80,25 @@ describe("Task 이동 (상위 Task 변경)", () => {
     expect(screen.queryByRole("option", { name: /LLM API 연동 모듈 구현/ })).toBeNull();
   });
 });
+
+describe("점검 사항 (11회차 D, frontend/docs/qa/2026-11-member-d-ui-audit.md)", () => {
+  it("AI 기능 분해 버튼은 하드코딩 색 대신 그라데이션 토큰을 쓴다", () => {
+    render(
+      <TaskTree projectId="1" myRole="OWNER" initialTasks={mockTaskTree} links={[]} />
+    );
+    const button = screen.getByRole("button", { name: "AI 기능 분해" });
+    expect(button).toHaveClass("to-ai-gradient-end");
+    expect(button.className).not.toMatch(/emerald/);
+  });
+
+  it("펼치기/접기 버튼과 Task 행 버튼은 24px 이상이다", () => {
+    render(
+      <TaskTree projectId="1" myRole="OWNER" initialTasks={mockTaskTree} links={[]} />
+    );
+    const toggle = screen.getAllByRole("button", { name: "펼치기/접기" })[0];
+    expect(toggle).toHaveClass("size-6");
+    expect(screen.getByRole("button", { name: /회원 인증 및 프로젝트 관리/ })).toHaveClass(
+      "min-h-6"
+    );
+  });
+});

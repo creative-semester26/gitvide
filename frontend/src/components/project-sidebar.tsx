@@ -61,6 +61,20 @@ function NavItem({
   );
 }
 
+/**
+ * 사이드바 메뉴에 없는 하위 화면. GNB에는 화면 이름을, 사이드바에는 속한 메뉴를 현재 위치로 보여 준다.
+ */
+const SUB_PAGES = [
+  { suffix: "/tasks/from-repository", parent: "/tasks", label: "레포로 Task Tree 만들기" },
+];
+
+function subPageOf(pathname: string | null) {
+  const match = pathname?.match(/^(\/projects\/[^/]+)(\/.*)$/);
+  if (!match) return undefined;
+  const page = SUB_PAGES.find((sub) => sub.suffix === match[2]);
+  return page && { label: page.label, parentHref: `${match[1]}${page.parent}` };
+}
+
 function SidebarContent({
   navItems,
   pathname,
@@ -84,7 +98,7 @@ function SidebarContent({
           <NavItem
             key={item.href}
             {...item}
-            active={pathname === item.href}
+            active={pathname === item.href || subPageOf(pathname)?.parentHref === item.href}
             onNavigate={onNavigate}
           />
         ))}
@@ -110,7 +124,8 @@ export function ProjectShell({
   const [isOpen, setIsOpen] = useState(false);
   const [projectName, setProjectName] = useState("프로젝트");
   const navItems = projectNavItems(projectId);
-  const currentPage = navItems.find((item) => item.href === pathname)?.label;
+  const currentPage =
+    navItems.find((item) => item.href === pathname)?.label ?? subPageOf(pathname)?.label;
   // 다른 프로젝트로 옮길 때 지금 보던 화면을 유지하려고, 프로젝트 id 뒤의 경로를 떼어 둔다.
   const section = pathname?.slice(`/projects/${projectId}`.length) || "/dashboard";
 
@@ -166,7 +181,7 @@ export function ProjectShell({
             <nav aria-label="현재 위치" className="flex min-w-0 items-center gap-1.5 text-sm">
               <Link
                 href="/projects"
-                className="hidden shrink-0 text-muted-foreground hover:text-foreground sm:inline"
+                className="hidden shrink-0 rounded-sm py-0.5 text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:inline"
               >
                 내 프로젝트
               </Link>

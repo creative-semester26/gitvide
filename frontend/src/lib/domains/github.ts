@@ -84,6 +84,33 @@ export type TaskGithubLink = {
   lastSyncedAt: string | null;
 };
 
+/**
+ * 매핑 자동 추천 한 건(팀원 D 제안 계약, 서버 미구현 — docs/handoff/2026-11-link-suggestions-proposal.md).
+ * PR 본문 `Task: <id>`·브랜치 `task/<id>-…`로 찾은 PR을 바로 매핑하지 않고 팀원이 확인하게 한다.
+ */
+export type LinkSuggestion = {
+  id: string;
+  itemType: "pr";
+  githubItemNumber: number;
+  title: string;
+  htmlUrl: string;
+  /** PR 작성자 GitHub 로그인 */
+  author: string;
+  /** GitHub author_association 그대로. OWNER·MEMBER·COLLABORATOR가 아니면 외부 기여자로 본다. */
+  authorAssociation: string;
+  /** 포크 저장소에서 연 PR인지 */
+  headRepoIsFork: boolean;
+  branch: string;
+  githubState: GithubItemState;
+  taskId: string;
+  taskTitle: string;
+  /** BODY: PR 본문 표기, BRANCH: 브랜치 이름 */
+  reason: "BODY" | "BRANCH";
+};
+
+/** 팀 안쪽 작성자로 보는 author_association 값 */
+export const TRUSTED_AUTHOR_ASSOCIATIONS = ["OWNER", "MEMBER", "COLLABORATOR"];
+
 /** 목록 화면에서 Issue/PR 한 건을 식별하는 key. */
 export function githubItemKey(item: {
   itemType: GithubItemType;
@@ -190,5 +217,89 @@ export const mockTaskGithubLinks: TaskGithubLink[] = [
     githubItemNumber: 30,
     githubState: "OPEN",
     lastSyncedAt: "2026-09-21T07:05:00Z",
+  },
+];
+
+/**
+ * 저장소 기반 Task Tree 초안(팀원 B 10주차, docs/api/api-github.md "저장소 기반 Task Tree 초안").
+ * **협의 전 초안** 계약이라 바뀔 수 있다. id·상태·담당자가 없는 재귀 트리다.
+ */
+export type RepositoryTaskDraftNode = {
+  title: string;
+  /** 이 Task에 연결할 열린 Issue 번호. 트리 전체에서 한 Issue는 한 Task에만 나온다 */
+  issueNumbers: number[];
+  children: RepositoryTaskDraftNode[];
+};
+
+/** 초안을 만들 때 AI에 넘긴 열린 Issue. mapped: false면 어떤 Task에도 연결되지 않았다 */
+export type RepositoryDraftIssue = {
+  number: number;
+  title: string;
+  htmlUrl: string;
+  labels: string[];
+  mapped: boolean;
+};
+
+/** POST /projects/:projectId/repository-task-drafts 응답 (DB에 저장하지 않음) */
+export type RepositoryTaskDraft = {
+  repositoryFullName: string;
+  readme: { path: string; htmlUrl: string } | null;
+  tasks: RepositoryTaskDraftNode[];
+  issues: RepositoryDraftIssue[];
+  source: {
+    readmeIncluded: boolean;
+    readmeTruncated: boolean;
+    issueCount: number;
+    /** 50개를 넘어 AI에 넘기지 않은 Issue 수(issues에도 없음) */
+    omittedIssueCount: number;
+    truncatedIssueBodyCount: number;
+  };
+  adjustments: {
+    invalidIssueNumbers: number[];
+    duplicateIssueNumbers: number[];
+    emptyTitleCount: number;
+    truncatedTitleCount: number;
+    depthLimitedCount: number;
+    droppedTaskCount: number;
+  };
+};
+
+/** 저장 응답의 트리. 요청과 같은 모양에 생성된 Task id가 붙는다 */
+export type AppliedDraftNode = {
+  id: string;
+  title: string;
+  issueNumbers: number[];
+  children: AppliedDraftNode[];
+};
+
+/** POST /projects/:projectId/repository-task-drafts/apply 응답 (201) */
+export type AppliedRepositoryTaskDraft = {
+  createdTaskCount: number;
+  createdLinkCount: number;
+  tasks: AppliedDraftNode[];
+};
+
+/** 목업: 저장소만 연결되고 Task가 없는 프로젝트 4의 열린 Issue(최근 생성순) */
+export const mockDocsSiteIssues: MockGithubItem[] = [
+  { number: 9, title: "다크 모드 코드 블록 색 대비", state: "OPEN", assignees: [] },
+  { number: 8, title: "GitHub Actions로 배포 자동화", state: "OPEN", assignees: [] },
+  { number: 5, title: "문서 검색 기능 추가", state: "OPEN", assignees: [] },
+  { number: 3, title: "사이드바 문서 구조 개편", state: "OPEN", assignees: [] },
+];
+
+/** 목업: 프로젝트 4 README·Issue로 AI가 만들었다고 가정한 고정 초안. #9는 어디에도 연결하지 않는다 */
+export const mockRepositoryTaskDraftTree: RepositoryTaskDraftNode[] = [
+  {
+    title: "문서 구조 정리",
+    issueNumbers: [3],
+    children: [
+      { title: "검색 기능", issueNumbers: [5], children: [] },
+      { title: "용어집 페이지", issueNumbers: [], children: [] },
+    ],
+  },
+  {
+    title: "배포 자동화",
+    issueNumbers: [8],
+    children: [{ title: "미리보기 배포", issueNumbers: [], children: [] }],
   },
 ];

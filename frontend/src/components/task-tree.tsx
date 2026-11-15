@@ -120,7 +120,7 @@ function TaskNode({
           onClick={() => onToggle(task.id)}
           aria-expanded={hasChildren ? expanded : undefined}
           className={cn(
-            "flex h-5 w-5 items-center justify-center text-muted-foreground",
+            "flex size-6 shrink-0 items-center justify-center rounded-sm text-muted-foreground",
             !hasChildren && "invisible"
           )}
           aria-label="펼치기/접기"
@@ -135,7 +135,7 @@ function TaskNode({
         <button
           type="button"
           onClick={() => onSelect(task.id)}
-          className="flex flex-1 items-center gap-3 text-left"
+          className="flex min-h-6 flex-1 items-center gap-3 text-left"
         >
           <span className="text-sm text-foreground">{task.title}</span>
           <TaskStatusBadge status={task.status} />
@@ -563,7 +563,7 @@ export function TaskTree({
           <div className="flex justify-end">
             <Button
               onClick={() => setIsAiDialogOpen(true)}
-              className="gap-2 bg-gradient-to-r from-primary to-emerald-400 text-primary-foreground hover:opacity-90"
+              className="gap-2 bg-gradient-to-r from-primary to-ai-gradient-end text-primary-foreground hover:opacity-90"
             >
               <Sparkles className="h-4 w-4" />
               AI 기능 분해

@@ -1,8 +1,8 @@
 "use client";
 
-import { use, useEffect, useState } from "react";
+import { use, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import { ExternalLink, Inbox } from "lucide-react";
+import { AlertCircle, ExternalLink, Inbox, RotateCw } from "lucide-react";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -15,6 +15,8 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { AvatarFallbackCircle } from "@/components/avatar-fallback-circle";
+import { CreateIssueEntry } from "@/components/create-issue-entry";
+import { LinkSuggestionsCard } from "@/components/link-suggestions-card";
 import { GithubStatusBadge } from "@/components/status-badge";
 import { EmptyState } from "@/components/empty-state";
 import { RepoNotLinkedState } from "@/components/repo-not-linked-state";
@@ -56,6 +58,21 @@ export default function GithubIssuesPage({
   const [repoLinked, setRepoLinked] = useState(true);
   // 매핑 목록 조회(팀원 B 8주차 API)가 실패하면 Issue/PR 목록은 그대로 보여주고 매핑 선택만 막는다.
   const [linksAvailable, setLinksAvailable] = useState(true);
+  // Issue를 만든 뒤 목록·매핑을 다시 불러오려고 값을 바꾼다.
+  const [reloadKey, setReloadKey] = useState(0);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  // 목록이 이미 있는 상태에서 다시 불러오기(Issue 만든 뒤 등)만 실패하면 목록은 두고 이것만 알린다.
+  const [refreshError, setRefreshError] = useState<string | null>(null);
+  const hasItems = useRef(false);
+  useEffect(() => {
+    hasItems.current = items !== null;
+  }, [items]);
+
+  function retryLoad() {
+    setLoadError(null);
+    setItems(null);
+    setReloadKey((n) => n + 1);
+  }
 
   useEffect(() => {
     let cancelled = false;
@@ -80,6 +97,7 @@ export default function GithubIssuesPage({
           setRepoLinked(false);
           return;
         }
+        setRefreshError(null);
         const [issues, pulls, linkData, taskData] = result;
         setItems([...issues, ...pulls]);
         setLinks(linkData ?? []);
@@ -89,13 +107,18 @@ export default function GithubIssuesPage({
       })
       .catch((err) => {
         if (cancelled) return;
-        toast.error(describeApiError(err, "Issue/PR 목록을 불러오지 못했어요"));
-        setItems([]);
+        const message = describeApiError(err, "잠시 후 다시 시도해 주세요");
+        if (hasItems.current) {
+          setRefreshError(message);
+          return;
+        }
+        // 빈 목록으로 두면 "아직 Issue나 PR이 없어요"로 잘못 안내하므로 실패를 따로 보여 준다.
+        setLoadError(message);
       });
     return () => {
       cancelled = true;
     };
-  }, [id]);
+  }, [id, reloadKey]);
 
   const filtered = (items ?? []).filter((item) =>
     filter === "전체" ? true : item.state === filter
@@ -144,9 +167,22 @@ export default function GithubIssuesPage({
 
   return (
     <div className="mx-auto w-full max-w-4xl px-4 py-6 sm:px-6 sm:py-10">
-      <h1 className="mb-6 text-heading-page font-semibold text-foreground">
-        Issue / PR 목록
-      </h1>
+      <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <h1 className="text-heading-page font-semibold text-foreground">Issue / PR 목록</h1>
+        {items !== null && repoLinked && (
+          <CreateIssueEntry
+            tasks={allTasks}
+            links={links}
+            linksAvailable={linksAvailable}
+            onCreated={() => setReloadKey((n) => n + 1)}
+          />
+        )}
+      </div>
+
+      {/* 추천은 상태 필터와 상관없으므로 필터 위에 둔다. */}
+      {items !== null && repoLinked && !loadError && (
+        <LinkSuggestionsCard projectId={id} onLinked={() => setReloadKey((n) => n + 1)} />
+      )}
 
       <Tabs value={filter} onValueChange={(v) => setFilter(v as typeof filter)} className="mb-6">
         <TabsList className="bg-secondary">
@@ -163,7 +199,44 @@ export default function GithubIssuesPage({
       </Tabs>
 
       <div className="space-y-3">
-        {items === null &&
+        {refreshError && (
+          <div
+            role="alert"
+            className="flex flex-col gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive sm:flex-row sm:items-center sm:justify-between"
+          >
+            <p>목록을 새로 불러오지 못했어요. 지금 보이는 목록은 이전 내용이에요. ({refreshError})</p>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setRefreshError(null);
+                setReloadKey((n) => n + 1);
+              }}
+              className="shrink-0 gap-2 border-border"
+            >
+              <RotateCw aria-hidden className="h-4 w-4" />
+              다시 시도
+            </Button>
+          </div>
+        )}
+
+        {loadError && (
+          <EmptyState
+            icon={AlertCircle}
+            size="compact"
+            title="Issue/PR 목록을 불러오지 못했어요"
+            description={loadError}
+            action={
+              <Button variant="outline" onClick={retryLoad} className="gap-2 border-border">
+                <RotateCw aria-hidden className="h-4 w-4" />
+                다시 시도
+              </Button>
+            }
+          />
+        )}
+
+        {!loadError &&
+          items === null &&
           Array.from({ length: 4 }).map((_, i) => (
             <Skeleton key={i} className="h-24 w-full" />
           ))}
@@ -263,7 +336,7 @@ export default function GithubIssuesPage({
                       href={item.htmlUrl}
                       target="_blank"
                       rel="noreferrer"
-                      className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
+                      className="flex min-h-6 items-center gap-1 rounded-sm text-xs text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
                     >
                       <ExternalLink className="h-3 w-3" />
                       GitHub
@@ -278,7 +351,11 @@ export default function GithubIssuesPage({
                     handleMap(item, value || null)
                   }
                 >
-                  <SelectTrigger className="w-full sm:w-48">
+                  <SelectTrigger
+                    className="w-full sm:w-48"
+                    // 카드마다 같은 "Task 매핑" 버튼이 여러 개라, 스크린리더에서 어느 항목인지 알 수 있게 한다.
+                    aria-label={`#${item.number} ${item.title}에 연결할 Task`}
+                  >
                     <SelectValue placeholder={mappingPlaceholder}>
                       {(value: string) =>
                         linksAvailable

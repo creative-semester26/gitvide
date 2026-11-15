@@ -5,9 +5,11 @@ import { resetDb } from "@/mocks/db";
 import type { ApiResponse } from "@/lib/api";
 import type { FlatTask, Task, TaskStatusUpdateResult } from "@/lib/domains/task";
 import type {
+  AppliedRepositoryTaskDraft,
   GithubItem,
   Repository,
   RepositoryConnection,
+  RepositoryTaskDraft,
   TaskGithubLink,
 } from "@/lib/domains/github";
 import type { Project } from "@/lib/domains/project";
@@ -612,11 +614,411 @@ describe("역할별 권한 (팀원 A 권한 표)", () => {
     expect(body.data).not.toHaveProperty("memberCount");
   });
 
+  it("상세·목록 응답의 taskCount는 실제 Task 수다(서버 _count.tasks)", async () => {
+    const one = await call<Project>("/api/projects/1");
+    const four = await call<Project>("/api/projects/4");
+    const list = await call<Project[]>("/api/projects");
+    if (!one.body.success || !four.body.success || !list.body.success) throw new Error("실패 응답");
+    expect(one.body.data.taskCount).toBe((await listTasks("1")).length);
+    expect(four.body.data.taskCount).toBe(0);
+    expect(list.body.data.find((p) => p.id === "4")?.taskCount).toBe(0);
+  });
+
   it("목록 응답에는 내 역할과 멤버 수가 있다", async () => {
     const { body } = await call<Array<{ id: string; myRole: string; memberCount: number }>>(
       "/api/projects"
     );
     if (!body.success) throw new Error("실패 응답");
-    expect(body.data.map((p) => p.myRole)).toEqual(["OWNER", "ADMIN", "MEMBER"]);
+    expect(body.data.map((p) => p.myRole)).toEqual(["OWNER", "ADMIN", "MEMBER", "OWNER"]);
+  });
+});
+
+describe("프로젝트 마감일·Discord 일일 요약 (팀원 A 11회차 계약)", () => {
+  const WEBHOOK = "https://discord.com/api/webhooks/123/secret-token_1";
+
+  it("마감일을 저장하고, 빈 문자열이면 해제한다", async () => {
+    const saved = await call<Project>("/api/projects/1", json("PATCH", { dueDate: "2026-12-21" }));
+    expect(saved.status).toBe(200);
+    if (!saved.body.success) throw new Error("실패 응답");
+    expect(saved.body.data.dueDate).toBe("2026-12-21");
+
+    const cleared = await call<Project>("/api/projects/1", json("PATCH", { dueDate: "" }));
+    if (!cleared.body.success) throw new Error("실패 응답");
+    expect(cleared.body.data.dueDate).toBeNull();
+  });
+
+  it("달력에 없는 날짜는 VALIDATION_ERROR다", async () => {
+    const { status, body } = await call<Project>(
+      "/api/projects/1",
+      json("PATCH", { dueDate: "2026-02-30" })
+    );
+    expect(status).toBe(400);
+    expect(body.success).toBe(false);
+    if (body.success) return;
+    expect(body.errorCode).toBe("VALIDATION_ERROR");
+  });
+
+  it("웹훅 주소를 저장하면 설정 여부만 돌려주고 주소는 응답에 넣지 않는다", async () => {
+    const res = await fetch(`${BASE}/api/projects/1`, {
+      headers: { "Content-Type": "application/json" },
+      ...json("PATCH", { discordWebhookUrl: WEBHOOK }),
+    });
+    const text = await res.text();
+    expect(res.status).toBe(200);
+    expect(text).not.toContain("secret-token_1");
+    expect((JSON.parse(text) as ApiResponse<Project>).success).toBe(true);
+    const detail = await call<Project>("/api/projects/1");
+    if (!detail.body.success) throw new Error("실패 응답");
+    expect(detail.body.data.discordWebhookConfigured).toBe(true);
+    expect(JSON.stringify(detail.body)).not.toContain("secret-token_1");
+  });
+
+  it("Discord 웹훅 형식이 아닌 주소는 VALIDATION_ERROR이고, null이면 해제한다", async () => {
+    const bad = await call<Project>(
+      "/api/projects/1",
+      json("PATCH", { discordWebhookUrl: "https://evil.com/api/webhooks/1/x" })
+    );
+    expect(bad.status).toBe(400);
+
+    await call<Project>("/api/projects/1", json("PATCH", { discordWebhookUrl: WEBHOOK }));
+    const cleared = await call<Project>("/api/projects/1", json("PATCH", { discordWebhookUrl: null }));
+    if (!cleared.body.success) throw new Error("실패 응답");
+    expect(cleared.body.data.discordWebhookConfigured).toBe(false);
+  });
+
+  it("MEMBER는 마감일·웹훅을 바꿀 수 없다", async () => {
+    const { status, body } = await call<Project>(
+      "/api/projects/3",
+      json("PATCH", { dueDate: "2026-12-21" })
+    );
+    expect(status).toBe(403);
+    if (body.success) throw new Error("성공하면 안 됨");
+    expect(body.errorCode).toBe("PROJECT_ACCESS_DENIED");
+  });
+
+  it("웹훅이 없으면 테스트 전송은 DISCORD_WEBHOOK_NOT_CONFIGURED다", async () => {
+    const { status, body } = await call("/api/projects/1/discord-summaries", { method: "POST" });
+    expect(status).toBe(400);
+    if (body.success) throw new Error("성공하면 안 됨");
+    expect(body.errorCode).toBe("DISCORD_WEBHOOK_NOT_CONFIGURED");
+  });
+
+  it("웹훅을 저장한 뒤 테스트 전송하면 보낸 시각과 내용을 준다", async () => {
+    await call<Project>("/api/projects/1", json("PATCH", { discordWebhookUrl: WEBHOOK }));
+    const { status, body } = await call<{ sentAt: string; content: string }>(
+      "/api/projects/1/discord-summaries",
+      { method: "POST" }
+    );
+    expect(status).toBe(200);
+    if (!body.success) throw new Error("실패 응답");
+    expect(body.data.sentAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+    expect(body.data.content.length).toBeGreaterThan(0);
+  });
+
+  it("MEMBER는 테스트 전송을 할 수 없다", async () => {
+    const { status } = await call("/api/projects/3/discord-summaries", { method: "POST" });
+    expect(status).toBe(403);
+  });
+});
+
+describe("Task에서 GitHub Issue 만들기 (팀원 A 10회차 계약)", () => {
+  type Draft = { title: string; body: string };
+  type Created = { issue: GithubItem; link: TaskGithubLink };
+
+  /** 하위 Task가 있는 Task와 그 하위 제목들 */
+  async function parentWithChildren() {
+    const tasks = await listTasks("1");
+    const parent = tasks.find((t) => tasks.some((c) => c.parentId === t.id))!;
+    const children = tasks.filter((t) => t.parentId === parent.id);
+    return { parent, children };
+  }
+
+  it("초안은 Task 제목을 제목으로, 본문 마지막 줄에 Task id를 담는다", async () => {
+    const { parent, children } = await parentWithChildren();
+    const { status, body } = await call<Draft>(`/api/tasks/${parent.id}/github-issues/draft`);
+
+    expect(status).toBe(200);
+    if (!body.success) throw new Error("실패 응답");
+    expect(body.data.title).toBe(parent.title);
+    expect(body.data.body.trimEnd().split("\n").at(-1)).toBe(`Task: ${parent.id}`);
+    for (const child of children) {
+      expect(body.data.body).toContain(`- [ ] ${child.title}`);
+    }
+  });
+
+  it("만들면 다음 번호의 OPEN Issue를 만들고 그 Task에 매핑한다", async () => {
+    const { parent } = await parentWithChildren();
+    const before = await call<GithubItem[]>("/api/projects/1/github/issues");
+    if (!before.body.success) throw new Error("실패 응답");
+    const maxNumber = Math.max(...before.body.data.map((i) => i.number));
+
+    const { status, body } = await call<Created>(
+      `/api/tasks/${parent.id}/github-issues`,
+      json("POST", { title: "새 Issue", body: "본문" })
+    );
+
+    expect(status).toBe(201);
+    if (!body.success) throw new Error("실패 응답");
+    expect(body.data.issue.number).toBeGreaterThan(maxNumber);
+    expect(body.data.issue.state).toBe("OPEN");
+    expect(body.data.issue.title).toBe("새 Issue");
+    expect(body.data.link.taskId).toBe(parent.id);
+    expect(body.data.link.githubState).toBe("OPEN");
+    expect(body.data.link.githubItemNumber).toBe(body.data.issue.number);
+
+    const issues = await call<GithubItem[]>("/api/projects/1/github/issues");
+    if (!issues.body.success) throw new Error("실패 응답");
+    expect(issues.body.data.some((i) => i.number === body.data.issue.number)).toBe(true);
+    const links = await call<TaskGithubLink[]>("/api/projects/1/github-links");
+    if (!links.body.success) throw new Error("실패 응답");
+    expect(links.body.data.some((l) => l.id === body.data.link.id)).toBe(true);
+  });
+
+  it("제목·본문을 생략하면 초안으로 채운다", async () => {
+    const { parent } = await parentWithChildren();
+    const { body } = await call<Created>(`/api/tasks/${parent.id}/github-issues`, json("POST", {}));
+    if (!body.success) throw new Error("실패 응답");
+    expect(body.data.issue.title).toBe(parent.title);
+  });
+
+  it("제목이 256자를 넘으면 VALIDATION_ERROR다", async () => {
+    const { parent } = await parentWithChildren();
+    const { status, body } = await call<Created>(
+      `/api/tasks/${parent.id}/github-issues`,
+      json("POST", { title: "가".repeat(257) })
+    );
+    expect(status).toBe(400);
+    if (body.success) throw new Error("성공하면 안 됨");
+    expect(body.errorCode).toBe("VALIDATION_ERROR");
+  });
+
+  it("없는 Task는 TASK_NOT_FOUND다", async () => {
+    const { status, body } = await call<Draft>("/api/tasks/nope/github-issues/draft");
+    expect(status).toBe(404);
+    if (body.success) throw new Error("성공하면 안 됨");
+    expect(body.errorCode).toBe("TASK_NOT_FOUND");
+  });
+
+  it("저장소가 연결되지 않은 프로젝트의 Task는 NOT_FOUND다", async () => {
+    const { parent } = await parentWithChildren();
+    await call<Project>("/api/projects/1", json("PATCH", { repositoryFullName: null }));
+    const { status, body } = await call<Created>(
+      `/api/tasks/${parent.id}/github-issues`,
+      json("POST", { title: "x" })
+    );
+    expect(status).toBe(404);
+    if (body.success) throw new Error("성공하면 안 됨");
+    expect(body.errorCode).toBe("NOT_FOUND");
+  });
+});
+
+describe("매핑 자동 추천 (팀원 D 제안 계약, 서버 미구현)", () => {
+  type Suggestion = {
+    id: string;
+    githubItemNumber: number;
+    authorAssociation: string;
+    headRepoIsFork: boolean;
+    reason: "BODY" | "BRANCH";
+    taskId: string;
+  };
+
+  async function list() {
+    const { body } = await call<Suggestion[]>("/api/projects/1/link-suggestions");
+    if (!body.success) throw new Error("실패 응답");
+    return body.data;
+  }
+
+  it("추천 2건을 주고, 외부 기여자의 포크 PR을 구분한다", async () => {
+    const data = await list();
+    expect(data).toHaveLength(2);
+    const outside = data.find((s) => s.authorAssociation === "NONE")!;
+    expect(outside.headRepoIsFork).toBe(true);
+    expect(outside.reason).toBe("BODY");
+  });
+
+  it("수락하면 매핑을 만들고 추천 목록에서 뺀다", async () => {
+    const [first] = await list();
+    const { status, body } = await call<TaskGithubLink>(
+      `/api/projects/1/link-suggestions/${first.id}/accept`,
+      { method: "POST" }
+    );
+    expect(status).toBe(201);
+    if (!body.success) throw new Error("실패 응답");
+    expect(body.data.taskId).toBe(first.taskId);
+    expect(body.data.itemType).toBe("pr");
+    expect(body.data.githubItemNumber).toBe(first.githubItemNumber);
+
+    expect((await list()).map((s) => s.id)).not.toContain(first.id);
+    const links = await call<TaskGithubLink[]>("/api/projects/1/github-links");
+    if (!links.body.success) throw new Error("실패 응답");
+    expect(links.body.data.some((l) => l.id === body.data.id)).toBe(true);
+  });
+
+  it("그 사이 같은 PR이 수동으로 매핑됐으면 LINK_ALREADY_EXISTS이고 추천은 빠진다", async () => {
+    const outside = (await list()).find((s) => s.githubItemNumber === 27)!;
+    await call("/api/tasks/t2-2/github-links", json("POST", { itemType: "pr", githubItemNumber: 27 }));
+
+    const { status, body } = await call(`/api/projects/1/link-suggestions/${outside.id}/accept`, {
+      method: "POST",
+    });
+    expect(status).toBe(409);
+    if (body.success) throw new Error("성공하면 안 됨");
+    expect(body.errorCode).toBe("LINK_ALREADY_EXISTS");
+    expect((await list()).map((s) => s.id)).not.toContain(outside.id);
+  });
+
+  it("무시하면 목록에서 빠지고, 없는 추천은 NOT_FOUND다", async () => {
+    const [first] = await list();
+    const dismissed = await call(`/api/projects/1/link-suggestions/${first.id}/dismiss`, {
+      method: "POST",
+    });
+    expect(dismissed.status).toBe(200);
+    expect((await list()).map((s) => s.id)).not.toContain(first.id);
+
+    const again = await call(`/api/projects/1/link-suggestions/${first.id}/dismiss`, {
+      method: "POST",
+    });
+    expect(again.status).toBe(404);
+    if (again.body.success) throw new Error("성공하면 안 됨");
+    expect(again.body.errorCode).toBe("NOT_FOUND");
+  });
+});
+
+describe("프로젝트 수정 검증 순서 (목업)", () => {
+  it("저장소 이름이 잘못되면 함께 보낸 웹훅도 저장하지 않는다", async () => {
+    const res = await call(
+      "/api/projects/1",
+      json("PATCH", {
+        discordWebhookUrl: "https://discord.com/api/webhooks/1/token",
+        repositoryFullName: "잘못된 이름",
+      })
+    );
+    expect(res.status).toBe(400);
+
+    const send = await call("/api/projects/1/discord-summaries", json("POST", {}));
+    expect(send.status).toBe(400);
+    expect(!send.body.success && send.body.errorCode).toBe("DISCORD_WEBHOOK_NOT_CONFIGURED");
+  });
+});
+
+describe("repository-task-drafts (팀원 B 10주차, 협의 전 초안)", () => {
+  const DRAFT = "/api/projects/4/repository-task-drafts";
+  const APPLY = `${DRAFT}/apply`;
+  const tree = [
+    {
+      title: " 문서 구조 정리 ",
+      issueNumbers: [3],
+      children: [{ title: "검색 기능", issueNumbers: [5], children: [] }],
+    },
+    { title: "배포 자동화", issueNumbers: [], children: [] },
+  ];
+  const applyBody = { repositoryFullName: "creative-semester26/docs-site", tasks: tree };
+
+  it("연결 저장소의 README·열린 Issue로 만든 초안을 저장 없이 돌려준다", async () => {
+    const { status, body } = await call<RepositoryTaskDraft>(DRAFT, json("POST", {}));
+
+    expect(status).toBe(200);
+    if (!body.success) throw new Error("실패 응답");
+    expect(body.data.repositoryFullName).toBe("creative-semester26/docs-site");
+    expect(body.data.tasks.length).toBeGreaterThan(0);
+    const numbers = new Set(body.data.issues.map((issue) => issue.number));
+    const walk = (nodes: RepositoryTaskDraft["tasks"]): number[] =>
+      nodes.flatMap((n) => [...n.issueNumbers, ...walk(n.children)]);
+    walk(body.data.tasks).forEach((n) => expect(numbers.has(n)).toBe(true));
+    expect(body.data.issues.some((issue) => !issue.mapped)).toBe(true);
+    expect(await listTasks("4")).toHaveLength(0);
+  });
+
+  it("Task가 있는 프로젝트도 초안은 만들 수 있다", async () => {
+    const { status } = await call(
+      "/api/projects/1/repository-task-drafts",
+      json("POST", {})
+    );
+    expect(status).toBe(200);
+  });
+
+  it("저장소가 없으면 404 NOT_FOUND", async () => {
+    const { status, body } = await call(
+      "/api/projects/2/repository-task-drafts",
+      json("POST", {})
+    );
+    expect(status).toBe(404);
+    expect(!body.success && body.errorCode).toBe("NOT_FOUND");
+  });
+
+  it("고친 트리를 Task와 Issue 매핑으로 저장하고, 다시 보내면 409 TASK_TREE_NOT_EMPTY", async () => {
+    const { status, body } = await call<AppliedRepositoryTaskDraft>(
+      APPLY,
+      json("POST", applyBody)
+    );
+
+    expect(status).toBe(201);
+    if (!body.success) throw new Error("실패 응답");
+    expect(body.data.createdTaskCount).toBe(3);
+    expect(body.data.createdLinkCount).toBe(2);
+    expect(body.data.tasks[0].title).toBe("문서 구조 정리");
+    expect(body.data.tasks[0].id).toBeTruthy();
+    expect(await listTasks("4")).toHaveLength(3);
+    const links = await call<TaskGithubLink[]>("/api/projects/4/github-links");
+    if (!links.body.success) throw new Error("실패 응답");
+    expect(links.body.data.map((l) => l.githubItemNumber).sort()).toEqual([3, 5]);
+    expect(links.body.data[0].githubState).toBe("OPEN");
+
+    const again = await call(APPLY, json("POST", applyBody));
+    expect(again.status).toBe(409);
+    expect(!again.body.success && again.body.errorCode).toBe("TASK_TREE_NOT_EMPTY");
+  });
+
+  it("연결 저장소와 다르면 409 REPOSITORY_MISMATCH", async () => {
+    const { status, body } = await call(
+      APPLY,
+      json("POST", { ...applyBody, repositoryFullName: "other/repo" })
+    );
+    expect(status).toBe(409);
+    expect(!body.success && body.errorCode).toBe("REPOSITORY_MISMATCH");
+  });
+
+  it("저장소 이름은 대소문자를 구분하지 않는다", async () => {
+    const { status } = await call(
+      APPLY,
+      json("POST", { ...applyBody, repositoryFullName: "Creative-Semester26/Docs-Site" })
+    );
+    expect(status).toBe(201);
+  });
+
+  it.each([
+    ["빈 트리", { tasks: [] }, "VALIDATION_ERROR"],
+    ["공백 제목", { tasks: [{ title: "  ", issueNumbers: [], children: [] }] }, "VALIDATION_ERROR"],
+    [
+      "201자 제목",
+      { tasks: [{ title: "a".repeat(201), issueNumbers: [], children: [] }] },
+      "VALIDATION_ERROR",
+    ],
+    [
+      "같은 Issue 두 번",
+      {
+        tasks: [
+          { title: "a", issueNumbers: [3], children: [] },
+          { title: "b", issueNumbers: [3], children: [] },
+        ],
+      },
+      "VALIDATION_ERROR",
+    ],
+  ])("%s는 400 %s", async (_label, patch, code) => {
+    const { status, body } = await call(APPLY, json("POST", { ...applyBody, ...patch }));
+    expect(status).toBe(400);
+    expect(!body.success && body.errorCode).toBe(code);
+    expect(await listTasks("4")).toHaveLength(0);
+  });
+
+  it("6단계는 400 TASK_TREE_TOO_DEEP", async () => {
+    type Node = { title: string; issueNumbers: number[]; children: Node[] };
+    let node: Node = { title: "6", issueNumbers: [], children: [] };
+    for (let depth = 5; depth >= 1; depth--) {
+      node = { title: String(depth), issueNumbers: [], children: [node] };
+    }
+    const { status, body } = await call(APPLY, json("POST", { ...applyBody, tasks: [node] }));
+    expect(status).toBe(400);
+    expect(!body.success && body.errorCode).toBe("TASK_TREE_TOO_DEEP");
   });
 });

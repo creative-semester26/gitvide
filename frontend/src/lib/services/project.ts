@@ -37,6 +37,17 @@ export type UpdateTaskInput = {
 /** PATCH /projects/:projectId 응답. 목록·상세와 달리 myRole·memberCount가 없다. */
 export type ProjectFields = Omit<Project, "myRole" | "memberCount" | "taskCount" | "progress">;
 
+/** PATCH /projects/:projectId 요청 본문. 보낸 필드만 바뀐다. */
+export type ProjectUpdateInput = Partial<{
+  name: string;
+  description: string;
+  dueDate: string | null;
+  discordWebhookUrl: string | null;
+}>;
+
+/** POST /projects/:projectId/discord-summaries 응답 */
+export type DiscordSummaryResult = { sentAt: string; content: string };
+
 /**
  * GET /api/projects/{id}/progress 응답. 팀원 B의 8주차 구현(docs/api/api-github.md "진행률 (Dashboard)").
  * 프론트 calcProgress·calcTaskProgressRates와 같은 규칙이다(백엔드 progress.frontend-parity.spec.ts).
@@ -68,9 +79,20 @@ export const projectApi = {
     return apiPost<Project>("/api/projects", input);
   },
 
-  /** OWNER·ADMIN만 가능(그 외 403 PROJECT_ACCESS_DENIED). */
-  update(projectId: string, patch: Partial<{ name: string; description: string }>) {
+  /**
+   * OWNER·ADMIN만 가능(그 외 403 PROJECT_ACCESS_DENIED).
+   * dueDate·discordWebhookUrl은 null 또는 빈 문자열로 해제한다(11회차, docs/api/api-projects.md).
+   */
+  update(projectId: string, patch: ProjectUpdateInput) {
     return apiPatch<ProjectFields>(`/api/projects/${projectId}`, patch);
+  },
+
+  /**
+   * Discord 일일 요약을 지금 보낸다(설정 화면의 테스트 전송, OWNER·ADMIN).
+   * 웹훅이 없으면 400 DISCORD_WEBHOOK_NOT_CONFIGURED, Discord가 거절하면 502 DISCORD_WEBHOOK_FAILED.
+   */
+  sendDiscordSummary(projectId: string) {
+    return apiPost<DiscordSummaryResult>(`/api/projects/${projectId}/discord-summaries`);
   },
 
   /** OWNER만 가능(그 외 403 PROJECT_OWNER_REQUIRED). */

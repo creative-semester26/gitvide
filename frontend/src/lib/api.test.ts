@@ -271,7 +271,9 @@ describe("Access 토큰 재발급", () => {
 /**
  * 백엔드 ErrorCode enum(backend/src/common/constants/error-code.ts). 6주차 main 7b4f08a의 31개
  * (팀원 A의 공통 에러 코드 확정 PR #6, 팀원 B의 GitHub 연동 PR #5·#7)에 8주차 member-b e1d31b6의
- * 매핑 API 코드 3개를 더한 34개.
+ * 매핑 API 코드 3개를 더한 34개. 11회차에 팀원 D가 설정 화면용 Discord 코드 2개와
+ * 레포 분해 확인 화면용 TASK_TREE_NOT_EMPTY·REPOSITORY_MISMATCH를 더했다
+ * (같은 시기의 SYNC_IN_PROGRESS는 팀원 C가 화면과 함께 추가).
  * 백엔드에 코드가 추가되면 이 목록도 함께 갱신한다(docs/api/error-codes.md와 같은 목록).
  */
 const BACKEND_ERROR_CODES = [
@@ -309,6 +311,10 @@ const BACKEND_ERROR_CODES = [
   "TASK_CHILDREN_NOT_DONE",
   "AI_RATE_LIMIT_EXCEEDED",
   "INTERNAL_SERVER_ERROR",
+  "DISCORD_WEBHOOK_NOT_CONFIGURED",
+  "DISCORD_WEBHOOK_FAILED",
+  "TASK_TREE_NOT_EMPTY",
+  "REPOSITORY_MISMATCH",
 ];
 
 /** 서버 message가 상황별로 더 구체적이라 일부러 화면 문구를 두지 않는 코드. */
