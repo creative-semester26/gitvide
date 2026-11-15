@@ -10,7 +10,7 @@
 | Project | ownerId, name, visibility, repositoryFullName, lastSyncedAt, dueDate, discordWebhookUrl(암호문), lastDiscordSummaryAt | User N:1, Member 1:N, Task 1:N, GithubLink 1:N, ProgressSnapshot 1:N |
 | Member | userId, projectId, role | User·Project 다대다를 표현하는 연결 엔터티 |
 | Task | projectId, parentId(self-ref), assigneeId, status, progressRate | 상하위 Task 자기참조, GithubLink 1:N |
-| GithubLink | projectId, taskId, issuePrNumber, type, state, lastSyncedAt | Project/Task ↔ GitHub Issue·PR 매핑 전용 |
+| GithubLink | projectId, taskId, issuePrNumber, type, state, lastSyncedAt, githubUpdatedAt | Project/Task ↔ GitHub Issue·PR 매핑 전용 |
 | ProgressSnapshot | projectId, date(DATE, 서울 기준), progress, 리프 상태별 개수 | Project N:1. `(projectId, date)` 유일 — 하루 한 건 (9회차) |
 
 ## 1주차 대비 변경한 부분 (정규화)
@@ -27,6 +27,7 @@
 - `User.refreshTokenHash` — Refresh 토큰의 SHA-256 해시. 원문은 저장하지 않으며, NULL로 비우면 세션이 무효화된다
 - `Task.progressRate` — Issue/PR 상태 기반으로 계산된 진행률 캐시. Dashboard 조회마다 재계산하지 않도록 저장
 - `GithubLink.lastSyncedAt` — 마지막 GitHub 동기화 시점 표시
+- `GithubLink.githubUpdatedAt` (11회차 B) — GitHub Issue/PR의 `updated_at`(마지막 동기화 시점 기준). 정체 판정의 활동 시각으로 쓴다. 동기화만 해도 바뀌는 `updatedAt` 대신 쓴다(`stalled-task-criteria.md` F1)
 
 ## 인덱스
 

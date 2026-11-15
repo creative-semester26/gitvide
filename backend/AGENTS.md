@@ -77,5 +77,7 @@ npm run build
 - `snapshots` 모듈이 하루 한 건 진행률을 `ProgressSnapshot`에 남기고 `GET /projects/:projectId/progress-snapshots`로 준다.
 - `task-issues` 모듈이 `POST /tasks/:taskId/github-issues`로 연결 저장소에 Issue를 만들고 그 Task에 매핑한다.
 - `discord` 모듈이 Discord 일일 요약과 일일 작업(`DailyJobsService`, 외부 크론 `POST /internal/daily-jobs`)을 맡는다.
-  정체 판정(`stalled-tasks.ts`)은 팀원 B의 기준이 정해질 때까지 쓰는 임시 기준이다.
+  정체 판정(`stalled-tasks.ts`)의 기준은 `docs/stalled-task-criteria.md`(팀원 B). 연결 항목의 활동 시각은
+  `GithubLink.githubUpdatedAt`(동기화가 GitHub `updated_at`을 저장)과 `createdAt` 중 늦은 쪽이다.
+  `GithubLink.updatedAt`은 동기화만 해도 바뀌므로 활동 시각으로 쓰지 않는다.
 - `npm run lint`는 ESLint 설정 파일이 없어 현재 실행되지 않는다.

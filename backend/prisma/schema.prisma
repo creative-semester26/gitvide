@@ -137,6 +137,10 @@ model GithubLink {
   type          GithubLinkType
   state         GithubLinkState
   lastSyncedAt  DateTime? // 마지막 GitHub 동기화 시점 (팀원 B 요청)
+  // 11회차 B: GitHub Issue/PR의 updated_at(마지막 수동 동기화 시점 기준). 정체 판정의 "마지막 활동"으로 쓴다.
+  // updatedAt은 동기화가 lastSyncedAt을 쓸 때마다 바뀌어 활동 시각으로 쓸 수 없다(backend/docs/stalled-task-criteria.md F1).
+  // 아직 동기화하지 않은 매핑은 NULL이다.
+  githubUpdatedAt DateTime?
   createdAt     DateTime        @default(now())
   updatedAt     DateTime        @updatedAt
 

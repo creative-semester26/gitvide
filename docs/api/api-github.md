@@ -306,9 +306,11 @@ Dashboard의 동기화 버튼이 호출합니다. 요청 본문은 없고, 프�
 처리 순서:
 
 1. 멤버 권한, 연동 저장소, 요청자의 GitHub 토큰을 확인합니다(Issue/PR 조회와 같은 `getRepositoryContext`).
-2. 프로젝트의 매핑마다 GitHub에서 현재 상태를 조회합니다. 매핑 등록 때와 같은 `getRepositoryItemState`를 쓰고, 동시에 최대 5건씩 보냅니다.
+2. 프로젝트의 매핑마다 GitHub에서 현재 상태를 조회합니다. 매핑 등록 때와 같은 단건 조회(`getRepositoryItemStatus`, 상태만 쓰는 `getRepositoryItemState`와 같은 요청)를 쓰고, 동시에 최대 5건씩 보냅니다. 같은 응답의 `updated_at`도 읽습니다(11회차 B, 추가 호출 없음).
 3. 최근 수정된 PR 첫 페이지(최대 100개)를 한 번 조회해, 본문·브랜치에 이 프로젝트의 Task id가 적힌 PR 중 아직 매핑되지 않은 것을 고릅니다(10회차).
 4. 한 트랜잭션에서 매핑의 `githubState`·`lastSyncedAt`(같은 상태끼리 묶어 갱신), 자동 매핑, 완료 Task, `Project.lastSyncedAt`, 오늘의 진행률 스냅샷을 저장합니다.
+   - GitHub `updated_at`은 DB 컬럼 `GithubLink.githubUpdatedAt`에 저장합니다(11회차 B, 정체 판정용). 저장값과 다를 때만 쓰므로 GitHub 활동이 없으면 갱신 쿼리 수는 그대로이고, 값이 바뀐 매핑만 따로 갱신합니다. 자동 매핑한 PR은 PR 목록 응답의 `updated_at`을 씁니다. GitHub가 값을 주지 않으면 저장값을 지우지 않습니다.
+   - 이 값은 API 응답에 넣지 않습니다. 응답 형식은 그대로입니다. 판정 기준은 `backend/docs/stalled-task-criteria.md`.
 
 같은 프로젝트의 동기화가 이미 돌고 있으면 `409 SYNC_IN_PROGRESS`로 거절합니다(버튼 연타·동시 클릭). 끝나거나 실패하면 바로 다시 받습니다.
 

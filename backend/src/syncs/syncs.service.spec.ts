@@ -19,6 +19,7 @@ interface PullFixture {
   head?: { ref: string };
   title: string;
   html_url: string;
+  updated_at?: string | null;
 }
 
 describe('SyncsService - 수동 GitHub 동기화', () => {
@@ -26,7 +27,8 @@ describe('SyncsService - 수동 GitHub 동기화', () => {
   let tasksService: TasksService;
   let github: {
     getRepositoryContext: jest.Mock;
-    getRepositoryItemState: jest.Mock;
+    /** 동기화는 상태와 GitHub updated_at을 함께 받는 getRepositoryItemStatus를 쓴다(11회차 B) */
+    getRepositoryItemStatus: jest.Mock;
     requestRepository: jest.Mock;
   };
   let snapshots: { recordToday: jest.Mock };
@@ -41,9 +43,12 @@ describe('SyncsService - 수동 GitHub 동기화', () => {
     type: GithubLinkType;
     state: GithubLinkState;
     lastSyncedAt: Date | null;
+    githubUpdatedAt?: Date | null;
   }>;
   /** GitHub의 현재 상태. 키는 `${type}#${number}` */
   let remote: Map<string, GithubLinkState | 'missing'>;
+  /** GitHub의 updated_at. 키는 `${type}#${number}`. 없으면 응답에 updated_at이 없는 것과 같다(null) */
+  let remoteUpdatedAt: Map<string, Date>;
 
   const createTask = (title: string, parentId: string | null = null) =>
     tasksService.create('project-1', { title, parentId }, 'user-1');
@@ -68,6 +73,7 @@ describe('SyncsService - 수동 GitHub 동기화', () => {
     prisma = createFakeTaskPrisma();
     links = [];
     remote = new Map();
+    remoteUpdatedAt = new Map();
     pulls = [];
     prisma.githubLink.findMany = jest.fn(({ where }) =>
       Promise.resolve(
@@ -97,14 +103,17 @@ describe('SyncsService - 수동 GitHub 동기화', () => {
 
     github = {
       getRepositoryContext: jest.fn().mockResolvedValue(context),
-      getRepositoryItemState: jest.fn((_ctx, type: GithubLinkType, number: number) => {
+      getRepositoryItemStatus: jest.fn((_ctx, type: GithubLinkType, number: number) => {
         const state = remote.get(`${type}#${number}`) ?? GithubLinkState.OPEN;
         if (state === 'missing') {
           return Promise.reject(
             new NotFoundException({ errorCode: ErrorCode.GITHUB_ITEM_NOT_FOUND, message: '없음' }),
           );
         }
-        return Promise.resolve(state);
+        return Promise.resolve({
+          state,
+          githubUpdatedAt: remoteUpdatedAt.get(`${type}#${number}`) ?? null,
+        });
       }),
       requestRepository: jest.fn(() => Promise.resolve(pulls)),
     };
@@ -234,7 +243,7 @@ describe('SyncsService - 수동 GitHub 동기화', () => {
   it('GitHub 호출이 중간에 실패하면 아무것도 저장하지 않는다', async () => {
     const task = await createTask('작업');
     link(task.id, 1);
-    github.getRepositoryItemState.mockRejectedValue(
+    github.getRepositoryItemStatus.mockRejectedValue(
       new ForbiddenException({ errorCode: ErrorCode.GITHUB_TOKEN_INVALID }),
     );
 
@@ -253,7 +262,7 @@ describe('SyncsService - 수동 GitHub 동기화', () => {
     await expect(service.sync('project-1', 'outsider')).rejects.toMatchObject({
       response: { errorCode: ErrorCode.PROJECT_ACCESS_DENIED },
     });
-    expect(github.getRepositoryItemState).not.toHaveBeenCalled();
+    expect(github.getRepositoryItemStatus).not.toHaveBeenCalled();
   });
 
   it('동기화가 끝나면 같은 트랜잭션에서 오늘 진행률 스냅샷을 남긴다', async () => {
@@ -274,6 +283,104 @@ describe('SyncsService - 수동 GitHub 동기화', () => {
 
     // CLOSED 2건 한 번, OPEN 1건 한 번
     expect(prisma.githubLink.updateMany).toHaveBeenCalledTimes(2);
+  });
+
+  describe('GitHub updated_at 저장 (정체 판정용 githubUpdatedAt, 11회차 B)', () => {
+    const T1 = new Date('2026-11-01T00:00:00Z');
+    const T2 = new Date('2026-11-05T00:00:00Z');
+
+    it('GitHub의 updated_at을 githubUpdatedAt에 저장하고, lastSyncedAt은 기존대로 동기화 시각이다', async () => {
+      const task = await createTask('작업');
+      link(task.id, 1);
+      remoteUpdatedAt.set(`${GithubLinkType.ISSUE}#1`, T1);
+
+      const result = await service.sync('project-1', 'user-1');
+
+      expect(links[0]).toMatchObject({
+        state: GithubLinkState.OPEN,
+        githubUpdatedAt: T1,
+        lastSyncedAt: new Date(result.syncedAt),
+      });
+      expect(github.getRepositoryItemStatus).toHaveBeenCalledTimes(1);
+    });
+
+    it('GitHub 활동이 없으면 반복 동기화해도 githubUpdatedAt은 그대로고, 상태별 한 번 갱신도 그대로다', async () => {
+      const task = await createTask('작업');
+      link(task.id, 1);
+      link(task.id, 2);
+      remoteUpdatedAt.set(`${GithubLinkType.ISSUE}#1`, T1);
+      remoteUpdatedAt.set(`${GithubLinkType.ISSUE}#2`, T2);
+      await service.sync('project-1', 'user-1');
+      prisma.githubLink.updateMany.mockClear();
+
+      const second = await service.sync('project-1', 'user-1');
+
+      expect(links.map((item) => item.githubUpdatedAt)).toEqual([T1, T2]);
+      expect(links[0].lastSyncedAt).toEqual(new Date(second.syncedAt));
+      // 둘 다 OPEN이고 updated_at이 저장값과 같으므로 기존처럼 한 번에 갱신하고 githubUpdatedAt은 쓰지 않는다
+      expect(prisma.githubLink.updateMany).toHaveBeenCalledTimes(1);
+      expect(prisma.githubLink.updateMany.mock.calls[0][0].data).toEqual({
+        state: GithubLinkState.OPEN,
+        lastSyncedAt: new Date(second.syncedAt),
+      });
+    });
+
+    it('updated_at이 바뀐 매핑만 따로 묶어 새 값을 쓴다', async () => {
+      const task = await createTask('작업');
+      link(task.id, 1);
+      link(task.id, 2);
+      remoteUpdatedAt.set(`${GithubLinkType.ISSUE}#1`, T1);
+      remoteUpdatedAt.set(`${GithubLinkType.ISSUE}#2`, T1);
+      await service.sync('project-1', 'user-1');
+      prisma.githubLink.updateMany.mockClear();
+      remoteUpdatedAt.set(`${GithubLinkType.ISSUE}#2`, T2);
+
+      await service.sync('project-1', 'user-1');
+
+      expect(links.map((item) => item.githubUpdatedAt)).toEqual([T1, T2]);
+      expect(prisma.githubLink.updateMany).toHaveBeenCalledTimes(2);
+      const written = prisma.githubLink.updateMany.mock.calls.map(([args]: [unknown]) => args);
+      expect(written).toEqual(
+        expect.arrayContaining([
+          { where: { id: { in: ['link-1'] } }, data: expect.not.objectContaining({ githubUpdatedAt: expect.anything() }) },
+          { where: { id: { in: ['link-2'] } }, data: expect.objectContaining({ githubUpdatedAt: T2 }) },
+        ]),
+      );
+    });
+
+    it('GitHub가 updated_at을 주지 않으면 저장값을 지우지 않는다', async () => {
+      const task = await createTask('작업');
+      link(task.id, 1);
+      links[0].githubUpdatedAt = T1;
+
+      await service.sync('project-1', 'user-1');
+
+      expect(links[0].githubUpdatedAt).toEqual(T1);
+    });
+
+    it('GitHub에서 사라진 항목은 githubUpdatedAt도 건드리지 않는다', async () => {
+      const task = await createTask('작업');
+      link(task.id, 1);
+      links[0].githubUpdatedAt = T1;
+      remote.set(`${GithubLinkType.ISSUE}#1`, 'missing');
+
+      await service.sync('project-1', 'user-1');
+
+      expect(links[0]).toMatchObject({ githubUpdatedAt: T1, lastSyncedAt: null });
+    });
+
+    it('상태가 바뀌면서 updated_at도 바뀐 매핑은 새 상태와 새 값을 함께 쓰고 Task 완료 규칙은 그대로다', async () => {
+      const task = await createTask('작업');
+      link(task.id, 1);
+      remote.set(`${GithubLinkType.ISSUE}#1`, GithubLinkState.CLOSED);
+      remoteUpdatedAt.set(`${GithubLinkType.ISSUE}#1`, T2);
+
+      const result = await service.sync('project-1', 'user-1');
+
+      expect(links[0]).toMatchObject({ state: GithubLinkState.CLOSED, githubUpdatedAt: T2 });
+      expect(result.updatedTaskCount).toBe(1);
+      expect(statusOf(task.id)).toBe(TaskStatus.DONE);
+    });
   });
 
   it('같은 프로젝트의 동기화가 진행 중이면 SYNC_IN_PROGRESS로 거절하고, 끝나면 다시 받는다', async () => {
@@ -385,6 +492,21 @@ describe('SyncsService - 수동 GitHub 동기화', () => {
       await service.sync('project-1', 'user-1');
 
       expect(links).toEqual([expect.objectContaining({ taskId: first.id, issuePrNumber: 50 })]);
+    });
+
+    it('자동 매핑한 PR은 PR 목록 응답의 updated_at을 githubUpdatedAt으로 저장한다(추가 GitHub 호출 없음)', async () => {
+      const task = await createCuidTask('자동');
+      pulls.push(pull(60, { body: `Task: ${task.id}`, updated_at: '2026-11-04T09:00:00Z' }));
+      pulls.push(pull(61, { head: { ref: `task/${task.id}-x` }, updated_at: null }));
+
+      await service.sync('project-1', 'user-1');
+
+      expect(links).toEqual([
+        expect.objectContaining({ issuePrNumber: 60, githubUpdatedAt: new Date('2026-11-04T09:00:00Z') }),
+        expect.objectContaining({ issuePrNumber: 61, githubUpdatedAt: null }),
+      ]);
+      expect(github.requestRepository).toHaveBeenCalledTimes(1);
+      expect(github.getRepositoryItemStatus).not.toHaveBeenCalled();
     });
 
     it('PR 목록 조회가 실패하면 동기화 전체를 실패시키고 아무것도 저장하지 않는다', async () => {
