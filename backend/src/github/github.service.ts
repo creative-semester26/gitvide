@@ -19,6 +19,7 @@ import {
   GithubIssueResponse,
   toGithubIssueAnalysisDto,
   toGithubIssueDto,
+  toGithubUpdatedAt,
 } from './dto/github-issue.dto';
 import { GithubPullDto, GithubPullResponse, toGithubPullDto } from './dto/github-pull.dto';
 import { GithubReadmeDto, GithubReadmeResponse, toGithubReadmeDto } from './dto/github-readme.dto';
@@ -59,6 +60,13 @@ export interface GithubRepositoryContext {
   repo: string;
   fullName: string;
   accessToken: string;
+}
+
+/** 매핑된 Issue/PR 한 건의 현재 상태와 GitHub 쪽 마지막 활동 시각(updated_at) */
+export interface GithubItemStatus {
+  state: GithubLinkState;
+  /** GitHub의 updated_at. 응답에 없거나 형식이 잘못되면 null */
+  githubUpdatedAt: Date | null;
 }
 
 @Injectable()
@@ -150,6 +158,19 @@ export class GithubService {
     type: GithubLinkType,
     number: number,
   ): Promise<GithubLinkState> {
+    return (await this.getRepositoryItemStatus(context, type, number)).state;
+  }
+
+  /**
+   * getRepositoryItemState와 같은 요청·확인을 하고, 같은 응답에서 GitHub의 updated_at도 함께 돌려준다(11회차 B).
+   * 동기화가 정체 판정용 GithubLink.githubUpdatedAt을 저장할 때 쓴다. GitHub 호출 횟수는 늘지 않는다.
+   * updated_at이 없거나 형식이 잘못되면 githubUpdatedAt은 null이다.
+   */
+  async getRepositoryItemStatus(
+    context: GithubRepositoryContext,
+    type: GithubLinkType,
+    number: number,
+  ): Promise<GithubItemStatus> {
     const isIssue = type === GithubLinkType.ISSUE;
     const label = isIssue ? 'Issue' : 'PR';
     const repoPath = this.repositoryPath(context.owner, context.repo);
@@ -176,12 +197,12 @@ export class GithubService {
       }
       const itemRepository = issue.repository_url?.split('/repos/')[1];
       await this.ensureSameRepository(context, itemRepository, label, number);
-      return toGithubIssueDto(issue).state;
+      return { state: toGithubIssueDto(issue).state, githubUpdatedAt: toGithubUpdatedAt(issue.updated_at) };
     }
 
     const pull = (await response.json()) as GithubPullResponse;
     await this.ensureSameRepository(context, pull.base?.repo?.full_name, label, number);
-    return toGithubPullDto(pull).state;
+    return { state: toGithubPullDto(pull).state, githubUpdatedAt: toGithubUpdatedAt(pull.updated_at) };
   }
 
   /**

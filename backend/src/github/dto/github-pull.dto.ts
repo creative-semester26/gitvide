@@ -20,6 +20,8 @@ export interface GithubPullResponse {
   body?: string | null;
   /** PR 브랜치. 동기화의 매핑 자동 인식(`task/<taskId>-설명`)에 쓴다 (팀원 A, 10회차) */
   head?: { ref?: string | null } | null;
+  /** ISO 8601. 커밋 push·리뷰·댓글·병합 등 GitHub 쪽 활동이 있으면 바뀐다. 정체 판정용으로 동기화가 저장한다(11회차 B) */
+  updated_at?: string | null;
 }
 
 export interface GithubPullDto {

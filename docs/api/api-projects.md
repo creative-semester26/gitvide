@@ -118,7 +118,7 @@ OWNER만 호출할 수 있습니다. `GithubLink`, `ProgressSnapshot`, `Task`, `
 - 서버 안 타이머가 10분마다 확인해 서울 기준 `DAILY_JOB_HOUR`시(기본 9시)가 지나면 하루 한 번 실행합니다: 모든 프로젝트 스냅샷 기록 → 웹훅이 있는 프로젝트에 요약 전송. `DAILY_JOBS_ENABLED=false`면 끕니다.
 - 요청이 없으면 잠드는 배포(Render 무료 플랜)에서는 외부 크론이 `POST /internal/daily-jobs`를 부릅니다. 헤더 `x-cron-secret`이 서버의 `CRON_SECRET`과 같아야 하며, `CRON_SECRET`이 없으면 항상 `403 FORBIDDEN`입니다.
 - `Project.lastDiscordSummaryAt`으로 하루 한 번만 보내므로 두 방법이 겹쳐도 중복 전송되지 않습니다. 한 프로젝트가 실패해도 나머지는 보냅니다.
-- 정체 Task 판정은 **임시 기준**입니다: 진행 중인 리프 Task 중 연결된 Issue/PR이 없거나, Task·연결 항목 모두 3일 이상 바뀌지 않은 것. 기준 정의는 팀원 B의 9회차 항목이며, 정해지면 `backend/src/discord/stalled-tasks.ts`만 바꿉니다.
+- 정체 Task 판정: 진행 중인 리프 Task 중 연결된 Issue/PR이 없거나, Task와 연결 항목 모두 마지막 활동 이후 3일 이상 지난 것. 연결 항목의 활동 시각은 GitHub `updated_at`(마지막 수동 동기화 시점까지 반영)과 연결한 시각 중 늦은 쪽이며, 동기화 시각은 활동으로 보지 않습니다. 기준과 한계는 `backend/docs/stalled-task-criteria.md`(팀원 B), 판정 함수는 `backend/src/discord/stalled-tasks.ts`.
 
 ## 멤버
 

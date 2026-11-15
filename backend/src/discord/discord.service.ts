@@ -13,7 +13,7 @@ import { ProjectAccessService } from '../project-access/project-access.service';
 import { ProgressSnapshotsService } from '../snapshots/progress-snapshots.service';
 import { formatDate, toSeoulDate } from '../snapshots/snapshot-date';
 import { buildDiscordSummary } from './discord-summary';
-import { findStalledTasks } from './stalled-tasks';
+import { findStalledTasks, linkActivityAt } from './stalled-tasks';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 // 웹훅 호출이 오래 걸려도 요청·일일 작업이 붙잡히지 않게 끊는다
@@ -119,7 +119,8 @@ export class DiscordService {
           title: true,
           status: true,
           updatedAt: true,
-          githubLinks: { select: { updatedAt: true } },
+          // 정체 판정용 활동 시각. updatedAt은 동기화만 해도 바뀌므로 쓰지 않는다(stalled-tasks.ts linkActivityAt)
+          githubLinks: { select: { createdAt: true, githubUpdatedAt: true } },
         },
       }),
     ]);
@@ -136,7 +137,7 @@ export class DiscordService {
       stalledTasks: findStalledTasks(
         tasks.map(({ githubLinks, ...task }) => ({
           ...task,
-          linkUpdatedAts: githubLinks.map((link) => link.updatedAt),
+          linkUpdatedAts: githubLinks.map(linkActivityAt),
         })),
         now,
       ),

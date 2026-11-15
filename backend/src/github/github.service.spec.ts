@@ -789,6 +789,64 @@ describe('GithubService', () => {
       expect(calledUrls()).toEqual([`${REPO_API_URL}/pulls/34`]);
     });
 
+    describe('getRepositoryItemStatus (동기화용: 상태 + GitHub updated_at, 11회차 B)', () => {
+      it('Issue 단건 응답의 updated_at을 Date로 돌려주고 요청은 한 번뿐이다', async () => {
+        fetchMock.mockResolvedValue(
+          jsonResponse(singleIssue({ state: 'closed', updated_at: '2026-11-03T04:05:06Z' })),
+        );
+
+        await expect(
+          service.getRepositoryItemStatus(context, GithubLinkType.ISSUE, 12),
+        ).resolves.toEqual({
+          state: GithubLinkState.CLOSED,
+          githubUpdatedAt: new Date('2026-11-03T04:05:06Z'),
+        });
+        expect(calledUrls()).toEqual([`${REPO_API_URL}/issues/12`]);
+      });
+
+      it('PR 단건 응답의 updated_at을 돌려준다', async () => {
+        fetchMock.mockResolvedValue(
+          jsonResponse(
+            singlePull({ state: 'closed', merged_at: '2026-11-02T00:00:00Z', updated_at: '2026-11-02T00:00:01Z' }),
+          ),
+        );
+
+        await expect(service.getRepositoryItemStatus(context, GithubLinkType.PR, 34)).resolves.toEqual({
+          state: GithubLinkState.MERGED,
+          githubUpdatedAt: new Date('2026-11-02T00:00:01Z'),
+        });
+        expect(calledUrls()).toEqual([`${REPO_API_URL}/pulls/34`]);
+      });
+
+      it.each([
+        ['없음', undefined],
+        ['null', null],
+        ['형식 오류', 'not-a-date'],
+      ])('updated_at이 %s이면 githubUpdatedAt은 null이고 상태는 그대로 돌려준다', async (_label, value) => {
+        fetchMock.mockResolvedValue(jsonResponse(singleIssue({ updated_at: value as string | null })));
+
+        await expect(
+          service.getRepositoryItemStatus(context, GithubLinkType.ISSUE, 12),
+        ).resolves.toEqual({ state: GithubLinkState.OPEN, githubUpdatedAt: null });
+      });
+
+      it('getRepositoryItemState는 기존처럼 상태 값만 돌려준다(매핑 등록·레포 초안 저장 호출부 호환)', async () => {
+        fetchMock.mockResolvedValue(jsonResponse(singleIssue({ updated_at: '2026-11-03T00:00:00Z' })));
+
+        await expect(
+          service.getRepositoryItemState(context, GithubLinkType.ISSUE, 12),
+        ).resolves.toBe(GithubLinkState.OPEN);
+      });
+
+      it('존재 확인 오류 규칙은 getRepositoryItemState와 같다', async () => {
+        fetchMock.mockResolvedValue(jsonResponse(singleIssue({ pull_request: {} })));
+
+        await expect(
+          httpErrorOf(service.getRepositoryItemStatus(context, GithubLinkType.ISSUE, 12)),
+        ).resolves.toEqual({ status: 404, errorCode: ErrorCode.GITHUB_ITEM_NOT_FOUND });
+      });
+    });
+
     it('Issue로 요청한 번호가 PR이면 404 GITHUB_ITEM_NOT_FOUND다', async () => {
       fetchMock.mockResolvedValue(jsonResponse(singleIssue({ pull_request: {} })));
 
