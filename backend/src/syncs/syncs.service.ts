@@ -1,5 +1,12 @@
 import { ConflictException, HttpException, Injectable } from '@nestjs/common';
-import { GithubLink, GithubLinkState, GithubLinkType, Prisma } from '@prisma/client';
+import {
+  GithubLink,
+  GithubLinkState,
+  GithubLinkType,
+  LinkSuggestionReason,
+  LinkSuggestionStatus,
+  Prisma,
+} from '@prisma/client';
 import { ErrorCode } from '../common/constants/error-code';
 import { GithubPullResponse, toGithubPullDto } from '../github/dto/github-pull.dto';
 import { GithubRepositoryContext, GithubService } from '../github/github.service';
@@ -17,19 +24,41 @@ const AUTO_LINK_PULLS_PER_PAGE = 100;
 const isFinished = (state: GithubLinkState) =>
   state === GithubLinkState.CLOSED || state === GithubLinkState.MERGED;
 
-/** 자동 인식으로 새로 만들 매핑 한 건 */
-interface AutoLinkCandidate {
+/**
+ * 다른 저장소(포크)에서 온 PR인가. 포크 저장소가 삭제되어 출처를 알 수 없는 PR도 포크로 본다(보수적으로).
+ * 출처 정보가 응답에 없으면 확인할 수 없으므로 포크가 아닌 것으로 둔다.
+ */
+const isForkPull = (pull: GithubPullResponse): boolean => {
+  if (!pull.head) return false;
+  const headRepo = pull.head.repo;
+  if (headRepo === null) return true;
+  if (!headRepo) return false;
+  const baseRepo = pull.base?.repo?.full_name;
+  return headRepo.fork === true || (baseRepo !== undefined && headRepo.full_name !== baseRepo);
+};
+
+/** 자동 인식으로 새로 남길 매핑 추천 한 건 */
+interface SuggestionCandidate {
   taskId: string;
   issuePrNumber: number;
+  title: string;
+  htmlUrl: string;
+  author: string | null;
+  authorAssociation: string | null;
+  headRepoIsFork: boolean;
+  branch: string | null;
   state: GithubLinkState;
+  reason: LinkSuggestionReason;
 }
 
 /**
  * 수동 GitHub 동기화 (대시보드의 동기화 버튼).
  * 1. 프로젝트 멤버·연동 저장소·GitHub 토큰 확인 (GithubService.getRepositoryContext)
  * 2. 매핑된 Issue/PR마다 현재 상태를 GitHub에서 다시 조회
- * 3. 최근 PR의 본문·브랜치에서 Task 표기를 찾아 아직 매핑되지 않은 PR을 자동 매핑 (10회차, task-reference.ts)
- * 4. 한 트랜잭션에서 매핑 상태·lastSyncedAt, 자동 매핑, 완료 Task, Project.lastSyncedAt, 오늘 진행률 스냅샷을 저장
+ * 3. 최근 PR의 본문·브랜치에서 Task 표기를 찾아 아직 매핑되지 않은 PR을 매핑 **추천**으로 저장 (task-reference.ts)
+ *    — 10회차에는 바로 매핑했지만, 공개 저장소에서 외부인이 Task id를 적은 PR을 열고 닫는 것만으로 Task가
+ *    완료되는 문제(2026-11-13 보안 검토)가 있어 11회차에 추천으로 바꿨다. 팀원이 수락해야 매핑이 된다.
+ * 4. 한 트랜잭션에서 매핑 상태·lastSyncedAt, 추천, 완료 Task, Project.lastSyncedAt, 오늘 진행률 스냅샷을 저장
  *
  * Task 완료 규칙: 연결된 Issue/PR이 모두 CLOSED 또는 MERGED이면 Task를 DONE으로 올린다.
  * 다시 열린 Issue로 Task를 되돌리지는 않는다 (완료 취소는 사람이 판단한다, TasksService 규칙과 같다).
@@ -68,10 +97,10 @@ export class SyncsService {
     const links = await this.prisma.githubLink.findMany({ where: { projectId } });
 
     const states = await this.fetchStates(context, links);
-    const autoLinks = await this.findAutoLinks(context, projectId, links);
+    const suggestions = await this.findSuggestions(context, projectId, links);
     const syncedAt = new Date();
 
-    const { completedTaskIds, autoLinkedCount } = await this.prisma.$transaction(async (tx) => {
+    const { completedTaskIds, suggestedCount } = await this.prisma.$transaction(async (tx) => {
       // 같은 상태끼리 묶어 한 번에 갱신한다(매핑 수만큼 UPDATE를 보내지 않도록, 10회차 성능 점검).
       for (const [state, ids] of this.groupByState(states)) {
         await tx.githubLink.updateMany({
@@ -80,20 +109,20 @@ export class SyncsService {
         });
       }
 
-      const newLinks = await this.saveAutoLinks(tx, projectId, autoLinks, syncedAt);
-      const candidates = this.findCompletableTaskIds(links, states, newLinks);
+      const created = await this.saveSuggestions(tx, projectId, suggestions);
+      const candidates = this.findCompletableTaskIds(links, states);
       const completed = await this.tasksService.completeTasksFromGithub(tx, projectId, candidates);
 
       await tx.project.update({ where: { id: projectId }, data: { lastSyncedAt: syncedAt } });
       await this.snapshots.recordToday(projectId, syncedAt, tx);
-      return { completedTaskIds: completed, autoLinkedCount: newLinks.length };
+      return { completedTaskIds: completed, suggestedCount: created };
     });
 
     return {
       syncedAt: syncedAt.toISOString(),
       updatedTaskCount: completedTaskIds.length,
       syncedLinkCount: states.size,
-      autoLinkedCount,
+      suggestedCount,
     };
   }
 
@@ -126,15 +155,16 @@ export class SyncsService {
   }
 
   /**
-   * 최근 수정된 PR 중 본문·브랜치에 이 프로젝트의 Task id가 적혀 있고 아직 매핑되지 않은 PR을 고른다.
+   * 최근 수정된 PR 중 본문·브랜치에 이 프로젝트의 Task id가 적혀 있고 아직 매핑되지 않은 PR을 추천 후보로 고른다.
    * 한 PR에 Task가 여러 개 적혀 있으면 첫 번째(본문 → 브랜치 순)만 쓴다. 같은 PR은 한 Task에만 매핑한다는
    * 수동 매핑 규칙(LINK_ALREADY_EXISTS)과 같다. 매핑이 이미 있는 PR은 Task가 달라도 건드리지 않는다.
+   * 작성자·포크 여부를 함께 남겨, 화면이 외부 기여자 PR을 경고할 수 있게 한다.
    */
-  private async findAutoLinks(
+  private async findSuggestions(
     context: GithubRepositoryContext,
     projectId: string,
     links: GithubLink[],
-  ): Promise<AutoLinkCandidate[]> {
+  ): Promise<SuggestionCandidate[]> {
     const pulls = await this.github.requestRepository<GithubPullResponse[]>(context, '/pulls', {
       state: 'all',
       sort: 'updated',
@@ -162,37 +192,52 @@ export class SyncsService {
       ).map((task) => task.id),
     );
 
-    const candidates: AutoLinkCandidate[] = [];
+    const candidates: SuggestionCandidate[] = [];
     for (const { pull, taskIds } of referenced) {
       if (linkedPulls.has(pull.number)) continue;
       const taskId = taskIds.find((id) => projectTaskIds.has(id));
       if (!taskId) continue;
       linkedPulls.add(pull.number);
-      candidates.push({ taskId, issuePrNumber: pull.number, state: toGithubPullDto(pull).state });
+
+      const branch = pull.head?.ref ?? null;
+      const reason = extractTaskReferences({ body: pull.body }).includes(taskId)
+        ? LinkSuggestionReason.BODY
+        : LinkSuggestionReason.BRANCH;
+      candidates.push({
+        taskId,
+        issuePrNumber: pull.number,
+        title: pull.title,
+        htmlUrl: pull.html_url,
+        author: pull.user?.login ?? null,
+        authorAssociation: pull.author_association ?? null,
+        headRepoIsFork: isForkPull(pull),
+        branch,
+        state: toGithubPullDto(pull).state,
+        reason,
+      });
     }
     return candidates;
   }
 
   /**
-   * 자동 매핑을 저장한다. GitHub 조회 뒤 그 사이에 손으로 매핑된 PR, 지워진 Task는 건너뛴다
-   * (같은 PR은 프로젝트에서 한 Task에만 매핑한다). 실제로 저장한 매핑을 돌려준다.
+   * 추천을 저장한다(자동으로 매핑하지 않는다). 같은 PR은 프로젝트에서 추천 한 건만 만든다.
+   * - 이미 있는 추천이 확인 대기(PENDING)면 PR 제목·상태 같은 표시 값만 새로 고친다.
+   * - 무시(DISMISSED)·수락(ACCEPTED)한 PR은 건드리지 않아 같은 추천이 되살아나지 않는다.
+   * - GitHub 조회 뒤 그 사이에 손으로 매핑된 PR, 지워진 Task는 건너뛴다.
+   * 새로 만든 추천 수를 돌려준다.
    */
-  private async saveAutoLinks(
+  private async saveSuggestions(
     tx: Prisma.TransactionClient,
     projectId: string,
-    candidates: AutoLinkCandidate[],
-    syncedAt: Date,
-  ): Promise<AutoLinkCandidate[]> {
-    if (candidates.length === 0) return [];
+    candidates: SuggestionCandidate[],
+  ): Promise<number> {
+    if (candidates.length === 0) return 0;
 
+    const numbers = candidates.map((item) => item.issuePrNumber);
     const taken = new Set(
       (
         await tx.githubLink.findMany({
-          where: {
-            projectId,
-            type: GithubLinkType.PR,
-            issuePrNumber: { in: candidates.map((link) => link.issuePrNumber) },
-          },
+          where: { projectId, type: GithubLinkType.PR, issuePrNumber: { in: numbers } },
           select: { issuePrNumber: true },
         })
       ).map((link) => link.issuePrNumber),
@@ -200,46 +245,71 @@ export class SyncsService {
     const existingTasks = new Set(
       (
         await tx.task.findMany({
-          where: { projectId, id: { in: candidates.map((link) => link.taskId) } },
+          where: { projectId, id: { in: candidates.map((item) => item.taskId) } },
           select: { id: true },
         })
       ).map((task) => task.id),
     );
-    const newLinks = candidates.filter(
-      (link) => !taken.has(link.issuePrNumber) && existingTasks.has(link.taskId),
+    const existingSuggestions = new Map(
+      (
+        await tx.linkSuggestion.findMany({
+          where: { projectId, issuePrNumber: { in: numbers } },
+          select: { id: true, issuePrNumber: true, status: true },
+        })
+      ).map((item) => [item.issuePrNumber, item]),
     );
-    if (newLinks.length === 0) return [];
 
-    await tx.githubLink.createMany({
-      data: newLinks.map((link) => ({
-        projectId,
-        taskId: link.taskId,
-        issuePrNumber: link.issuePrNumber,
-        type: GithubLinkType.PR,
-        state: link.state,
-        lastSyncedAt: syncedAt,
-      })),
-    });
-    return newLinks;
+    const toCreate: Prisma.LinkSuggestionCreateManyInput[] = [];
+    for (const item of candidates) {
+      if (taken.has(item.issuePrNumber) || !existingTasks.has(item.taskId)) continue;
+
+      const display = {
+        title: item.title,
+        htmlUrl: item.htmlUrl,
+        author: item.author,
+        authorAssociation: item.authorAssociation,
+        headRepoIsFork: item.headRepoIsFork,
+        branch: item.branch,
+        githubState: item.state,
+      };
+      const existing = existingSuggestions.get(item.issuePrNumber);
+      if (!existing) {
+        toCreate.push({
+          projectId,
+          taskId: item.taskId,
+          issuePrNumber: item.issuePrNumber,
+          reason: item.reason,
+          ...display,
+        });
+      } else if (existing.status === LinkSuggestionStatus.PENDING) {
+        await tx.linkSuggestion.update({
+          where: { id: existing.id },
+          data: { taskId: item.taskId, reason: item.reason, ...display },
+        });
+      }
+    }
+    if (toCreate.length === 0) return 0;
+
+    // 같은 프로젝트의 동기화는 한 번에 하나만 돌지만, 서버가 여러 대로 늘어도 중복 추천이 생기지 않게 한다
+    const { count } = await tx.linkSuggestion.createMany({ data: toCreate, skipDuplicates: true });
+    return count;
   }
 
   /**
    * Task 단위로 묶어서, 연결된 매핑이 모두 끝난 Task만 고른다. 상태를 확인하지 못한 매핑은 저장값으로 판단한다.
-   * 이번에 자동 매핑한 PR도 함께 본다(이미 병합된 PR을 연결하면 바로 완료될 수 있다).
+   * 매핑은 사람이 등록하거나 추천을 수락한 것만 있으므로, 닫힌 PR도 병합된 PR과 같게 본다(수동 매핑 규칙과 같음).
    */
   private findCompletableTaskIds(
     links: GithubLink[],
     states: Map<string, GithubLinkState>,
-    newLinks: AutoLinkCandidate[],
   ): string[] {
     const finishedByTask = new Map<string, boolean>();
-    const add = (taskId: string, state: GithubLinkState) =>
-      finishedByTask.set(taskId, (finishedByTask.get(taskId) ?? true) && isFinished(state));
 
     for (const link of links) {
-      if (link.taskId) add(link.taskId, states.get(link.id) ?? link.state);
+      if (!link.taskId) continue;
+      const state = states.get(link.id) ?? link.state;
+      finishedByTask.set(link.taskId, (finishedByTask.get(link.taskId) ?? true) && isFinished(state));
     }
-    for (const link of newLinks) add(link.taskId, link.state);
     return [...finishedByTask].filter(([, finished]) => finished).map(([taskId]) => taskId);
   }
 

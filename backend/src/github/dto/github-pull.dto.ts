@@ -18,8 +18,15 @@ export interface GithubPullResponse {
   base?: { repo?: { full_name: string } | null };
   /** PR 본문. 동기화의 매핑 자동 인식(`Task: <taskId>`)에 쓴다 (팀원 A, 10회차) */
   body?: string | null;
-  /** PR 브랜치. 동기화의 매핑 자동 인식(`task/<taskId>-설명`)에 쓴다 (팀원 A, 10회차) */
-  head?: { ref?: string | null } | null;
+  /**
+   * PR 브랜치와 출처 저장소. 동기화의 매핑 자동 인식(`task/<taskId>-설명`)에 쓴다 (팀원 A, 10회차).
+   * repo는 포크 여부 판정에 쓴다(11회차). 포크 저장소가 삭제되면 null이다.
+   */
+  head?: { ref?: string | null; repo?: { full_name: string; fork?: boolean } | null } | null;
+  /** PR 작성자. 매핑 추천에 표시한다 (팀원 A, 11회차) */
+  user?: { login?: string | null } | null;
+  /** 작성자와 저장소의 관계(OWNER·MEMBER·COLLABORATOR·CONTRIBUTOR·NONE 등). 외부 기여자 구분에 쓴다 (11회차) */
+  author_association?: string | null;
 }
 
 export interface GithubPullDto {

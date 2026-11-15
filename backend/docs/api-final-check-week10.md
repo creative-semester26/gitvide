@@ -82,6 +82,7 @@
 
 새 기능 중 프론트가 받아야 할 것: 프로젝트 응답의 `dueDate`·`discordWebhookConfigured`, 동기화 응답의
 `autoLinkedCount`, 에러 코드 3개. 모두 기존 필드를 바꾸지 않고 덧붙였으므로 지금 화면은 그대로 동작한다.
+(11회차 정정: 매핑 자동 인식은 바로 매핑하지 않고 추천으로 저장하도록 바뀌었고, `autoLinkedCount`는 `suggestedCount`로 대체됐다. `docs/api/api-github.md` 참고.)
 
 ## 5. Plus 기능 지원 여부 결정
 
