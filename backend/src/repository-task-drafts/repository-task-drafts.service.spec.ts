@@ -3,7 +3,12 @@ import { ConfigService } from '@nestjs/config';
 import OpenAI from 'openai';
 import { AiRateLimiterService } from '../ai/ai-rate-limiter.service';
 import { AiService } from '../ai/ai.service';
-import { ISSUE_MAX_COUNT } from '../ai/repository-task-draft';
+import {
+  DOCUMENT_MAX_CHARS,
+  ISSUE_MAX_COUNT,
+  REPOSITORY_DOCUMENT_INSTRUCTIONS,
+  REPOSITORY_TASK_INSTRUCTIONS,
+} from '../ai/repository-task-draft';
 import { ErrorCode } from '../common/constants/error-code';
 import { GithubService } from '../github/github.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -423,6 +428,298 @@ describe('RepositoryTaskDraftsService', () => {
         'AI response could not be parsed as a Task Tree',
       );
       expectNoDbWrites();
+    });
+  });
+
+  describe('선택 문서(documentPaths, 11회차 B)', () => {
+    const ISSUES_URL = `${REPO_API_URL}/issues?state=open&per_page=100`;
+    const contentsUrl = (path: string) => `${REPO_API_URL}/contents/${path}`;
+    const fileResponse = (path: string, text = `${path} 내용`, overrides: Record<string, unknown> = {}) =>
+      jsonResponse({
+        type: 'file',
+        path,
+        size: Buffer.byteLength(text),
+        html_url: `https://github.com/creative-semester26/backend/blob/main/${path}`,
+        encoding: 'base64',
+        content: Buffer.from(text, 'utf8').toString('base64'),
+        ...overrides,
+      });
+    const addFile = (path: string, text?: string, overrides?: Record<string, unknown>) => {
+      githubRoutes[contentsUrl(path)] = () => fileResponse(path, text, overrides);
+    };
+    const aiRequest = () => parseMock.mock.calls[0][0] as { input: string; instructions: string };
+
+    it('documentPaths가 없거나 빈 배열이면 GitHub 호출·AI 입력·지시문·응답이 기존과 똑같다', async () => {
+      const before = await service.createDraft('project-1', 'user-1');
+      const beforeUrls = requestedUrls().sort();
+      const beforeRequest = aiRequest();
+      jest.clearAllMocks();
+
+      const after = await service.createDraft('project-1', 'user-1', []);
+
+      expect(after).toEqual(before);
+      expect(after).not.toHaveProperty('documents');
+      expect(after).not.toHaveProperty('skippedDocuments');
+      expect(requestedUrls().sort()).toEqual(beforeUrls);
+      expect(aiRequest().input).toBe(beforeRequest.input);
+      expect(aiRequest().instructions).toBe(REPOSITORY_TASK_INSTRUCTIONS);
+      expect(Object.keys(JSON.parse(aiRequest().input))).toEqual(['repository', 'readme', 'openIssues']);
+    });
+
+    it.each([1, 2, 3])('문서 %i개를 README·Issue와 함께 조회해 AI 입력에 넣고, 응답에 documents를 붙인다', async (count) => {
+      const paths = ['docs/plan.md', 'notes/회의 1.txt', 'docs/api.md'].slice(0, count);
+      for (const path of paths) addFile(path);
+      githubRoutes[`${REPO_API_URL}/contents/notes/${encodeURIComponent('회의 1.txt')}`] = () =>
+        fileResponse('notes/회의 1.txt');
+
+      const draft = await service.createDraft('project-1', 'user-1', paths);
+
+      const input = JSON.parse(aiRequest().input);
+      expect(input.documents).toEqual(paths.map((path) => ({ path, content: `${path} 내용`, truncated: false })));
+      expect(input.readme.content).toBe(README_MARKDOWN);
+      expect(input.openIssues.map((issue: { number: number }) => issue.number)).toEqual([1, 2]);
+      expect(aiRequest().instructions).toBe(`${REPOSITORY_TASK_INSTRUCTIONS} ${REPOSITORY_DOCUMENT_INSTRUCTIONS}`);
+      expect(draft.documents).toEqual(
+        paths.map((path) => ({
+          path,
+          htmlUrl: `https://github.com/creative-semester26/backend/blob/main/${path}`,
+          truncated: false,
+        })),
+      );
+      expect(draft.skippedDocuments).toEqual([]);
+      // 기존 필드는 문서가 있어도 같은 의미로 그대로 있다
+      expect(draft.readme?.path).toBe('README.md');
+      expect(draft.source).toEqual({
+        readmeIncluded: true,
+        readmeTruncated: false,
+        issueCount: 2,
+        omittedIssueCount: 0,
+        truncatedIssueBodyCount: 0,
+      });
+      expect(requestedUrls()).toHaveLength(2 + count);
+      expectNoDbWrites();
+    });
+
+    it('AI 호출 제한은 문서가 있어도 GitHub 조회가 모두 끝난 뒤 한 번만 쓴다', async () => {
+      addFile('docs/plan.md');
+      addFile('docs/api.md');
+
+      await service.createDraft('project-1', 'user-1', ['docs/plan.md', 'docs/api.md']);
+
+      expect(consumeSpy).toHaveBeenCalledTimes(1);
+      expect(parseMock).toHaveBeenCalledTimes(1);
+      expect(fetchMock.mock.invocationCallOrder.at(-1)).toBeLessThan(consumeSpy.mock.invocationCallOrder[0]);
+    });
+
+    it('문서가 길면 잘라서 넣고 응답에 truncated로 알린다', async () => {
+      addFile('docs/long.md', 'a'.repeat(DOCUMENT_MAX_CHARS + 10));
+
+      const draft = await service.createDraft('project-1', 'user-1', ['docs/long.md']);
+
+      expect(JSON.parse(aiRequest().input).documents[0].content).toHaveLength(DOCUMENT_MAX_CHARS);
+      expect(draft.documents).toEqual([expect.objectContaining({ path: 'docs/long.md', truncated: true })]);
+    });
+
+    it('README와 같은 파일은 DUPLICATE_README로 건너뛰고, AI 입력·지시문은 문서가 없을 때와 같다', async () => {
+      const baselineDraft = await service.createDraft('project-1', 'user-1');
+      const baselineInput = aiRequest().input;
+      jest.clearAllMocks();
+      addFile('README.md', README_MARKDOWN);
+
+      const draft = await service.createDraft('project-1', 'user-1', ['README.md']);
+
+      expect(aiRequest().input).toBe(baselineInput);
+      expect(aiRequest().instructions).toBe(REPOSITORY_TASK_INSTRUCTIONS);
+      expect(draft).toEqual({
+        ...baselineDraft,
+        documents: [],
+        skippedDocuments: [{ path: 'README.md', reason: 'DUPLICATE_README' }],
+      });
+    });
+
+    it('개별 파일 문제(없음·폴더·200KB 초과·텍스트 아님·빈 내용)는 그 문서만 건너뛰고 나머지로 초안을 만든다', async () => {
+      addFile('docs/ok.md');
+      githubRoutes[contentsUrl('docs/folder.md')] = () => jsonResponse([{ type: 'file', path: 'docs/folder.md/a.md' }]);
+      addFile('docs/big.md', 'x', { size: 300 * 1024 });
+      // docs/missing.md는 route가 없어 404
+      const draftWithMissing = await service.createDraft('project-1', 'user-1', [
+        'docs/missing.md',
+        'docs/ok.md',
+        'docs/folder.md',
+      ]);
+
+      expect(draftWithMissing.documents?.map((doc) => doc.path)).toEqual(['docs/ok.md']);
+      expect(draftWithMissing.skippedDocuments).toEqual([
+        { path: 'docs/missing.md', reason: 'NOT_FOUND' },
+        { path: 'docs/folder.md', reason: 'NOT_FILE' },
+      ]);
+      expect(JSON.parse(aiRequest().input).documents.map((doc: { path: string }) => doc.path)).toEqual(['docs/ok.md']);
+
+      jest.clearAllMocks();
+      githubRoutes[contentsUrl('docs/binary.txt')] = () =>
+        jsonResponse({ type: 'file', path: 'docs/binary.txt', size: 4, encoding: 'base64', content: 'x9Gx2w==' });
+      addFile('docs/blank.md', ' \n ');
+
+      const draft = await service.createDraft('project-1', 'user-1', ['docs/big.md', 'docs/binary.txt', 'docs/blank.md']);
+
+      expect(draft.documents).toEqual([]);
+      expect(draft.skippedDocuments).toEqual([
+        { path: 'docs/big.md', reason: 'TOO_LARGE' },
+        { path: 'docs/binary.txt', reason: 'NOT_TEXT' },
+        { path: 'docs/blank.md', reason: 'EMPTY' },
+      ]);
+      // 넣은 문서가 없으면 AI 입력·지시문은 문서 기능 이전과 같다
+      expect(JSON.parse(aiRequest().input)).not.toHaveProperty('documents');
+      expect(aiRequest().instructions).toBe(REPOSITORY_TASK_INSTRUCTIONS);
+      expect(consumeSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      {
+        name: 'GitHub 토큰 만료(401)',
+        response: () => jsonResponse({ message: 'Bad credentials' }, 401),
+        expected: { status: 403, errorCode: ErrorCode.GITHUB_API_ERROR },
+      },
+      {
+        name: '저장소 접근 거부(403)',
+        response: () => jsonResponse({ message: 'Forbidden' }, 403),
+        expected: { status: 403, errorCode: ErrorCode.GITHUB_API_ERROR },
+      },
+      {
+        name: 'rate limit(429)',
+        response: () => jsonResponse({ message: 'Too Many Requests' }, 429),
+        expected: { status: 429, errorCode: ErrorCode.GITHUB_API_ERROR },
+      },
+      {
+        name: 'GitHub 서버 오류(500)',
+        response: () => jsonResponse({ message: 'Server Error' }, 500),
+        expected: { status: 502, errorCode: ErrorCode.GITHUB_API_ERROR },
+      },
+    ])('문서 조회에서 $name이면 건너뛰지 않고 기존 규칙대로 $expected.status, AI 호출 제한을 쓰지 않는다', async ({ response, expected }) => {
+      addFile('docs/ok.md');
+      githubRoutes[contentsUrl('docs/plan.md')] = response;
+
+      await expect(
+        httpErrorOf(service.createDraft('project-1', 'user-1', ['docs/ok.md', 'docs/plan.md'])),
+      ).resolves.toEqual(expected);
+      expect(consumeSpy).not.toHaveBeenCalled();
+      expect(parseMock).not.toHaveBeenCalled();
+      expectNoDbWrites();
+    });
+
+    it('README·열린 Issue가 없어도 읽은 문서가 있으면 초안을 만든다', async () => {
+      githubRoutes[`${REPO_API_URL}/readme`] = () => jsonResponse({ message: 'Not Found' }, 404);
+      githubRoutes[ISSUES_URL] = () => jsonResponse([]);
+      addFile('docs/plan.md');
+      parseMock.mockResolvedValue({
+        status: 'completed',
+        output_parsed: { tasks: [{ title: '기획 문서 기반 작업', issueNumbers: [], children: [] }] },
+      });
+
+      const draft = await service.createDraft('project-1', 'user-1', ['docs/plan.md']);
+
+      expect(draft.readme).toBeNull();
+      expect(draft.issues).toEqual([]);
+      expect(draft.tasks).toEqual([{ title: '기획 문서 기반 작업', issueNumbers: [], children: [] }]);
+      expect(draft.source).toMatchObject({ readmeIncluded: false, issueCount: 0 });
+      expect(draft.documents?.map((doc) => doc.path)).toEqual(['docs/plan.md']);
+      expect(consumeSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it('README·열린 Issue가 없고 고른 문서도 모두 건너뛰면 기존 빈 저장소 오류(400)이고 AI 호출 제한을 쓰지 않는다', async () => {
+      githubRoutes[`${REPO_API_URL}/readme`] = () => jsonResponse({ message: 'Not Found' }, 404);
+      githubRoutes[ISSUES_URL] = () => jsonResponse([]);
+      addFile('docs/blank.md', '   ');
+
+      const error = await service.createDraft('project-1', 'user-1', ['docs/missing.md', 'docs/blank.md']).catch((e) => e);
+
+      expect(error.getStatus()).toBe(400);
+      expect(error.getResponse()).toEqual({
+        errorCode: ErrorCode.VALIDATION_ERROR,
+        message: '연결된 저장소에 README와 열린 Issue가 없어 Task Tree를 만들 수 없습니다.',
+      });
+      expect(consumeSpy).not.toHaveBeenCalled();
+      expect(parseMock).not.toHaveBeenCalled();
+    });
+
+    it('권한이 없으면 문서도 조회하지 않는다', async () => {
+      projectRow = { ownerId: 'owner-1', members: [], repositoryFullName: 'creative-semester26/backend' };
+
+      await expect(httpErrorOf(service.createDraft('project-1', 'outsider', ['docs/plan.md']))).resolves.toEqual({
+        status: 403,
+        errorCode: ErrorCode.PROJECT_ACCESS_DENIED,
+      });
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('listDocuments (GET .../repository-task-drafts/documents, 11회차 B)', () => {
+    const TREE_URL = `${REPO_API_URL}/git/trees/HEAD?recursive=1`;
+    const blob = (path: string, size = 100) => ({ path, type: 'blob', size });
+
+    it('요청자 토큰으로 트리와 README를 조회해 README로 쓰는 파일을 뺀 .md/.txt 목록을 준다', async () => {
+      githubRoutes[TREE_URL] = () =>
+        jsonResponse({
+          truncated: false,
+          tree: [blob('README.md'), blob('docs/plan.md'), blob('docs/README.md'), blob('src/main.ts')],
+        });
+
+      await expect(service.listDocuments('project-1', 'user-1')).resolves.toEqual({
+        // 같은 깊이는 코드 단위 순(대문자가 먼저, 2단계 listRepositoryTextFiles 규칙)
+        files: [
+          { path: 'docs/README.md', size: 100 },
+          { path: 'docs/plan.md', size: 100 },
+        ],
+        truncated: false,
+        omittedFileCount: 0,
+      });
+      expect(requestedUrls().sort()).toEqual([TREE_URL, `${REPO_API_URL}/readme`].sort());
+      for (const [, init] of fetchMock.mock.calls as [URL, RequestInit][]) {
+        expect(init.headers).toMatchObject({ Authorization: 'Bearer gho_member_token' });
+      }
+      expect(consumeSpy).not.toHaveBeenCalled();
+      expect(parseMock).not.toHaveBeenCalled();
+      expectNoDbWrites();
+    });
+
+    it('README가 없으면 README.md 같은 파일도 그대로 두고, truncated·omittedFileCount를 전달한다', async () => {
+      githubRoutes[`${REPO_API_URL}/readme`] = () => jsonResponse({ message: 'Not Found' }, 404);
+      githubRoutes[TREE_URL] = () => jsonResponse({ truncated: true, tree: [blob('README.md')] });
+
+      await expect(service.listDocuments('project-1', 'user-1')).resolves.toEqual({
+        files: [{ path: 'README.md', size: 100 }],
+        truncated: true,
+        omittedFileCount: 0,
+      });
+    });
+
+    it('프로젝트 멤버가 아니면 403이고 GitHub를 호출하지 않는다', async () => {
+      projectRow = { ownerId: 'owner-1', members: [], repositoryFullName: 'creative-semester26/backend' };
+
+      await expect(httpErrorOf(service.listDocuments('project-1', 'outsider'))).resolves.toEqual({
+        status: 403,
+        errorCode: ErrorCode.PROJECT_ACCESS_DENIED,
+      });
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it('연결된 저장소가 없으면 404 NOT_FOUND이고 GitHub를 호출하지 않는다', async () => {
+      projectRow = { ownerId: 'owner-1', members: [{ role: 'MEMBER' }], repositoryFullName: null };
+
+      await expect(httpErrorOf(service.listDocuments('project-1', 'user-1'))).resolves.toEqual({
+        status: 404,
+        errorCode: ErrorCode.NOT_FOUND,
+      });
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it('GitHub 오류는 기존 규칙(GITHUB_API_ERROR)을 따른다', async () => {
+      githubRoutes[TREE_URL] = () => jsonResponse({ message: 'Bad credentials' }, 401);
+
+      await expect(httpErrorOf(service.listDocuments('project-1', 'user-1'))).resolves.toEqual({
+        status: 403,
+        errorCode: ErrorCode.GITHUB_API_ERROR,
+      });
     });
   });
 });
