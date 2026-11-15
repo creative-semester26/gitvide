@@ -6,6 +6,11 @@ import {
   RepositoryAnalysisInput,
   RepositoryContentEmptyError,
 } from './repository-task-draft';
+import {
+  TASK_ISSUE_INSTRUCTIONS,
+  TaskIssueAiDraftInput,
+  TaskIssueAiEmptyResponseError,
+} from './task-issue-ai-draft';
 
 jest.mock('openai', () => ({
   __esModule: true,
@@ -306,6 +311,80 @@ describe('AiService', () => {
       await expect(service.generateRepositoryTaskDraft(repositoryInput())).rejects.toThrow(
         'AI response was not completed: incomplete',
       );
+    });
+  });
+
+  describe('generateTaskIssueDraft', () => {
+    const issueInput: TaskIssueAiDraftInput = {
+      taskId: 'cm3task',
+      title: 'JWT 재발급',
+      ancestorTitles: ['인증'],
+      childTitles: ['만료 처리'],
+      projectName: 'GitVide',
+      projectDescription: null,
+      readme: { path: 'README.md', content: '토큰은 src/auth/token.service.ts에서 다룬다.' },
+    };
+    const issueResponse = {
+      title: 'JWT 재발급 API',
+      overview: 'Refresh 토큰으로 Access 토큰을 다시 발급한다.',
+      todos: ['재발급 엔드포인트 추가'],
+      acceptanceCriteria: ['만료 토큰으로 새 토큰을 받는다'],
+      fileHints: ['src/auth/token.service.ts'],
+    };
+
+    it('Issue 초안 지시문·형식 이름과 JSON 입력으로 한 번 호출하고 조립한 초안을 돌려준다', async () => {
+      parseMock.mockResolvedValue({ status: 'completed', output_parsed: issueResponse });
+
+      const draft = await service.generateTaskIssueDraft(issueInput);
+
+      expect(parseMock).toHaveBeenCalledTimes(1);
+      const request = parseMock.mock.calls[0][0];
+      expect(request.model).toBe(ENV.OPENAI_MODEL);
+      expect(request.instructions).toBe(TASK_ISSUE_INSTRUCTIONS);
+      expect(request.text.format.name).toBe('task_issue_draft');
+      expect(JSON.parse(request.input)).toMatchObject({
+        project: { name: 'GitVide', description: null },
+        task: { title: 'JWT 재발급', parentTasks: ['인증'], childTasks: ['만료 처리'] },
+        readme: { path: 'README.md' },
+      });
+
+      expect(draft.title).toBe('JWT 재발급 API');
+      expect(draft.body).toContain('- `src/auth/token.service.ts`');
+      expect(draft.body.endsWith('---\nTask: cm3task')).toBe(true);
+      expect(draft.source).toEqual({ readmeIncluded: true, readmeTruncated: false });
+    });
+
+    it('AI 응답을 파싱할 수 없으면 기존과 같은 메시지로 거부한다', async () => {
+      parseMock.mockResolvedValue({ status: 'completed', output_parsed: null });
+
+      await expect(service.generateTaskIssueDraft(issueInput)).rejects.toThrow(
+        'AI response could not be parsed as a Task Tree',
+      );
+    });
+
+    it('AI 응답이 완료되지 않으면 거부한다', async () => {
+      parseMock.mockResolvedValue({ status: 'incomplete', output_parsed: null });
+
+      await expect(service.generateTaskIssueDraft(issueInput)).rejects.toThrow(
+        'AI response was not completed: incomplete',
+      );
+    });
+
+    it('쓸 내용이 없는 응답은 TaskIssueAiEmptyResponseError로 거부한다', async () => {
+      parseMock.mockResolvedValue({
+        status: 'completed',
+        output_parsed: { ...issueResponse, overview: '', todos: [], acceptanceCriteria: [] },
+      });
+
+      await expect(service.generateTaskIssueDraft(issueInput)).rejects.toBeInstanceOf(
+        TaskIssueAiEmptyResponseError,
+      );
+    });
+
+    it('OpenAI 호출 오류는 그대로 전달한다', async () => {
+      parseMock.mockRejectedValue(new Error('429 Rate limit reached'));
+
+      await expect(service.generateTaskIssueDraft(issueInput)).rejects.toThrow('429 Rate limit reached');
     });
   });
 

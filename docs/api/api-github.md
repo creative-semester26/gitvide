@@ -15,6 +15,7 @@ GitHub API는 **요청한 사용자 본인의 GitHub OAuth 토큰**으로 호출
 | Issue / PR 목록 조회 | OWNER, ADMIN, MEMBER | 연결된 저장소의 읽기 권한 |
 | 저장소 기반 Task Tree 초안 생성 (협의 전 초안) | OWNER, ADMIN, MEMBER | 연결된 저장소의 읽기 권한 |
 | 저장소 기반 Task Tree 초안 저장 (협의 전 초안) | OWNER, ADMIN, MEMBER | 연결된 저장소의 읽기 권한 |
+| Task에서 AI로 Issue 초안 생성 | OWNER, ADMIN, MEMBER | 연결된 저장소의 읽기 권한 (README 조회) |
 
 > **프로젝트 멤버마다 GitHub 권한이 다를 수 있습니다.**
 > 저장소를 연결한 ADMIN은 읽기 권한이 있어도, 다른 멤버는 그 저장소(특히 private 저장소)에 접근 권한이 없거나 소속 Organization의 앱 승인 상태가 달라 Issue/PR 조회가 `403`/`404`로 실패할 수 있습니다. 이는 해당 멤버의 GitHub 권한 문제이며 프로젝트 권한(`Member.role`)과 무관합니다.
@@ -393,6 +394,60 @@ PRD "Task에서 AI로 GitHub Issue 만들기"의 서버 API입니다. 화면은 
 | 429·502 | `GITHUB_API_ERROR` | 호출 한도 초과, GitHub 오류 |
 
 Issue는 GitHub에 만들어진 뒤 매핑을 저장하므로, 저장 단계에서 서버 오류가 나면 Issue만 남을 수 있습니다. 이때는 Issue/PR 화면에서 수동으로 매핑합니다.
+
+## Task에서 AI로 Issue 초안 만들기 (11회차, 팀원 B)
+
+`POST /tasks/:taskId/github-issues/ai-draft` (`backend/src/task-issue-ai-drafts/`)
+
+위 [초안 미리보기](#초안-미리보기)의 AI 버전입니다. AI가 Task 내용으로 Issue 제목과 본문(개요 · 할 일 · 완료 조건 · 관련 파일 힌트)을 만들어 **돌려주기만 합니다**. DB에 저장하지 않고 GitHub Issue도 만들지 않습니다. 요청 본문은 없고, 프로젝트 멤버면 누구나 호출할 수 있습니다. 저장하는 리소스가 없으므로 `200`으로 응답합니다. AI 호출 비용과 호출 횟수를 쓰므로 GET이 아니라 POST입니다.
+
+화면 흐름(11회차 D):
+
+1. 이 API로 AI 초안을 받습니다. 실패하면 `GET /tasks/:taskId/github-issues/draft`의 기본 초안을 대신 씁니다.
+2. 사용자가 미리보기에서 제목 · 본문을 고칩니다.
+3. 고친 값을 `POST /tasks/:taskId/github-issues`의 `title` · `body`로 보내 Issue를 만들고 매핑합니다(위 API 그대로).
+
+처리 순서:
+
+1. Task를 확인합니다(없으면 `404 TASK_NOT_FOUND`).
+2. 멤버 권한, 연동 저장소, 요청자의 GitHub 토큰을 확인합니다. Issue 생성 API와 같은 조건입니다.
+3. 상위 · 하위 Task 제목, 프로젝트 이름 · 설명을 읽고 연결 저장소의 README를 조회합니다. README가 없으면 README 없이 만듭니다.
+4. AI 호출 제한을 하나 소비합니다. 기존 AI Task 생성 · 저장소 기반 초안과 **같은 사용자별 한도**를 함께 씁니다. 1~3단계에서 실패한 요청은 횟수를 쓰지 않습니다.
+5. AI 응답을 검증하고 본문을 조립해 돌려줍니다.
+
+```json
+{
+  "title": "JWT Access 토큰 재발급 구현",
+  "body": "## 개요\n\n만료된 Access 토큰을 Refresh 토큰으로 다시 발급한다.\n\n## 할 일\n\n- [ ] 재발급 엔드포인트 추가\n- [ ] Refresh 토큰 검증\n\n## 세부 작업\n\n- [ ] 만료 처리\n\n## 상위 작업\n\n백엔드 › 인증\n\n## 완료 조건\n\n- [ ] 만료된 토큰으로 요청하면 새 토큰을 받는다\n\n## 관련 파일 힌트\n\n> README에 언급된 경로입니다. 실제 파일 위치는 저장소에서 확인해 주세요.\n\n- `src/auth/token.service.ts`\n\n---\nTask: cm3x1abcdefghijklmnop",
+  "source": { "readmeIncluded": true, "readmeTruncated": false }
+}
+```
+
+| 필드 | 설명 |
+|---|---|
+| `title` | 1~256자. AI 제목이 비면 Task 제목. Issue 생성 API의 제목 검증을 그대로 통과합니다 |
+| `body` | 최대 60,000자. Issue 생성 API의 본문 검증을 그대로 통과합니다. 넘치면 앞부분을 자르고 마지막 `Task:` 줄은 남깁니다 |
+| `source.readmeIncluded` | AI에 README를 넘겼는지. 없거나(404) 너무 커서 읽을 수 없거나 비어 있으면 `false` |
+| `source.readmeTruncated` | README가 길어 앞 4,000자만 넘겼는지 |
+
+본문 규칙:
+
+- **개요 · 할 일 · 완료 조건 · 관련 파일 힌트**는 AI가 씁니다. 할 일은 최대 10개, 완료 조건은 최대 8개, 항목당 300자입니다. 할 일이 비면 Task 제목 한 줄, 완료 조건이 비면 기본 조건 한 줄로 채웁니다.
+- **세부 작업 · 상위 작업**은 AI가 아니라 DB의 실제 하위 · 상위 Task로 채웁니다(기본 초안과 같은 형식). 없으면 그 절을 넣지 않습니다.
+- **관련 파일 힌트**는 저장소 파일 목록을 조회하지 않으므로, AI에 넘긴 README에 그대로 나오는 경로만 남깁니다(최대 5개). README가 없으면 이 절을 넣지 않습니다. 파일이 실제로 있는지는 확인하지 않습니다.
+- **`Task: <taskId>` 줄**은 서버가 본문 끝에 정확히 한 번 붙입니다. AI 출력이나 Task 제목 안의 `Task: xxx` 표기는 동기화의 자동 매핑 규칙이 다른 id로 읽지 않도록 `Task - xxx`로 바꿉니다.
+- **`@멘션`**은 Issue를 만들 때 실제 알림이 가므로 인라인 코드(`` `@user` ``)로 감쌉니다.
+- AI에 넘기는 자료와 한도: Task 제목, 상위 Task 제목, 하위 Task 제목(최대 50개), 프로젝트 이름 · 설명(앞 2,000자), README(앞 4,000자). 제목은 각 200자로 자릅니다. 모두 JSON 데이터로만 넘기며, 그 안의 지시문은 따르지 않도록 지시합니다.
+
+| 상태 | errorCode | 상황 |
+|---|---|---|
+| 401 | `TOKEN_MISSING` / `TOKEN_INVALID` / `TOKEN_EXPIRED` | 인증 실패 |
+| 403 | `PROJECT_ACCESS_DENIED` | 프로젝트 멤버가 아님 |
+| 404 | `TASK_NOT_FOUND` / `PROJECT_NOT_FOUND` | Task 없음 / 프로젝트 없음 |
+| 404 | `NOT_FOUND` | 연동된 저장소가 없음 |
+| 401·403·502 | `GITHUB_TOKEN_INVALID` / `GITHUB_API_ERROR` 등 | GitHub 토큰 · README 조회 실패(Issue / PR 공통 오류와 같음). AI 호출 횟수를 쓰지 않음 |
+| 429 | `AI_RATE_LIMIT_EXCEEDED` | AI 호출 횟수 제한 초과 |
+| 500 | `INTERNAL_SERVER_ERROR` | AI 응답 실패 · 파싱 실패 · 쓸 내용이 없는 응답(기존 AI 기능과 같은 처리). 화면은 기본 초안으로 대신합니다 |
 
 ## 저장소 기반 Task Tree 초안 (협의 전 초안)
 
