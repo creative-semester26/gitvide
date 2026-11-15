@@ -116,3 +116,40 @@ describe('F1 회귀: 동기화만 하고 GitHub 활동이 없으면 정체가 �
     ]);
   });
 });
+
+describe('연결이 여러 개인 Task (discord.service.ts처럼 연결마다 linkActivityAt을 적용)', () => {
+  type Link = { createdAt: Date; githubUpdatedAt: Date | null };
+
+  it.each<[string, Link[], number | null]>([
+    [
+      '연결 2개가 모두 오래됐으면 가장 최근 연결 활동(4일 전) 기준으로 일수를 센다',
+      [
+        { createdAt: ago(10 * DAY), githubUpdatedAt: ago(6 * DAY) },
+        { createdAt: ago(9 * DAY), githubUpdatedAt: ago(4 * DAY) },
+      ],
+      4,
+    ],
+    [
+      'githubUpdatedAt NULL 연결은 createdAt(4일 전)을 쓰고, 값이 있는 연결(8일 전)보다 늦으면 그 시각이 기준이다',
+      [
+        { createdAt: ago(10 * DAY), githubUpdatedAt: ago(8 * DAY) },
+        { createdAt: ago(4 * DAY), githubUpdatedAt: null },
+      ],
+      4,
+    ],
+    [
+      '연결 중 하나라도 최근(1일 전) 활동이 있으면 정체가 아니다',
+      [
+        { createdAt: ago(10 * DAY), githubUpdatedAt: ago(8 * DAY) },
+        { createdAt: ago(10 * DAY), githubUpdatedAt: ago(DAY) },
+      ],
+      null,
+    ],
+  ])('%s', (_label, links, idleDays) => {
+    // Task 자체는 연결 활동보다 오래되게 둬서 연결 활동 시각만으로 판정되게 한다
+    const result = findStalledTasks([task({ updatedAt: ago(20 * DAY), linkUpdatedAts: links.map(linkActivityAt) })], NOW);
+    expect(result).toEqual(
+      idleDays === null ? [] : [{ id: 't', title: 't', reason: 'NO_RECENT_UPDATE', idleDays }],
+    );
+  });
+});
