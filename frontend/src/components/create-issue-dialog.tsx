@@ -7,6 +7,7 @@ import {
   Info,
   Loader2,
   RotateCw,
+  Sparkles,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -33,6 +34,7 @@ type Step = "edit" | "confirm" | "done";
 
 /**
  * Task로 GitHub Issue를 만드는 대화 상자(11회차 D). 서버 초안을 받아 사용자가 고친 뒤 만든다.
+ * "AI로 초안 쓰기"는 팀원 B의 AI 초안 API를 부른다(11회차 C 연결, 실패하면 기본 초안 유지).
  * Issue/PR 화면이 쓰고, Task Tree의 진입 버튼(11회차 C)도 같은 부품을 쓴다.
  *
  * - 서버는 같은 Task로 Issue를 또 만드는 것을 막지 않으므로, 이미 연결된 Issue/PR이 있으면
@@ -112,6 +114,9 @@ function IssueForm({
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [result, setResult] = useState<CreatedIssue | null>(null);
+  // AI 초안(팀원 B 11회차, 11회차 C 연결). 기본 초안을 먼저 보여주고, 누를 때만 AI를 부른다(호출 한도).
+  const [aiState, setAiState] = useState<"idle" | "loading" | "done">("idle");
+  const [aiNotice, setAiNotice] = useState<string | null>(null);
   // 같은 이벤트 루프에서 두 번 눌러도 상태가 반영되기 전이라 막히지 않으므로 ref로 한 번 더 막는다.
   const inFlight = useRef(false);
   const confirmShownAt = useRef(0);
@@ -140,6 +145,26 @@ function IssueForm({
       cancelled = true;
     };
   }, [taskId, draftAttempt]);
+
+  async function fillWithAi() {
+    setAiState("loading");
+    setAiNotice(null);
+    try {
+      const draft = await githubApi.getIssueAiDraft(taskId);
+      setTitle(draft.title);
+      setBody(draft.body);
+      setAiState("done");
+      setAiNotice(
+        draft.source.readmeIncluded
+          ? "AI가 Task와 저장소 README를 읽고 쓴 초안이에요. 만들기 전에 내용을 확인해 주세요."
+          : "AI가 Task 내용으로 쓴 초안이에요(README는 읽지 못했어요). 만들기 전에 내용을 확인해 주세요."
+      );
+    } catch (err) {
+      // 실패하면 기본 초안을 그대로 둔다(docs/api/api-github.md "AI로 Issue 초안 만들기" 화면 흐름 1).
+      setAiState("idle");
+      setAiNotice(`AI 초안을 만들지 못해 기본 초안을 그대로 둘게요. ${describeApiError(err, "")}`.trim());
+    }
+  }
 
   function retryDraft() {
     setDraftState("loading");
@@ -243,6 +268,29 @@ function IssueForm({
         </div>
       ) : (
         <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-secondary/40 px-3 py-2">
+            <p className="text-sm text-muted-foreground">
+              {aiState === "done" ? "AI 초안을 채웠어요" : "기본 초안이에요. AI가 할 일·완료 조건을 채울 수 있어요"}
+            </p>
+            <Button
+              size="sm"
+              onClick={fillWithAi}
+              disabled={aiState === "loading" || submitting}
+              className="gap-1.5 bg-gradient-to-r from-primary to-ai-gradient-end text-primary-foreground hover:opacity-90"
+            >
+              {aiState === "loading" ? (
+                <Loader2 aria-hidden className="h-4 w-4 animate-spin" />
+              ) : (
+                <Sparkles aria-hidden className="h-4 w-4" />
+              )}
+              {aiState === "loading" ? "AI가 쓰는 중..." : aiState === "done" ? "AI로 다시 쓰기" : "AI로 초안 쓰기"}
+            </Button>
+          </div>
+          {aiNotice && (
+            <p className="text-xs text-muted-foreground" role="status">
+              {aiNotice}
+            </p>
+          )}
           <div className="space-y-2">
             <div className="flex items-baseline justify-between">
               <Label htmlFor="issue-title">제목</Label>
