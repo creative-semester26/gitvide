@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { calcMemberStats } from "@/lib/member-stats";
+import { calcMemberStats, calcMemberWorkload } from "@/lib/member-stats";
 import type { Member } from "@/lib/domains/member";
 import type { FlatTask } from "@/lib/domains/task";
 
@@ -87,5 +87,41 @@ describe("calcMemberStats", () => {
     const twins = [member(1, "김민수"), member(2, "김민수")];
     const stats = calcMemberStats(twins, [task("a", null, "u2", "DONE")]);
     expect(stats.map((s) => s.assignedCount)).toEqual([0, 1]);
+  });
+});
+
+describe("calcMemberWorkload", () => {
+  const team: Member[] = [member(1, "김도현"), member(2, "이서연"), member(3, "박지훈")];
+
+  it("담당 리프 Task를 상태별로 센다(상위 Task는 세지 않는다)", () => {
+    const rows = calcMemberWorkload(team, [
+      task("root", null, "u1", "IN_PROGRESS"),
+      task("a", "root", "u1", "DONE"),
+      task("b", "root", "u1", "IN_PROGRESS"),
+      task("c", null, "u2"),
+    ]);
+    expect(rows[0].counts).toEqual({ NOT_STARTED: 0, IN_PROGRESS: 1, DONE: 1 });
+    expect(rows[0].total).toBe(2);
+    expect(rows[1].counts).toEqual({ NOT_STARTED: 1, IN_PROGRESS: 0, DONE: 0 });
+    expect(rows[2].total).toBe(0);
+  });
+
+  it("팀 평균의 1.5배 이상이고 3개 이상 맡은 팀원만 많다고 표시한다", () => {
+    // 6 · 1 · 2개 → 평균 3, 6개는 2배
+    const tasks = [
+      ...Array.from({ length: 6 }, (_, i) => task(`u1-${i}`, null, "u1")),
+      task("u2-0", null, "u2"),
+      task("u3-0", null, "u3"),
+      task("u3-1", null, "u3"),
+    ];
+    const rows = calcMemberWorkload(team, tasks);
+    expect(rows.map((r) => r.overloaded)).toEqual([true, false, false]);
+    expect(rows[0].ratio).toBe(2);
+  });
+
+  it("평균이 작으면 배수가 커도 3개 미만은 강조하지 않고, Task가 없으면 배수는 null", () => {
+    const rows = calcMemberWorkload(team, [task("x", null, "u1"), task("y", null, "u1")]);
+    expect(rows[0].overloaded).toBe(false);
+    expect(calcMemberWorkload(team, []).every((r) => r.ratio === null && !r.overloaded)).toBe(true);
   });
 });

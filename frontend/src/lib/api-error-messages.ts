@@ -4,7 +4,8 @@ import { ApiError } from "@/lib/api";
  * 백엔드 ErrorCode(src/common/constants/error-code.ts)를 화면 문구로 옮긴다.
  * 4주차에 백엔드 구현 기준으로 코드 목록을 확정했고, 6주차에 팀원 A가 확정한 31개,
  * 8주차에 팀원 B가 매핑 API와 함께 추가한 3개까지 34개(docs/api/error-codes.md)에 맞췄다.
- * 11회차에 설정 화면용 Discord 코드 2개를 팀원 D가 더했다(나머지 신규 코드는 팀원 C 담당).
+ * 11회차에 설정 화면용 Discord 코드 2개와 레포 분해용 2개를 팀원 D가, 동기화용 SYNC_IN_PROGRESS를
+ * 팀원 C가 더해 백엔드 39개와 같다.
  *
  * 여기 없는 코드는 서버가 내려준 message를 그대로 쓴다. VALIDATION_ERROR처럼 서버 문구가
  * 더 구체적인 코드("프로젝트 이름을 입력해 주세요")는 일부러 넣지 않았다.
@@ -58,6 +59,8 @@ export const API_ERROR_MESSAGES: Record<string, string> = {
   GITHUB_ITEM_NOT_FOUND: "GitHub에서 해당 Issue/PR을 찾지 못했어요. 목록을 새로고침해주세요",
   LINK_ALREADY_EXISTS: "이미 다른 Task에 매핑된 항목이에요. 기존 매핑을 해제한 뒤 다시 시도해주세요",
   LINK_NOT_FOUND: "이미 해제된 매핑이에요. 목록을 새로고침해주세요",
+  // 동기화 (팀원 A 9회차). 동기화 버튼은 실패로 띄우지 않고 진행 중으로 기다린다(github-sync-button.tsx).
+  SYNC_IN_PROGRESS: "다른 팀원이 동기화하는 중이에요. 끝나면 결과를 다시 불러올게요",
   // 공통
   INTERNAL_SERVER_ERROR: "서버에서 오류가 발생했어요. 잠시 후 다시 시도해주세요",
 };

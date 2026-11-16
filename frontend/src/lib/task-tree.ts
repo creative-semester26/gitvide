@@ -255,6 +255,50 @@ export function summarizeProgress(tasks: Task[], server: ServerProgress | null) 
   };
 }
 
+/** 진행률 근거의 리프 Task 한 건. path는 기능(최상위 Task) 아래 상위 Task 제목들이다. */
+export type ProgressBasisLeaf = {
+  id: string;
+  title: string;
+  status: TaskStatus;
+  path: string[];
+};
+
+/** 기능(최상위 Task) 하나의 진행률 근거: 완료 리프 수 / 전체 리프 수와 그 리프 목록. */
+export type ProgressBasisFeature = {
+  id: string;
+  title: string;
+  done: number;
+  total: number;
+  leaves: ProgressBasisLeaf[];
+};
+
+/**
+ * 진행률 근거 보기(9회차 C)용. 진행률 계산(calcProgress, 서버 progress.calculator)과 같이 리프만,
+ * 완료는 DONE만 센다. 하위가 없는 최상위 Task는 자기 자신이 리프 하나인 기능이다.
+ */
+export function collectProgressBasis(tasks: Task[]): ProgressBasisFeature[] {
+  return tasks.map((feature) => {
+    const leaves: ProgressBasisLeaf[] = [];
+    const visit = (task: Task, path: string[]) => {
+      if (task.children.length === 0) {
+        leaves.push({ id: task.id, title: task.title, status: task.status, path });
+        return;
+      }
+      for (const child of task.children) {
+        visit(child, task === feature ? path : [...path, task.title]);
+      }
+    };
+    visit(feature, []);
+    return {
+      id: feature.id,
+      title: feature.title,
+      done: leaves.filter((leaf) => leaf.status === "DONE").length,
+      total: leaves.length,
+      leaves,
+    };
+  });
+}
+
 /** AI가 생성한 트리의 전체 노드 수(상위·하위 모두). "Task N개를 만들었어요" 안내에 쓴다. */
 export function countTaskNodes(nodes: GeneratedTaskNode[]): number {
   return nodes.reduce((sum, node) => sum + 1 + countTaskNodes(node.children), 0);

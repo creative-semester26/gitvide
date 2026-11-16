@@ -35,7 +35,7 @@ import {
   countLeafStatuses,
   MAX_TASK_TREE_DEPTH,
 } from "@/lib/task-tree";
-import type { ProjectProgress } from "@/lib/services/project";
+import type { ProjectProgress, StalledTasks } from "@/lib/services/project";
 
 /**
  * MSW 핸들러가 읽고 쓰는 인메모리 "DB". 페이지를 이동해도 핸들러는 항상 이 모듈을
@@ -443,6 +443,32 @@ export const db = {
         tasks: calcTaskProgressRates(tree),
       };
     },
+    /**
+     * GET /api/projects/{id}/stalled-tasks 의 목업. 서버(findStalledTasks)와 같이 진행 중 리프만 보고,
+     * 연결이 없으면 NO_LINK, 있으면 3일 이상 활동이 없을 때 NO_RECENT_UPDATE다.
+     * 목업 매핑에는 GitHub 활동 시각이 없어 Task의 updatedAt만 활동으로 본다.
+     */
+    stalledTasks(projectId: string, now = new Date()): StalledTasks {
+      const STALLED_AFTER_DAYS = 3;
+      const DAY_MS = 24 * 60 * 60 * 1000;
+      const tasks = ensureProjectTasks(projectId);
+      const parentIds = new Set(tasks.map((t) => t.parentId).filter(Boolean));
+      const linkedIds = new Set(ensure(linksByProject, projectId).map((l) => l.taskId));
+      const stalled: StalledTasks["tasks"] = [];
+      for (const task of tasks) {
+        if (task.status !== "IN_PROGRESS" || parentIds.has(task.id)) continue;
+        const idleDays = Math.floor((now.getTime() - new Date(task.updatedAt).getTime()) / DAY_MS);
+        if (!linkedIds.has(task.id)) {
+          stalled.push({ id: task.id, title: task.title, reason: "NO_LINK", idleDays });
+        } else if (idleDays >= STALLED_AFTER_DAYS) {
+          stalled.push({ id: task.id, title: task.title, reason: "NO_RECENT_UPDATE", idleDays });
+        }
+      }
+      return {
+        stalledAfterDays: STALLED_AFTER_DAYS,
+        tasks: stalled.sort((a, b) => b.idleDays - a.idleDays),
+      };
+    },
   },
 
   /**
@@ -663,6 +689,22 @@ export const db = {
       sections.push("## 완료 조건\n\n- [ ] 기능이 동작하고 관련 테스트를 통과한다");
       return { title: task.title, body: `${sections.join("\n\n")}\n\n---\nTask: ${task.id}` };
     },
+    /**
+     * POST /tasks/:taskId/github-issues/ai-draft 의 목업(팀원 B 11회차). 실제로는 AI가 개요·할 일·완료 조건을
+     * 쓰고, 세부 작업·상위 작업은 DB 값으로 채운다. 목업은 기본 초안 앞에 개요 한 절을 붙인다.
+     */
+    issueAiDraft(projectId: string, taskId: string) {
+      const draft = db.github.issueDraft(projectId, taskId);
+      return {
+        title: `${draft.title} 구현`,
+        body: `## 개요
+
+${draft.title} 기능을 구현하고 동작을 확인한다.
+
+${draft.body}`,
+        source: { readmeIncluded: false, readmeTruncated: false },
+      };
+    },
     /** POST /tasks/:taskId/github-issues 의 목업: 다음 번호로 OPEN Issue를 만들고 그 Task에 매핑한다. */
     createIssue(
       projectId: string,
@@ -805,8 +847,11 @@ export const db = {
      * Issue/PR 상태를 링크에 다시 반영하고, 닫히거나 병합된 항목이 걸린 Task를 완료로 올린다.
      * 실제 계산 규칙은 팀원 B 담당이며 여기서는 화면 피드백(갱신 건수·시각) 확인이 목적이다.
      */
-    sync(projectId: string): { syncedAt: string; updatedTaskCount: number } {
+    sync(projectId: string): { syncedAt: string; updatedTaskCount: number; suggestedCount: number } {
       const syncedAt = new Date().toISOString();
+      // 서버처럼 프로젝트 응답의 lastSyncedAt도 같은 값으로 바꾼다(Dashboard 상시 표시).
+      const project = projects.find((p) => p.id === projectId);
+      if (project) project.lastSyncedAt = syncedAt;
       const links = ensure(linksByProject, projectId);
       const updatedTaskIds = new Set<string>();
 
@@ -825,7 +870,7 @@ export const db = {
       }
 
       if (updatedTaskIds.size > 0) recalcProjectProgress(projectId);
-      return { syncedAt, updatedTaskCount: updatedTaskIds.size };
+      return { syncedAt, updatedTaskCount: updatedTaskIds.size, suggestedCount: 0 };
     },
   },
 };
