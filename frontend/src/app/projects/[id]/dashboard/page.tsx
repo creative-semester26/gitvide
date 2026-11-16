@@ -166,7 +166,8 @@ export default function DashboardPage({
             {project.name}
           </h1>
           <div className="flex items-center gap-3">
-            <Progress value={projectProgress} className="w-full max-w-64" />
+            {/* 부모가 sm 이상에서 w-auto라 w-full이면 막대가 거의 사라진다(11회차 C 수정). 폭을 고정한다. */}
+            <Progress value={projectProgress} className="w-full sm:w-64" />
             <span className="shrink-0 text-sm font-medium text-primary">
               {projectProgress}%
             </span>
