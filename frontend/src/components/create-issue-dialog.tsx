@@ -348,7 +348,9 @@ function IssueForm({
               onChange={(e) => setBody(e.target.value)}
               disabled={submitting}
               rows={12}
-              className={cn("text-sm", preview && "hidden")}
+              // 기본 Textarea는 내용만큼 늘어난다(field-sizing-content). 긴 AI 초안이면 대화 상자가 화면 밖으로
+              // 밀려 만들기 버튼이 안 보이므로 미리보기와 같은 높이에서 멈추고 안에서 스크롤한다.
+              className={cn("max-h-80 overflow-y-auto text-sm", preview && "hidden")}
               aria-describedby={
                 missingTaskLine ? "issue-body-task-line" : undefined
               }
