@@ -1,9 +1,13 @@
-import { Body, Controller, HttpCode, HttpStatus, Param, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, HttpStatus, Param, Post, UseGuards } from '@nestjs/common';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { AuthenticatedUser } from '../auth/jwt-payload';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { AppliedRepositoryTaskDraftDto } from './dto/apply-repository-task-draft.dto';
-import { RepositoryTaskDraftResponseDto } from './dto/repository-task-draft.dto';
+import { parseDocumentPaths } from './draft-request';
+import {
+  RepositoryDocumentListResponseDto,
+  RepositoryTaskDraftResponseDto,
+} from './dto/repository-task-draft.dto';
 import { RepositoryTaskDraftApplyService } from './repository-task-draft-apply.service';
 import { RepositoryTaskDraftsService } from './repository-task-drafts.service';
 
@@ -19,14 +23,31 @@ export class RepositoryTaskDraftsController {
     private readonly applyService: RepositoryTaskDraftApplyService,
   ) {}
 
-  // 초안은 저장하지 않으므로 새 리소스 생성(201)이 아니라 200으로 돌려준다. 요청 본문은 받지 않는다.
+  /**
+   * 초안은 저장하지 않으므로 새 리소스 생성(201)이 아니라 200으로 돌려준다.
+   * 요청 본문은 선택이다(11회차 B): { documentPaths?: string[] }(최대 3개). 다른 필드는 무시한다.
+   * 잘못된 documentPaths는 권한·GitHub·AI 확인 전에 400 VALIDATION_ERROR. 문서를 고르지 않으면 기존과 같은 호출이다.
+   */
   @Post()
   @HttpCode(HttpStatus.OK)
   create(
     @Param('projectId') projectId: string,
+    @Body() body: unknown,
     @CurrentUser() user: AuthenticatedUser,
   ): Promise<RepositoryTaskDraftResponseDto> {
-    return this.draftsService.createDraft(projectId, user.userId);
+    const documentPaths = parseDocumentPaths(body);
+    return documentPaths.length > 0
+      ? this.draftsService.createDraft(projectId, user.userId, documentPaths)
+      : this.draftsService.createDraft(projectId, user.userId);
+  }
+
+  /** 분석에 추가할 수 있는 저장소 문서(.md/.txt) 목록. 프로젝트 멤버면 누구나, AI 호출 횟수를 쓰지 않는다(11회차 B) */
+  @Get('documents')
+  listDocuments(
+    @Param('projectId') projectId: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ): Promise<RepositoryDocumentListResponseDto> {
+    return this.draftsService.listDocuments(projectId, user.userId);
   }
 
   /**
