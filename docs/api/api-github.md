@@ -284,6 +284,31 @@ Task와 연결된 저장소의 Issue/PR을 연결합니다. 경로·필드는 �
 
 - Task 응답의 `progressRate` 컬럼(캐시)은 이 API가 갱신하지 않아 `0`으로 남습니다. Task별 진행률은 이 API의 `tasks`를 사용하세요.
 
+## 정체 Task (Dashboard, 11회차 팀원 C)
+
+`GET /projects/:projectId/stalled-tasks` — 프로젝트 멤버(OWNER·ADMIN·MEMBER) 누구나 조회합니다. GitHub를 호출하지 않고 DB만 읽습니다(`backend/src/progress/`).
+
+```json
+{
+  "stalledAfterDays": 3,
+  "tasks": [
+    { "id": "task-b", "title": "JWT 재발급", "reason": "NO_RECENT_UPDATE", "idleDays": 5 },
+    { "id": "task-a", "title": "로그인 화면", "reason": "NO_LINK", "idleDays": 1 }
+  ]
+}
+```
+
+- 판정은 Discord 일일 요약과 같은 함수(`src/discord/stalled-tasks.ts`의 `findStalledTasks`)를 그대로 써서, 화면과 요약의 결과가 같습니다. 기준은 `backend/docs/stalled-task-criteria.md`(팀원 B).
+- 대상은 `IN_PROGRESS`인 리프 Task입니다. `reason`: `NO_LINK`(연결된 Issue/PR 없음) · `NO_RECENT_UPDATE`(마지막 활동 후 `stalledAfterDays`일 이상).
+- `idleDays`: 마지막 활동(Task 수정, 연결 시각, 동기화가 저장한 GitHub `updated_at` 중 가장 늦은 것) 이후 지난 일수(내림). 오래 멈춘 것부터 옵니다.
+- 정체가 없으면 `tasks: []`. 응답에 담당자는 없으며, 화면은 Task 트리 조회 결과에서 `id`로 찾습니다.
+
+| 상태 | errorCode | 상황 |
+|---|---|---|
+| 401 | `TOKEN_MISSING` / `TOKEN_INVALID` / `TOKEN_EXPIRED` | 인증 실패 |
+| 403 | `PROJECT_ACCESS_DENIED` | 프로젝트 멤버가 아님 |
+| 404 | `PROJECT_NOT_FOUND` | 프로젝트 없음 |
+
 ## 동기화
 
 `POST /projects/:projectId/syncs` (팀원 A 9주차, `backend/src/syncs/`)
