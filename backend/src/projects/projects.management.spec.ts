@@ -1,4 +1,4 @@
-import { MemberRole, ProjectVisibility } from '@prisma/client';
+import { MemberRole, ProjectVisibility, TaskStatus } from '@prisma/client';
 import { AiRateLimiterService } from '../ai/ai-rate-limiter.service';
 import { AiService } from '../ai/ai.service';
 import { ErrorCode } from '../common/constants/error-code';
@@ -59,7 +59,8 @@ describe('ProjectsService - 프로젝트 및 멤버 관리', () => {
       user: { findFirst: jest.fn() },
       githubLink: { deleteMany: jest.fn() },
       progressSnapshot: { deleteMany: jest.fn() },
-      task: { deleteMany: jest.fn(), updateMany: jest.fn() },
+      linkSuggestion: { deleteMany: jest.fn() },
+      task: { deleteMany: jest.fn(), updateMany: jest.fn(), findMany: jest.fn().mockResolvedValue([]) },
     };
     prisma.$transaction = jest.fn((callback: (tx: typeof prisma) => Promise<unknown>) =>
       callback(prisma),
@@ -113,6 +114,41 @@ describe('ProjectsService - 프로젝트 및 멤버 관리', () => {
     ]);
   });
 
+  it('프로젝트 목록에 진행률(0~100 정수)을 넣고, Task는 한 번에 읽어 프로젝트별로 나눈다', async () => {
+    prisma.project.findMany.mockResolvedValue([
+      { ...projectFixture, id: 'project-1', members: [], _count: { members: 1 } },
+      { ...projectFixture, id: 'project-2', members: [], _count: { members: 1 } },
+      { ...projectFixture, id: 'project-3', members: [], _count: { members: 1 } },
+    ]);
+    prisma.task.findMany.mockResolvedValue([
+      // project-1: 상위(DONE이어도 세지 않음) + 리프 3개 중 1개 완료 → 33
+      { id: 'a', projectId: 'project-1', parentId: null, status: TaskStatus.DONE },
+      { id: 'b', projectId: 'project-1', parentId: 'a', status: TaskStatus.DONE },
+      { id: 'c', projectId: 'project-1', parentId: 'a', status: TaskStatus.IN_PROGRESS },
+      { id: 'd', projectId: 'project-1', parentId: 'a', status: TaskStatus.NOT_STARTED },
+      // project-2: 리프 2개 모두 완료 → 100
+      { id: 'e', projectId: 'project-2', parentId: null, status: TaskStatus.DONE },
+      { id: 'f', projectId: 'project-2', parentId: null, status: TaskStatus.DONE },
+    ]);
+
+    const result = await service.findMine('owner-1');
+
+    expect(result.map((project) => project.progress)).toEqual([33, 100, 0]);
+    expect(prisma.task.findMany).toHaveBeenCalledTimes(1);
+    expect(prisma.task.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { projectId: { in: ['project-1', 'project-2', 'project-3'] } },
+      }),
+    );
+  });
+
+  it('참여한 프로젝트가 없으면 Task를 조회하지 않고 빈 목록을 준다', async () => {
+    prisma.project.findMany.mockResolvedValue([]);
+
+    await expect(service.findMine('owner-1')).resolves.toEqual([]);
+    expect(prisma.task.findMany).not.toHaveBeenCalled();
+  });
+
   it('프로젝트 수정 전에 관리자 권한을 확인한다', async () => {
     await service.update(
       'project-1',
@@ -162,6 +198,7 @@ describe('ProjectsService - 프로젝트 및 멤버 관리', () => {
     expect(prisma.$transaction).toHaveBeenCalledTimes(1);
     expect(prisma.githubLink.deleteMany).toHaveBeenCalledWith({ where: { projectId: 'project-1' } });
     expect(prisma.progressSnapshot.deleteMany).toHaveBeenCalledWith({ where: { projectId: 'project-1' } });
+    expect(prisma.linkSuggestion.deleteMany).toHaveBeenCalledWith({ where: { projectId: 'project-1' } });
     expect(prisma.task.deleteMany).toHaveBeenCalledWith({ where: { projectId: 'project-1' } });
     expect(prisma.member.deleteMany).toHaveBeenCalledWith({ where: { projectId: 'project-1' } });
     expect(prisma.project.delete).toHaveBeenCalledWith({ where: { id: 'project-1' } });

@@ -1,5 +1,12 @@
 import { ForbiddenException, NotFoundException } from '@nestjs/common';
-import { GithubLinkState, GithubLinkType, MemberRole, TaskStatus } from '@prisma/client';
+import {
+  GithubLinkState,
+  GithubLinkType,
+  LinkSuggestionReason,
+  LinkSuggestionStatus,
+  MemberRole,
+  TaskStatus,
+} from '@prisma/client';
 import { ErrorCode } from '../common/constants/error-code';
 import { GithubService } from '../github/github.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -16,7 +23,10 @@ interface PullFixture {
   state: 'open' | 'closed';
   merged_at: string | null;
   body?: string | null;
-  head?: { ref: string };
+  head?: { ref: string; repo?: { full_name: string; fork?: boolean } | null };
+  base?: { repo: { full_name: string } };
+  user?: { login: string };
+  author_association?: string;
   title: string;
   html_url: string;
   updated_at?: string | null;
@@ -45,6 +55,8 @@ describe('SyncsService - 수동 GitHub 동기화', () => {
     lastSyncedAt: Date | null;
     githubUpdatedAt?: Date | null;
   }>;
+  /** 저장된 매핑 추천 */
+  let suggestions: Array<Record<string, any>>;
   /** GitHub의 현재 상태. 키는 `${type}#${number}` */
   let remote: Map<string, GithubLinkState | 'missing'>;
   /** GitHub의 updated_at. 키는 `${type}#${number}`. 없으면 응답에 updated_at이 없는 것과 같다(null) */
@@ -94,6 +106,28 @@ describe('SyncsService - 수동 GitHub 동기화', () => {
       return Promise.resolve({ count: data.length });
     });
     prisma.project.update = jest.fn().mockResolvedValue({});
+    suggestions = [];
+    prisma.linkSuggestion = {
+      findMany: jest.fn(({ where }) =>
+        Promise.resolve(
+          suggestions
+            .filter((item) => item.projectId === where.projectId)
+            .filter((item) => where.issuePrNumber.in.includes(item.issuePrNumber))
+            .map((item) => ({ ...item })),
+        ),
+      ),
+      update: jest.fn(({ where, data }) => {
+        const target = suggestions.find((item) => item.id === where.id);
+        Object.assign(target!, data);
+        return Promise.resolve({ ...target });
+      }),
+      createMany: jest.fn(({ data }) => {
+        for (const item of data) {
+          suggestions.push({ id: `suggestion-${suggestions.length + 1}`, status: LinkSuggestionStatus.PENDING, ...item });
+        }
+        return Promise.resolve({ count: data.length });
+      }),
+    };
 
     const access = {
       requireMember: jest.fn().mockResolvedValue(MemberRole.MEMBER),
@@ -140,7 +174,7 @@ describe('SyncsService - 수동 GitHub 동기화', () => {
       syncedAt: expect.any(String),
       updatedTaskCount: 1,
       syncedLinkCount: 2,
-      autoLinkedCount: 0,
+      suggestedCount: 0,
     });
     expect(statusOf(task.id)).toBe(TaskStatus.DONE);
     expect(statusOf(other.id)).toBe(TaskStatus.NOT_STARTED);
@@ -428,47 +462,114 @@ describe('SyncsService - 수동 GitHub 동기화', () => {
       ...extra,
     });
 
-    it('PR 본문의 Task: <id>와 브랜치 task/<id>-설명을 인식해 매핑을 만든다', async () => {
+    it('PR 본문의 Task: <id>와 브랜치 task/<id>-설명을 인식해 매핑 추천을 만들고, 바로 매핑하지는 않는다', async () => {
       const login = await createCuidTask('로그인');
       const dashboard = await createCuidTask('대시보드');
-      pulls.push(pull(21, { body: `로그인 화면 구현\n\nTask: ${login.id}` }));
+      pulls.push(
+        pull(21, {
+          body: `로그인 화면 구현\n\nTask: ${login.id}`,
+          user: { login: 'yujin' },
+          author_association: 'MEMBER',
+          head: { ref: 'feature/login', repo: { full_name: 'team/repo', fork: false } },
+          base: { repo: { full_name: 'team/repo' } },
+        }),
+      );
       pulls.push(pull(22, { head: { ref: `task/${dashboard.id}-chart` } }));
       pulls.push(pull(23, { body: '관계없는 PR' }));
 
       const result = await service.sync('project-1', 'user-1');
 
-      expect(result.autoLinkedCount).toBe(2);
+      expect(result.suggestedCount).toBe(2);
       expect(github.requestRepository).toHaveBeenCalledWith(context, '/pulls', {
         state: 'all',
         sort: 'updated',
         direction: 'desc',
         per_page: 100,
       });
-      expect(links).toEqual([
+      expect(links).toEqual([]);
+      expect(suggestions).toEqual([
         expect.objectContaining({
           taskId: login.id,
           issuePrNumber: 21,
-          type: GithubLinkType.PR,
-          state: GithubLinkState.OPEN,
+          reason: LinkSuggestionReason.BODY,
+          author: 'yujin',
+          authorAssociation: 'MEMBER',
+          headRepoIsFork: false,
+          branch: 'feature/login',
+          githubState: GithubLinkState.OPEN,
+          status: LinkSuggestionStatus.PENDING,
         }),
-        expect.objectContaining({ taskId: dashboard.id, issuePrNumber: 22, type: GithubLinkType.PR }),
+        expect.objectContaining({
+          taskId: dashboard.id,
+          issuePrNumber: 22,
+          reason: LinkSuggestionReason.BRANCH,
+          branch: `task/${dashboard.id}-chart`,
+        }),
       ]);
     });
 
-    it('이미 병합된 PR을 자동 매핑하면 같은 동기화에서 Task가 완료된다', async () => {
+    it('외부인이 연 PR을 열었다 닫아도 추천만 남고 Task는 완료되지 않는다', async () => {
       const task = await createCuidTask('배포');
       pulls.push(
-        pull(30, { state: 'closed', merged_at: '2026-11-07T00:00:00Z', body: `Task: ${task.id}` }),
+        pull(30, {
+          state: 'closed',
+          body: `Task: ${task.id}`,
+          user: { login: 'stranger' },
+          author_association: 'NONE',
+          head: { ref: 'patch-1', repo: { full_name: 'stranger/repo', fork: true } },
+          base: { repo: { full_name: 'team/repo' } },
+        }),
       );
 
       const result = await service.sync('project-1', 'user-1');
 
-      expect(result).toMatchObject({ autoLinkedCount: 1, updatedTaskCount: 1 });
-      expect(links[0].state).toBe(GithubLinkState.MERGED);
+      expect(result).toMatchObject({ suggestedCount: 1, updatedTaskCount: 0 });
+      expect(links).toEqual([]);
+      expect(statusOf(task.id)).toBe(TaskStatus.NOT_STARTED);
+      expect(suggestions[0]).toMatchObject({
+        authorAssociation: 'NONE',
+        headRepoIsFork: true,
+        githubState: GithubLinkState.CLOSED,
+      });
+    });
+
+    it('포크 여부는 fork 표시, 다른 저장소 이름, 삭제된 포크(repo가 null) 어느 쪽이든 포크로 본다', async () => {
+      const a = await createCuidTask('가');
+      const b = await createCuidTask('나');
+      const c = await createCuidTask('다');
+      pulls.push(
+        pull(61, {
+          body: `Task: ${a.id}`,
+          head: { ref: 'x', repo: { full_name: 'team/repo', fork: true } },
+          base: { repo: { full_name: 'team/repo' } },
+        }),
+      );
+      pulls.push(
+        pull(62, {
+          body: `Task: ${b.id}`,
+          head: { ref: 'y', repo: { full_name: 'other/repo' } },
+          base: { repo: { full_name: 'team/repo' } },
+        }),
+      );
+      pulls.push(pull(63, { body: `Task: ${c.id}`, head: { ref: 'z', repo: null } }));
+
+      await service.sync('project-1', 'user-1');
+
+      expect(suggestions.map((item) => item.headRepoIsFork)).toEqual([true, true, true]);
+    });
+
+    it('수락해서 만들어진 매핑은 닫히면 Task를 완료한다(사람이 확인한 매핑)', async () => {
+      const task = await createCuidTask('배포');
+      link(task.id, 31, GithubLinkType.PR);
+      remote.set(`${GithubLinkType.PR}#31`, GithubLinkState.MERGED);
+
+      const result = await service.sync('project-1', 'user-1');
+
+      expect(result).toMatchObject({ suggestedCount: 0, updatedTaskCount: 1 });
       expect(statusOf(task.id)).toBe(TaskStatus.DONE);
     });
 
-    it('이미 매핑된 PR, 다른 프로젝트·없는 Task id는 건드리지 않는다', async () => {
+    it('이미 매핑된 PR, 다른 프로젝트·없는 Task id는 추천하지 않는다', async () => {
       const task = await createCuidTask('작업');
       const other = await createCuidTask('다른 작업');
       link(other.id, 40, GithubLinkType.PR);
@@ -479,32 +580,60 @@ describe('SyncsService - 수동 GitHub 동기화', () => {
 
       const result = await service.sync('project-1', 'user-1');
 
-      expect(result.autoLinkedCount).toBe(0);
+      expect(result.suggestedCount).toBe(0);
+      expect(suggestions).toEqual([]);
       expect(links).toHaveLength(1);
       expect(links[0].taskId).toBe(other.id);
     });
 
-    it('본문에 Task가 여러 개면 프로젝트에 있는 첫 번째 Task 하나에만 매핑한다', async () => {
+    it('본문에 Task가 여러 개면 프로젝트에 있는 첫 번째 Task 하나만 추천한다', async () => {
       const first = await createCuidTask('첫째');
       const second = await createCuidTask('둘째');
       pulls.push(pull(50, { body: `Task: nosuchtask\nTask: ${first.id}\nTask: ${second.id}` }));
 
       await service.sync('project-1', 'user-1');
 
-      expect(links).toEqual([expect.objectContaining({ taskId: first.id, issuePrNumber: 50 })]);
+      expect(suggestions).toEqual([expect.objectContaining({ taskId: first.id, issuePrNumber: 50 })]);
     });
 
-    it('자동 매핑한 PR은 PR 목록 응답의 updated_at을 githubUpdatedAt으로 저장한다(추가 GitHub 호출 없음)', async () => {
+    it('같은 PR을 다시 동기화해도 추천은 한 건이고, 확인 대기 중인 추천은 PR 상태만 새로 고친다', async () => {
+      const task = await createCuidTask('작업');
+      pulls.push(pull(70, { body: `Task: ${task.id}`, title: '처음 제목' }));
+      await service.sync('project-1', 'user-1');
+
+      pulls[0] = pull(70, { body: `Task: ${task.id}`, title: '바뀐 제목', state: 'closed', merged_at: '2026-11-15T00:00:00Z' });
+      const second = await service.sync('project-1', 'user-1');
+
+      expect(second.suggestedCount).toBe(0);
+      expect(suggestions).toEqual([
+        expect.objectContaining({ title: '바뀐 제목', githubState: GithubLinkState.MERGED }),
+      ]);
+    });
+
+    it('무시했거나 이미 수락한 PR은 다시 추천하지 않는다', async () => {
+      const task = await createCuidTask('작업');
+      pulls.push(pull(80, { body: `Task: ${task.id}`, title: '그대로' }));
+      await service.sync('project-1', 'user-1');
+      suggestions[0].status = LinkSuggestionStatus.DISMISSED;
+
+      pulls[0] = pull(80, { body: `Task: ${task.id}`, title: '바뀜' });
+      const result = await service.sync('project-1', 'user-1');
+
+      expect(result.suggestedCount).toBe(0);
+      expect(suggestions).toEqual([
+        expect.objectContaining({ title: '그대로', status: LinkSuggestionStatus.DISMISSED }),
+      ]);
+    });
+
+    it('Task를 적은 PR은 추천만 남기고 매핑은 만들지 않는다(updated_at은 수락해 매핑이 된 뒤 동기화부터 저장, 추가 GitHub 호출 없음)', async () => {
       const task = await createCuidTask('자동');
       pulls.push(pull(60, { body: `Task: ${task.id}`, updated_at: '2026-11-04T09:00:00Z' }));
       pulls.push(pull(61, { head: { ref: `task/${task.id}-x` }, updated_at: null }));
 
       await service.sync('project-1', 'user-1');
 
-      expect(links).toEqual([
-        expect.objectContaining({ issuePrNumber: 60, githubUpdatedAt: new Date('2026-11-04T09:00:00Z') }),
-        expect.objectContaining({ issuePrNumber: 61, githubUpdatedAt: null }),
-      ]);
+      expect(links).toEqual([]);
+      expect(suggestions).toHaveLength(2);
       expect(github.requestRepository).toHaveBeenCalledTimes(1);
       expect(github.getRepositoryItemStatus).not.toHaveBeenCalled();
     });

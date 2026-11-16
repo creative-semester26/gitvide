@@ -9,6 +9,7 @@ import { TasksModule } from './tasks/tasks.module';
 import { GithubLinkModule } from './github-link/github-link.module';
 import { GithubModule } from './github/github.module';
 import { ProgressModule } from './progress/progress.module';
+import { LinkSuggestionsModule } from './link-suggestions/link-suggestions.module';
 import { SyncsModule } from './syncs/syncs.module';
 import { RepositoryTaskDraftsModule } from './repository-task-drafts/repository-task-drafts.module';
 import { SnapshotsModule } from './snapshots/snapshots.module';
@@ -29,6 +30,7 @@ import { TaskIssueAiDraftsModule } from './task-issue-ai-drafts/task-issue-ai-dr
     GithubModule,
     ProgressModule,
     SyncsModule,
+    LinkSuggestionsModule,
     RepositoryTaskDraftsModule,
     SnapshotsModule,
     TaskIssuesModule,
