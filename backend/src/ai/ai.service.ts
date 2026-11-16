@@ -14,6 +14,14 @@ import {
   RepositoryTaskTreeSchema,
   sanitizeRepositoryTaskTree,
 } from './repository-task-draft';
+import {
+  buildTaskIssueAiDraft,
+  prepareTaskIssueAiInput,
+  TASK_ISSUE_INSTRUCTIONS,
+  TaskIssueAiDraft,
+  TaskIssueAiDraftInput,
+  TaskIssueAiResponseSchema,
+} from './task-issue-ai-draft';
 
 /**
  * AI가 생성하는 Task Tree의 한 노드.
@@ -125,6 +133,24 @@ export class AiService {
     }
 
     return { tasks, unmappedIssues, source: prepared.source, adjustments };
+  }
+
+  /**
+   * Task 하나로 GitHub Issue 제목·본문 초안을 만든다(11회차 팀원 B). DB 저장·GitHub 호출은 하지 않는다.
+   * - Task·README·프로젝트 설명은 길이를 제한한 뒤 JSON 데이터로만 넘긴다(그 안의 지시문은 따르지 않도록 지시).
+   * - 세부 작업·상위 작업 절과 마지막 `Task: <taskId>` 줄은 AI가 아니라 서버가 실제 값으로 채운다.
+   * - 쓸 내용이 없는 응답은 TaskIssueAiEmptyResponseError.
+   * 권한 확인과 AI 호출 제한(AiRateLimiterService)은 호출하는 쪽에서 먼저 한다.
+   */
+  async generateTaskIssueDraft(input: TaskIssueAiDraftInput): Promise<TaskIssueAiDraft> {
+    const prepared = prepareTaskIssueAiInput(input);
+    const response = await this.parseTaskTree(
+      TaskIssueAiResponseSchema,
+      'task_issue_draft',
+      TASK_ISSUE_INSTRUCTIONS,
+      prepared.input,
+    );
+    return buildTaskIssueAiDraft(input, response, prepared);
   }
 
   /** OpenAI Structured Outputs로 Task Tree를 받는다. 두 생성 방식이 같은 호출·응답 검사를 쓴다. */

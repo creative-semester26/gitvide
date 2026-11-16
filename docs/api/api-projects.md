@@ -56,6 +56,8 @@
 
 소유하거나 `Member`로 참여 중인 프로젝트만 반환합니다. 각 항목에 `myRole`과 `memberCount`가 포함됩니다.
 
+각 항목에는 `progress`(0~100 정수)도 들어 있습니다(11회차). `GET /projects/:projectId/progress`의 `projectProgress`와 같은 규칙(리프 Task 기준, 완료 = `DONE`)으로 계산하고, Task가 없으면 `0`입니다. 프로젝트마다 진행률 API를 따로 부르지 않아도 목록 카드의 진행률 바를 그릴 수 있습니다. 상세·생성·수정 응답에는 넣지 않습니다(상세 화면은 진행률 API를 씁니다).
+
 ### 상세 조회
 
 `GET /projects/:projectId`

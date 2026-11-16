@@ -51,7 +51,10 @@ export function ProjectsHeader() {
       <nav aria-label="현재 위치" className="flex min-w-0 items-center gap-1.5 text-sm">
         {current ? (
           <>
-            <Link href="/projects" className="truncate text-muted-foreground hover:text-foreground">
+            <Link
+              href="/projects"
+              className="truncate rounded-sm py-0.5 text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+            >
               내 프로젝트
             </Link>
             <ChevronRight aria-hidden className="h-4 w-4 shrink-0 text-muted-foreground" />

@@ -1,6 +1,7 @@
 import { http } from "msw";
 import { db, MockApiError } from "@/mocks/db";
 import { ok, fail } from "@/mocks/response";
+import { isDiscordWebhookUrl } from "@/lib/discord-webhook";
 import type { GithubItemState, GithubItemType } from "@/lib/domains/github";
 import type { MemberRole } from "@/lib/domains/member";
 import type { Project } from "@/lib/domains/project";
@@ -13,6 +14,14 @@ import type { GeneratedTaskNode, TaskStatus } from "@/lib/domains/task";
  * 명세에 없어 프론트에서 추가로 요청할 엔드포인트는 [요청 예정] 주석으로 표시했다.
  * AI Task 생성은 4주차에 팀원 B 구현(즉시 저장)으로 확정되어 그 계약을 따른다.
  */
+
+/** 서버(팀원 A)처럼 `YYYY-MM-DD`이면서 달력에 있는 날짜만 받는다(2026-02-30 거부). */
+function isCalendarDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const [year, month, day] = value.split("-").map(Number);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
+}
 
 /** 서버(팀원 B)와 같은 저장소 이름 형식 검사: owner/repository, 앞뒤 공백 제거. */
 const REPOSITORY_FULL_NAME = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
@@ -132,13 +141,28 @@ export const handlers = [
       name?: string;
       description?: string;
       repositoryFullName?: string | null;
+      dueDate?: string | null;
+      discordWebhookUrl?: string | null;
     };
     return handle(() => {
       requireRole(projectId, ["OWNER", "ADMIN"]);
       if (body.name !== undefined && !body.name.trim()) {
         return fail("VALIDATION_ERROR", "프로젝트 이름을 입력해주세요");
       }
-      const patch: Partial<Pick<Project, "name" | "description" | "repositoryFullName">> = {};
+      // 마감일·웹훅(11회차, 팀원 A): null 또는 빈 문자열이면 해제. 검사를 모두 마친 뒤에 저장한다.
+      const dueDate = body.dueDate === undefined ? undefined : body.dueDate?.trim() || null;
+      if (dueDate && !isCalendarDate(dueDate)) {
+        return fail("VALIDATION_ERROR", "마감일은 YYYY-MM-DD 형식의 실제 날짜여야 합니다.");
+      }
+      const webhook =
+        body.discordWebhookUrl === undefined ? undefined : body.discordWebhookUrl?.trim() || null;
+      if (webhook && !isDiscordWebhookUrl(webhook)) {
+        return fail("VALIDATION_ERROR", "Discord 웹훅 주소 형식이 아닙니다.");
+      }
+      const patch: Partial<
+        Pick<Project, "name" | "description" | "repositoryFullName" | "dueDate">
+      > = {};
+      if (dueDate !== undefined) patch.dueDate = dueDate;
       if (body.name !== undefined) patch.name = body.name.trim();
       if (body.description !== undefined) patch.description = body.description.trim();
       // 서버는 PATCH로 받은 저장소 이름을 형식만 검사한다. 연결은 PUT .../github/repository를,
@@ -150,10 +174,30 @@ export const handlers = [
         }
         patch.repositoryFullName = name;
       }
+      if (webhook !== undefined) db.projects.setDiscordWebhook(projectId, webhook);
       const project = db.projects.update(projectId, patch)!;
       // eslint-disable-next-line @typescript-eslint/no-unused-vars
       const { myRole, memberCount, taskCount, progress, ...fields } = project;
       return ok(fields, "프로젝트를 수정했어요");
+    });
+  }),
+
+  // Discord 일일 요약 지금 보내기(설정 화면 테스트 전송, 11회차 팀원 A). OWNER·ADMIN.
+  http.post("*/api/projects/:id/discord-summaries", ({ params }) => {
+    const projectId = params.id as string;
+    return handle(() => {
+      const project = requireRole(projectId, ["OWNER", "ADMIN"]);
+      if (!db.projects.hasDiscordWebhook(projectId)) {
+        return fail("DISCORD_WEBHOOK_NOT_CONFIGURED", "Discord 웹훅이 설정되지 않았습니다.");
+      }
+      const due = project.dueDate ? ` · 마감 ${project.dueDate}` : "";
+      return ok(
+        {
+          sentAt: new Date().toISOString(),
+          content: `📊 **${project.name}** 일일 요약\n\n진행률 **${project.progress ?? 0}%**${due}`,
+        },
+        "Discord로 요약을 보냈어요"
+      );
     });
   }),
 
@@ -267,6 +311,26 @@ export const handlers = [
     };
     mockGeneratedTasks.forEach((node) => save(node, null));
     return ok({ tasks: mockGeneratedTasks });
+  }),
+
+  // --- 저장소 기반 Task Tree 초안 (팀원 B 10주차, 협의 전 초안 — docs/api/api-github.md) ---
+  // 초안은 저장하지 않으므로 200. 프로젝트 멤버면 누구나.
+  http.post("*/api/projects/:id/repository-task-drafts", ({ params }) => {
+    const projectId = params.id as string;
+    return handle(() => {
+      requireRole(projectId);
+      return ok(db.github.repositoryTaskDraft(projectId));
+    });
+  }),
+
+  http.post("*/api/projects/:id/repository-task-drafts/apply", async ({ params, request }) => {
+    const projectId = params.id as string;
+    const body = (await request.json()) as { repositoryFullName?: unknown; tasks?: unknown };
+    return handle(() => {
+      requireRole(projectId);
+      const result = db.github.applyRepositoryTaskDraft(projectId, body);
+      return ok(result, "Task Tree를 저장했어요", 201);
+    });
   }),
 
   // --- Members (팀원 A) ---
@@ -389,6 +453,63 @@ export const handlers = [
       githubItemNumber: number,
     });
     return ok(link, "Task에 매핑했어요");
+  }),
+
+  // Task에서 GitHub Issue 만들기(팀원 A 10회차, docs/api/api-github.md). 프로젝트 멤버면 누구나.
+  http.get("*/api/tasks/:taskId/github-issues/draft", ({ params }) => {
+    const taskId = params.taskId as string;
+    const projectId = db.tasks.findProjectByTask(taskId);
+    if (!projectId) return fail("TASK_NOT_FOUND", "Task를 찾을 수 없어요", 404);
+    return handle(() => {
+      requireRole(projectId);
+      return ok(db.github.issueDraft(projectId, taskId));
+    });
+  }),
+
+  http.post("*/api/tasks/:taskId/github-issues", async ({ params, request }) => {
+    const taskId = params.taskId as string;
+    const projectId = db.tasks.findProjectByTask(taskId);
+    if (!projectId) return fail("TASK_NOT_FOUND", "Task를 찾을 수 없어요", 404);
+    const body = (await request.json()) as { title?: unknown; body?: unknown };
+    return handle(() => {
+      requireLinkedRepository(requireRole(projectId));
+      const draft = db.github.issueDraft(projectId, taskId);
+      const title = body.title === undefined ? draft.title : body.title;
+      const text = body.body === undefined ? draft.body : body.body;
+      if (typeof title !== "string" || title.trim().length < 1 || title.length > 256) {
+        return fail("VALIDATION_ERROR", "Issue 제목은 1~256자여야 합니다.");
+      }
+      if (typeof text !== "string" || text.length > 60000) {
+        return fail("VALIDATION_ERROR", "Issue 본문은 60,000자 이하여야 합니다.");
+      }
+      return ok(
+        db.github.createIssue(projectId, taskId, { title: title.trim(), body: text }),
+        "Issue를 만들고 Task에 매핑했어요",
+        201
+      );
+    });
+  }),
+
+  // 매핑 자동 추천(팀원 D 제안 계약, 서버 미구현: docs/handoff/2026-11-link-suggestions-proposal.md).
+  http.get("*/api/projects/:id/link-suggestions", ({ params }) => {
+    const projectId = params.id as string;
+    return handle(() => {
+      requireRole(projectId);
+      return ok(db.github.listSuggestions(projectId));
+    });
+  }),
+
+  http.post("*/api/projects/:id/link-suggestions/:sid/:action", ({ params }) => {
+    const projectId = params.id as string;
+    const action = params.action as string;
+    if (action !== "accept" && action !== "dismiss") return fail("NOT_FOUND", "없는 경로입니다.", 404);
+    return handle(() => {
+      requireRole(projectId);
+      const link = db.github.resolveSuggestion(projectId, params.sid as string, action);
+      return action === "accept"
+        ? ok(link, "추천한 PR을 Task에 연결했어요", 201)
+        : ok(null, "추천을 무시했어요");
+    });
   }),
 
   // 프로젝트 전체 매핑 조회. 삭제된 Task의 매핑(taskId: null)도 포함한다.

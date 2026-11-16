@@ -6,6 +6,9 @@ export interface SyncResultDto {
   updatedTaskCount: number;
   /** GitHub 상태를 다시 확인한 매핑 수 (GitHub에서 사라진 항목은 세지 않는다) */
   syncedLinkCount: number;
-  /** PR 본문·브랜치의 Task 표기로 이번에 새로 만든 매핑 수 (10회차, 기존 필드는 그대로) */
-  autoLinkedCount: number;
+  /**
+   * PR 본문·브랜치의 Task 표기로 이번에 새로 만든 매핑 **추천** 수 (11회차).
+   * 10회차의 autoLinkedCount(바로 매핑한 수)를 대체한다. 추천은 팀원이 수락해야 매핑이 된다.
+   */
+  suggestedCount: number;
 }

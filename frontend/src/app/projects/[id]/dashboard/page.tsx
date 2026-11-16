@@ -43,11 +43,14 @@ type DashboardData = {
  */
 async function loadActivity(
   projectId: string,
-  repoLinked: boolean
+  repoLinked: boolean,
 ): Promise<{ activity: GithubItem[]; activityFailed: boolean }> {
   if (!repoLinked) return { activity: [], activityFailed: false };
   try {
-    return { activity: await githubApi.listRecentActivity(projectId), activityFailed: false };
+    return {
+      activity: await githubApi.listRecentActivity(projectId),
+      activityFailed: false,
+    };
   } catch {
     // 활동 목록은 보조 정보다. GitHub 토큰 만료·저장소 권한 변경 등으로 실패해도
     // 진행률·팀원 현황은 보여야 하므로, 이 영역만 실패 상태로 둔다.
@@ -154,53 +157,16 @@ export default function DashboardPage({
         <GithubSyncButton projectId={id} onSynced={reload} />
       </div>
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        {members.map((member) => (
-          <Card key={member.id} className="border-border bg-card">
-            <CardContent className="flex flex-col items-center gap-3 pt-6 text-center">
-              <AvatarFallbackCircle
-                label={member.user.name.slice(0, 1)}
-                className="h-12 w-12"
-              />
-              <div>
-                <p className="text-sm font-medium text-foreground">
-                  {member.user.name}
-                </p>
-                <p className="text-xs text-muted-foreground">
-                  {MEMBER_ROLE_LABEL[member.role]}
-                </p>
-              </div>
-              <div className="w-full space-y-1 text-xs">
-                <div className="flex justify-between text-muted-foreground">
-                  <span>담당 Task</span>
-                  <span>{member.assignedCount}개</span>
-                </div>
-                <div className="flex justify-between text-muted-foreground">
-                  <span>완료율</span>
-                  <span className="font-medium text-primary">
-                    {member.completionRate}%
-                  </span>
-                </div>
-                <Progress value={member.completionRate} />
-              </div>
-            </CardContent>
-          </Card>
-        ))}
-      </div>
-
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-        <Card className="border-border bg-card lg:col-span-2">
-          <CardHeader>
-            <h2 className="text-heading-card font-medium text-muted-foreground">
-              기능별 진행도
-            </h2>
-          </CardHeader>
-          <CardContent>
-            <FeatureProgressChart features={featureProgress} emptyAction={goToTasks} />
-          </CardContent>
-        </Card>
-
-        <Card className="border-border bg-card">
+      {/*
+        모바일(sm 미만)은 DOM 순서 그대로 상태 분포 → 최근 활동 → 팀원 카드(2열) → 기능별 진행도로 보여
+        첫 화면에서 프로젝트 상태를 먼저 보게 한다(화면 낭독기 순서도 같다). sm 이상은 grid 위치로
+        기존 배치(팀원 카드 → 기능별 진행도·상태 분포 → 최근 활동)를 그대로 되살린다.
+      */}
+      <div className="flex flex-col gap-8 sm:grid sm:grid-cols-3 sm:gap-x-4">
+        <Card
+          data-slot="dashboard-section"
+          className="border-border bg-card sm:col-span-3 sm:row-start-3 sm:-mt-4 lg:col-span-1 lg:col-start-3 lg:row-start-2 lg:mt-0"
+        >
           <CardHeader>
             <h2 className="text-heading-card font-medium text-muted-foreground">
               Task 상태 분포
@@ -210,58 +176,119 @@ export default function DashboardPage({
             <TaskStatusChart counts={statusCounts} emptyAction={goToTasks} />
           </CardContent>
         </Card>
-      </div>
-
-      <Card className="border-border bg-card">
-        <CardHeader>
-          <h2 className="text-heading-card font-medium text-muted-foreground">
-            최근 GitHub 활동
-          </h2>
-        </CardHeader>
-        <CardContent className="space-y-3">
-          {activity.length === 0 &&
-            (activityFailed ? (
-              <EmptyState
-                icon={Activity}
-                size="compact"
-                title="GitHub 활동을 불러오지 못했어요"
-                description="잠시 후 다시 열거나 GitHub 연동 상태를 확인해주세요"
-              />
-            ) : repoLinked ? (
-              <EmptyState
-                icon={Activity}
-                size="compact"
-                title="아직 표시할 GitHub 활동이 없어요"
-                description="Issue나 PR이 생기면 동기화 후 여기에 표시돼요"
-              />
-            ) : (
-              <RepoNotLinkedState projectId={id} size="compact" />
-            ))}
-          {activity.map((item) => (
-            <div
-              key={`${item.itemType}-${item.number}`}
-              className="flex items-center justify-between gap-3 rounded-md border border-border bg-secondary/40 px-3 py-2.5"
-            >
-              <div className="min-w-0">
-                <a
-                  href={item.htmlUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="block truncate text-sm text-foreground hover:underline"
-                >
-                  {item.itemType === "pr" ? "PR" : "Issue"} · {item.title}
-                </a>
-                <p className="text-xs text-muted-foreground">
-                  #{item.number}
-                  {item.assignees.length > 0 &&
-                    ` · ${item.assignees.map((a) => a.githubLogin).join(", ")}`}
-                </p>
+        <Card
+          data-slot="dashboard-section"
+          className="border-border bg-card sm:col-span-3 sm:row-start-4 lg:row-start-3"
+        >
+          <CardHeader>
+            <h2 className="text-heading-card font-medium text-muted-foreground">
+              최근 GitHub 활동
+            </h2>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            {activity.length === 0 &&
+              (activityFailed ? (
+                <EmptyState
+                  icon={Activity}
+                  size="compact"
+                  title="GitHub 활동을 불러오지 못했어요"
+                  description="잠시 후 다시 열거나 GitHub 연동 상태를 확인해주세요"
+                />
+              ) : repoLinked ? (
+                <EmptyState
+                  icon={Activity}
+                  size="compact"
+                  title="아직 표시할 GitHub 활동이 없어요"
+                  description="Issue나 PR이 생기면 동기화 후 여기에 표시돼요"
+                />
+              ) : (
+                <RepoNotLinkedState projectId={id} size="compact" />
+              ))}
+            {activity.map((item) => (
+              <div
+                key={`${item.itemType}-${item.number}`}
+                className="flex items-center justify-between gap-3 rounded-md border border-border bg-secondary/40 px-3 py-2.5"
+              >
+                <div className="min-w-0">
+                  <a
+                    href={item.htmlUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="block min-h-6 truncate text-sm leading-6 text-foreground hover:underline"
+                  >
+                    {item.itemType === "pr" ? "PR" : "Issue"} · {item.title}
+                  </a>
+                  <p className="text-xs text-muted-foreground">
+                    #{item.number}
+                    {item.assignees.length > 0 &&
+                      ` · ${item.assignees.map((a) => a.githubLogin).join(", ")}`}
+                  </p>
+                </div>
+                <GithubStatusBadge status={item.state} />
               </div>
-              <GithubStatusBadge status={item.state} />
-            </div>
-          ))}
-        </CardContent>
-      </Card>
+            ))}
+          </CardContent>
+        </Card>
+
+        <div
+          data-slot="dashboard-section"
+          className="sm:col-span-3 sm:row-start-1"
+        >
+          <div
+            data-slot="member-grid"
+            className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4"
+          >
+            {members.map((member) => (
+              <Card key={member.id} className="border-border bg-card">
+                <CardContent className="flex flex-col items-center gap-3 pt-6 text-center">
+                  <AvatarFallbackCircle
+                    label={member.user.name.slice(0, 1)}
+                    className="h-12 w-12"
+                  />
+                  <div>
+                    <p className="text-sm font-medium text-foreground">
+                      {member.user.name}
+                    </p>
+                    <p className="text-xs text-muted-foreground">
+                      {MEMBER_ROLE_LABEL[member.role]}
+                    </p>
+                  </div>
+                  <div className="w-full space-y-1 text-xs">
+                    <div className="flex justify-between text-muted-foreground">
+                      <span>담당 Task</span>
+                      <span>{member.assignedCount}개</span>
+                    </div>
+                    <div className="flex justify-between text-muted-foreground">
+                      <span>완료율</span>
+                      <span className="font-medium text-primary">
+                        {member.completionRate}%
+                      </span>
+                    </div>
+                    <Progress value={member.completionRate} />
+                  </div>
+                </CardContent>
+              </Card>
+            ))}
+          </div>
+        </div>
+
+        <Card
+          data-slot="dashboard-section"
+          className="border-border bg-card sm:col-span-3 sm:row-start-2 lg:col-span-2 lg:col-start-1"
+        >
+          <CardHeader>
+            <h2 className="text-heading-card font-medium text-muted-foreground">
+              기능별 진행도
+            </h2>
+          </CardHeader>
+          <CardContent>
+            <FeatureProgressChart
+              features={featureProgress}
+              emptyAction={goToTasks}
+            />
+          </CardContent>
+        </Card>
+      </div>
     </div>
   );
 }

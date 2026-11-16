@@ -2,9 +2,13 @@ import { apiDelete, apiGet, apiPatch, apiPost, apiPut, withQuery } from "@/lib/a
 import type {
   GithubItem,
   GithubItemState,
+  AppliedRepositoryTaskDraft,
   GithubItemType,
+  LinkSuggestion,
   Repository,
   RepositoryConnection,
+  RepositoryTaskDraft,
+  RepositoryTaskDraftNode,
   TaskGithubLink,
 } from "@/lib/domains/github";
 import type { ProjectFields } from "@/lib/services/project";
@@ -25,6 +29,12 @@ export type SyncResult = {
 };
 
 type ServerGithubItem = Omit<GithubItem, "itemType">;
+
+/** GET /tasks/:taskId/github-issues/draft 응답 */
+export type IssueDraft = { title: string; body: string };
+
+/** POST /tasks/:taskId/github-issues 응답. link는 매핑 API와 같은 형식이다. */
+export type CreatedIssue = { issue: ServerGithubItem; link: TaskGithubLink };
 
 function withType(itemType: GithubItemType) {
   return (items: ServerGithubItem[]): GithubItem[] =>
@@ -100,6 +110,66 @@ export const githubApi = {
    */
   listProjectLinks(projectId: string) {
     return apiGet<TaskGithubLink[]>(`/api/projects/${projectId}/github-links`);
+  },
+
+  /**
+   * Task로 만들 Issue의 기본 초안(팀원 A 10회차). GitHub을 호출하지 않는다.
+   * AI 본문 생성(팀원 B)이 생기면 화면은 그 결과를, 실패하면 이 초안을 쓴다.
+   */
+  getIssueDraft(taskId: string) {
+    return apiGet<IssueDraft>(`/api/tasks/${taskId}/github-issues/draft`);
+  },
+
+  /**
+   * 연결 저장소에 Issue를 만들고 그 Task에 OPEN으로 매핑한다. 생략한 제목·본문은 초안으로 채운다.
+   * 서버는 같은 Task로 Issue를 또 만드는 것을 막지 않으므로 중복 확인은 화면이 한다.
+   */
+  createIssueFromTask(taskId: string, input: Partial<IssueDraft>) {
+    return apiPost<CreatedIssue>(`/api/tasks/${taskId}/github-issues`, input);
+  },
+
+  /**
+   * 저장소 기반 Task Tree 초안(팀원 B 10주차, **협의 전 초안** — docs/api/api-github.md).
+   * README와 열린 Issue를 AI가 읽어 초안을 준다. DB에 저장하지 않지만 AI 호출 횟수를 하나 쓴다
+   * (AI Task 생성과 같은 한도). README도 열린 Issue도 없으면 400 VALIDATION_ERROR.
+   */
+  createRepositoryTaskDraft(projectId: string) {
+    return apiPost<RepositoryTaskDraft>(`/api/projects/${projectId}/repository-task-drafts`);
+  },
+
+  /**
+   * 사용자가 고친 초안을 Task 트리와 Issue 매핑으로 한 번에 저장한다(협의 전 초안, 201).
+   * Task가 있는 프로젝트는 409 TASK_TREE_NOT_EMPTY(재전송도 같음), 연결 저장소가 바뀌었으면
+   * 409 REPOSITORY_MISMATCH. 하나라도 실패하면 아무것도 저장되지 않는다.
+   */
+  applyRepositoryTaskDraft(
+    projectId: string,
+    input: { repositoryFullName: string; tasks: RepositoryTaskDraftNode[] }
+  ) {
+    return apiPost<AppliedRepositoryTaskDraft>(
+      `/api/projects/${projectId}/repository-task-drafts/apply`,
+      input
+    );
+  },
+
+  /**
+   * 매핑 자동 추천 목록. **제안 계약(서버 미구현)** — docs/handoff/2026-11-link-suggestions-proposal.md.
+   * 실제 서버에 API가 없으면 404이므로 화면은 카드를 숨긴다.
+   */
+  listLinkSuggestions(projectId: string) {
+    return apiGet<LinkSuggestion[]>(`/api/projects/${projectId}/link-suggestions`);
+  },
+
+  /** 추천 수락: 매핑을 만든다. 그 사이 같은 PR이 매핑됐으면 409 LINK_ALREADY_EXISTS. (제안 계약) */
+  acceptLinkSuggestion(projectId: string, suggestionId: string) {
+    return apiPost<TaskGithubLink>(
+      `/api/projects/${projectId}/link-suggestions/${suggestionId}/accept`
+    );
+  },
+
+  /** 추천 무시: 같은 PR·Task 조합은 다시 추천하지 않는다. (제안 계약) */
+  dismissLinkSuggestion(projectId: string, suggestionId: string) {
+    return apiPost<null>(`/api/projects/${projectId}/link-suggestions/${suggestionId}/dismiss`);
   },
 
   /** 매핑 해제. GitHub의 Issue/PR은 바뀌지 않는다. 이미 해제됐으면 404 LINK_NOT_FOUND. */

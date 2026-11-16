@@ -3,7 +3,8 @@
 import { use, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { Loader2 } from "lucide-react";
+import { AlertCircle, Loader2, RotateCw } from "lucide-react";
+import { EmptyState } from "@/components/empty-state";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import {
@@ -18,10 +19,12 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { describeApiError } from "@/lib/api-error-messages";
-import { projectApi } from "@/lib/services/project";
+import { projectApi, type ProjectFields } from "@/lib/services/project";
 import { MEMBER_ROLE_LABEL } from "@/lib/domains/member";
 import type { Project } from "@/lib/domains/project";
 import { permissions } from "@/lib/permissions";
+import { DiscordSummaryCard } from "./discord-summary-card";
+import { DueDateCard } from "./due-date-card";
 
 export default function ProjectSettingsPage({
   params,
@@ -30,6 +33,9 @@ export default function ProjectSettingsPage({
   const router = useRouter();
 
   const [project, setProject] = useState<Project | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  // 다시 시도를 누르면 값이 바뀌어 조회를 다시 한다.
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [isSaving, setIsSaving] = useState(false);
@@ -38,16 +44,32 @@ export default function ProjectSettingsPage({
 
   useEffect(() => {
     let cancelled = false;
-    projectApi.get(id).then((data) => {
-      if (cancelled) return;
-      setProject(data);
-      setName(data.name);
-      setDescription(data.description ?? "");
-    });
+    projectApi
+      .get(id)
+      .then((data) => {
+        if (cancelled) return;
+        setProject(data);
+        setName(data.name);
+        setDescription(data.description ?? "");
+      })
+      .catch((err: unknown) => {
+        // 실패 처리가 없으면 서버 오류·네트워크 끊김 때 스켈레톤만 계속 돈다(프로젝트 목록과 같은 문제).
+        if (!cancelled) setLoadError(describeApiError(err, "잠시 후 다시 시도해 주세요"));
+      });
     return () => {
       cancelled = true;
     };
-  }, [id]);
+  }, [id, loadAttempt]);
+
+  function retryLoad() {
+    setLoadError(null);
+    setLoadAttempt((n) => n + 1);
+  }
+
+  /** 수정 응답에는 myRole·memberCount가 없어 기존 값 위에 덮어쓴다. */
+  function applySaved(fields: ProjectFields) {
+    setProject((prev) => (prev ? { ...prev, ...fields } : prev));
+  }
 
   async function handleSave() {
     if (!name.trim() || isSaving) return;
@@ -57,8 +79,7 @@ export default function ProjectSettingsPage({
         name: name.trim(),
         description: description.trim(),
       });
-      // 수정 응답에는 myRole·memberCount가 없어 기존 값 위에 덮어쓴다.
-      setProject((prev) => (prev ? { ...prev, ...updated } : prev));
+      applySaved(updated);
       toast.success("프로젝트 정보를 저장했어요");
     } catch (err) {
       toast.error(describeApiError(err, "저장에 실패했어요"));
@@ -77,6 +98,24 @@ export default function ProjectSettingsPage({
       toast.error(describeApiError(err, "삭제에 실패했어요"));
       setIsDeleting(false);
     }
+  }
+
+  if (!project && loadError) {
+    return (
+      <div className="mx-auto w-full max-w-2xl px-4 py-6 sm:px-6 sm:py-10">
+        <EmptyState
+          icon={AlertCircle}
+          title="프로젝트 정보를 불러오지 못했어요"
+          description={loadError}
+          action={
+            <Button variant="outline" onClick={retryLoad} className="gap-2 border-border">
+              <RotateCw aria-hidden className="h-4 w-4" />
+              다시 시도
+            </Button>
+          }
+        />
+      </div>
+    );
   }
 
   if (!project) {
@@ -141,6 +180,9 @@ export default function ProjectSettingsPage({
           </Button>
         </CardContent>
       </Card>
+
+      <DueDateCard project={project} canEdit={canEdit} onSaved={applySaved} />
+      <DiscordSummaryCard project={project} canEdit={canEdit} onSaved={applySaved} />
 
       <Card className="mt-6 border-destructive/40 bg-card">
         <CardHeader>

@@ -11,12 +11,19 @@ import {
 import { mockMembers, type Member } from "@/lib/domains/member";
 import {
   isSameRepository,
+  mockDocsSiteIssues,
   mockIssues,
+  mockRepositoryTaskDraftTree,
   mockPulls,
   mockRepositories,
   mockTaskGithubLinks,
   type GithubItem,
+  type AppliedDraftNode,
+  type AppliedRepositoryTaskDraft,
   type GithubItemType,
+  type LinkSuggestion,
+  type RepositoryTaskDraft,
+  type RepositoryTaskDraftNode,
   type MockGithubItem,
   type Repository,
   type TaskGithubLink,
@@ -48,6 +55,9 @@ function clone<T>(value: T): T {
 
 let projects: Project[] = clone(mockProjects);
 
+// Discord 웹훅 주소는 서버처럼 비밀 값이라 프로젝트 객체(응답) 밖에 둔다. 프로젝트에는 설정 여부만 남긴다.
+const webhookByProject = new Map<string, string>();
+
 // task는 프로젝트마다 독립적이어야 하지만, 현재 화면은 전부 프로젝트 "1"(GitVide) 기준
 // mock만 가지고 있다. 그 외 프로젝트 id로 접근하면 빈 배열로 시작한다.
 const tasksByProject = new Map<string, FlatTask[]>([["1", clone(mockFlatTasks)]]);
@@ -58,11 +68,59 @@ let repositories: Repository[] = clone(mockRepositories);
 
 // 연결 상태는 서버처럼 프로젝트의 repositoryFullName 하나로만 관리한다(별도 연결 테이블 없음).
 // Issue/PR은 프로젝트 "1"(GitVide)에만 있다.
-const issuesByProject = new Map<string, MockGithubItem[]>([["1", clone(mockIssues)]]);
+const issuesByProject = new Map<string, MockGithubItem[]>([
+  ["1", clone(mockIssues)],
+  ["4", clone(mockDocsSiteIssues)],
+]);
 const pullsByProject = new Map<string, MockGithubItem[]>([["1", clone(mockPulls)]]);
 const linksByProject = new Map<string, TaskGithubLink[]>([
   ["1", clone(mockTaskGithubLinks)],
 ]);
+
+/**
+ * 매핑 자동 추천 목업(팀원 D 제안 계약, docs/handoff/2026-11-link-suggestions-proposal.md).
+ * PR #38은 팀원이 브랜치 이름으로 표기한 새 PR이라 기존 PR 목록에는 없고, 수락하면 목록에 넣는다.
+ * PR #27은 외부 기여자가 포크에서 본문으로 표기한 뒤 닫은 PR(보안 검토가 짚은 경우)이다.
+ */
+const mockLinkSuggestions: { suggestion: LinkSuggestion; pull: MockGithubItem }[] = [
+  {
+    suggestion: {
+      id: "ls1",
+      itemType: "pr",
+      githubItemNumber: 38,
+      title: "Issue/PR 매핑 추천 카드",
+      htmlUrl: "https://github.com/creative-semester26/front/pull/38",
+      author: "yujin-choi",
+      authorAssociation: "MEMBER",
+      headRepoIsFork: false,
+      branch: "task/t4-2-mapping-suggestions",
+      githubState: "OPEN",
+      taskId: "t4-2",
+      taskTitle: "Issue/PR 매핑 UI",
+      reason: "BRANCH",
+    },
+    pull: { number: 38, title: "Issue/PR 매핑 추천 카드", state: "OPEN", assignees: [] },
+  },
+  {
+    suggestion: {
+      id: "ls2",
+      itemType: "pr",
+      githubItemNumber: 27,
+      title: "README 오타 수정",
+      htmlUrl: "https://github.com/creative-semester26/front/pull/27",
+      author: "outside-contributor",
+      authorAssociation: "NONE",
+      headRepoIsFork: true,
+      branch: "patch-1",
+      githubState: "CLOSED",
+      taskId: "t2-3",
+      taskTitle: "Issue/PR 상태 기반 진행률 계산",
+      reason: "BODY",
+    },
+    pull: { number: 27, title: "README 오타 수정", state: "CLOSED", assignees: [] },
+  },
+];
+const suggestionsByProject = new Map([["1", clone(mockLinkSuggestions)]]);
 
 function ensureProjectTasks(projectId: string): FlatTask[] {
   if (!tasksByProject.has(projectId)) tasksByProject.set(projectId, []);
@@ -252,13 +310,68 @@ function syncAncestorStatuses(
   return changed;
 }
 
+
+/** 저장소 기반 초안 저장 한도(docs/api/api-github.md "초안 저장", Task 생성 API와 같은 한도) */
+const MAX_DRAFT_TASKS = 80;
+
+function requireLinkedRepository(projectId: string): string {
+  const fullName = db.projects.get(projectId)?.repositoryFullName;
+  if (!fullName) throw new MockApiError("NOT_FOUND", "연동된 저장소가 없습니다.", 404);
+  return fullName;
+}
+
+/**
+ * 초안 저장 요청 검증. 서버처럼 고치지 않고 거부하며, DB를 건드리기 전에 모두 확인한다.
+ * 위치는 `tasks[0].children[1].title`처럼 메시지에 넣는다.
+ */
+function validateDraftTree(tasks: unknown): RepositoryTaskDraftNode[] {
+  if (!Array.isArray(tasks) || tasks.length === 0) {
+    throw new MockApiError("VALIDATION_ERROR", "tasks는 1개 이상이어야 합니다.");
+  }
+  const seen = new Set<number>();
+  let count = 0;
+  const walk = (nodes: unknown[], path: string, depth: number) => {
+    nodes.forEach((raw, index) => {
+      const at = `${path}[${index}]`;
+      const node = raw as Partial<RepositoryTaskDraftNode>;
+      if (depth > MAX_TASK_TREE_DEPTH) throw treeTooDeep();
+      count += 1;
+      if (count > MAX_DRAFT_TASKS) {
+        throw new MockApiError("VALIDATION_ERROR", `Task는 최대 ${MAX_DRAFT_TASKS}개까지 저장할 수 있습니다.`);
+      }
+      const title = typeof node.title === "string" ? node.title.trim() : "";
+      if (title.length < 1 || title.length > 200) {
+        throw new MockApiError("VALIDATION_ERROR", `${at}.title은 1~200자여야 합니다.`);
+      }
+      if (!Array.isArray(node.issueNumbers) || !Array.isArray(node.children)) {
+        throw new MockApiError("VALIDATION_ERROR", `${at}의 issueNumbers·children은 배열이어야 합니다.`);
+      }
+      node.issueNumbers.forEach((n) => {
+        if (!Number.isInteger(n) || n < 1 || seen.has(n)) {
+          throw new MockApiError("VALIDATION_ERROR", `${at}.issueNumbers에 잘못되거나 중복된 번호가 있습니다.`);
+        }
+        seen.add(n);
+      });
+      walk(node.children, `${at}.children`, depth + 1);
+    });
+  };
+  walk(tasks, "tasks", 1);
+  return tasks as RepositoryTaskDraftNode[];
+}
+
+function issueNumbersOf(nodes: RepositoryTaskDraftNode[]): number[] {
+  return nodes.flatMap((node) => [...node.issueNumbers, ...issueNumbersOf(node.children)]);
+}
+
 export const db = {
   projects: {
+    // 서버처럼 taskCount는 저장하지 않고 조회할 때 Task 수로 붙인다(projects.service의 _count.tasks).
     list(): Project[] {
-      return projects;
+      return projects.map((p) => ({ ...p, taskCount: ensureProjectTasks(p.id).length }));
     },
     get(id: string): Project | undefined {
-      return projects.find((p) => p.id === id);
+      const project = projects.find((p) => p.id === id);
+      return project && { ...project, taskCount: ensureProjectTasks(id).length };
     },
     create(input: { name: string; description: string }): Project {
       const createdAt = now();
@@ -282,12 +395,24 @@ export const db = {
     },
     update(
       id: string,
-      patch: Partial<Pick<Project, "name" | "description" | "repositoryFullName">>
+      patch: Partial<Pick<Project, "name" | "description" | "repositoryFullName" | "dueDate">>
     ): Project | undefined {
       const project = projects.find((p) => p.id === id);
       if (!project) return undefined;
       Object.assign(project, patch, { updatedAt: now() });
       return project;
+    },
+    /** 웹훅 주소를 저장하거나(null이면) 지우고, 프로젝트에는 설정 여부만 반영한다. */
+    setDiscordWebhook(id: string, url: string | null) {
+      const project = projects.find((p) => p.id === id);
+      if (!project) return;
+      if (url) webhookByProject.set(id, url);
+      else webhookByProject.delete(id);
+      project.discordWebhookConfigured = url !== null;
+      project.updatedAt = now();
+    },
+    hasDiscordWebhook(id: string): boolean {
+      return webhookByProject.has(id);
     },
     /** 프로젝트와 그에 딸린 Task·GitHub 연동 데이터를 함께 지운다. */
     remove(id: string): boolean {
@@ -518,6 +643,156 @@ export const db = {
       ensure(linksByProject, projectId).push(link);
       return link;
     },
+    /**
+     * GET /tasks/:taskId/github-issues/draft 의 기본 초안(팀원 A 10회차). 서버와 같은 절 순서:
+     * 할 일 → 세부 작업(하위 Task) → 상위 작업 → 완료 조건 → 구분선 → `Task: <id>`.
+     */
+    issueDraft(projectId: string, taskId: string): { title: string; body: string } {
+      const tasks = ensureProjectTasks(projectId);
+      const task = tasks.find((t) => t.id === taskId)!;
+      const children = tasks.filter((t) => t.parentId === taskId);
+      const ancestors: string[] = [];
+      for (let p = tasks.find((t) => t.id === task.parentId); p; p = tasks.find((t) => t.id === p!.parentId)) {
+        ancestors.unshift(p.title);
+      }
+      const sections = [`## 할 일\n\n- ${task.title}`];
+      if (children.length > 0) {
+        sections.push(`## 세부 작업\n\n${children.map((c) => `- [ ] ${c.title}`).join("\n")}`);
+      }
+      if (ancestors.length > 0) sections.push(`## 상위 작업\n\n${ancestors.join(" › ")}`);
+      sections.push("## 완료 조건\n\n- [ ] 기능이 동작하고 관련 테스트를 통과한다");
+      return { title: task.title, body: `${sections.join("\n\n")}\n\n---\nTask: ${task.id}` };
+    },
+    /** POST /tasks/:taskId/github-issues 의 목업: 다음 번호로 OPEN Issue를 만들고 그 Task에 매핑한다. */
+    createIssue(
+      projectId: string,
+      taskId: string,
+      input: { title: string; body: string }
+    ): { issue: Omit<GithubItem, "itemType">; link: TaskGithubLink } {
+      const issues = ensure(issuesByProject, projectId);
+      const pulls = ensure(pullsByProject, projectId);
+      // GitHub은 Issue와 PR이 번호를 함께 쓴다.
+      const number = Math.max(0, ...issues.map((i) => i.number), ...pulls.map((p) => p.number)) + 1;
+      const item: MockGithubItem = { number, title: input.title, state: "OPEN", assignees: [] };
+      issues.unshift(item);
+      const link = db.github.createLink(projectId, { taskId, itemType: "issue", githubItemNumber: number });
+      return { issue: toServerItem(projectId, "issue", item), link };
+    },
+    /**
+     * 저장소 기반 Task Tree 초안(팀원 B 10주차, 협의 전 초안). DB에 저장하지 않는다.
+     * 프로젝트 4는 고정 초안, 그 밖의 프로젝트는 열린 Issue를 한 Task로 묶은 초안을 돌려준다.
+     */
+    repositoryTaskDraft(projectId: string): RepositoryTaskDraft {
+      const repositoryFullName = requireLinkedRepository(projectId);
+      const open = db.github.listIssues(projectId).filter((issue) => issue.state === "OPEN");
+      const tasks: RepositoryTaskDraftNode[] =
+        projectId === "4"
+          ? clone(mockRepositoryTaskDraftTree)
+          : [{ title: "열린 Issue 정리", issueNumbers: open.map((i) => i.number), children: [] }];
+      const used = new Set(issueNumbersOf(tasks));
+      return {
+        repositoryFullName,
+        readme: { path: "README.md", htmlUrl: `https://github.com/${repositoryFullName}/blob/main/README.md` },
+        tasks,
+        issues: open.map((issue) => ({
+          number: issue.number,
+          title: issue.title,
+          htmlUrl: issue.htmlUrl,
+          labels: [],
+          mapped: used.has(issue.number),
+        })),
+        source: {
+          readmeIncluded: true,
+          readmeTruncated: false,
+          issueCount: open.length,
+          omittedIssueCount: 0,
+          truncatedIssueBodyCount: 0,
+        },
+        adjustments: {
+          invalidIssueNumbers: [],
+          duplicateIssueNumbers: [],
+          emptyTitleCount: 0,
+          truncatedTitleCount: 0,
+          depthLimitedCount: 0,
+          droppedTaskCount: 0,
+        },
+      };
+    },
+    /** 초안 저장. 검증·사전 확인을 모두 마친 뒤에만 Task와 매핑을 만든다(서버의 한 트랜잭션과 같은 결과). */
+    applyRepositoryTaskDraft(
+      projectId: string,
+      input: { repositoryFullName?: unknown; tasks?: unknown }
+    ): AppliedRepositoryTaskDraft {
+      const tasks = validateDraftTree(input.tasks);
+      const linked = requireLinkedRepository(projectId);
+      if (typeof input.repositoryFullName !== "string" || !input.repositoryFullName.trim()) {
+        throw new MockApiError("VALIDATION_ERROR", "repositoryFullName은 필수입니다.");
+      }
+      if (!isSameRepository(input.repositoryFullName, linked)) {
+        throw new MockApiError("REPOSITORY_MISMATCH", "초안을 만든 뒤 연결 저장소가 바뀌었습니다.", 409);
+      }
+      if (ensureProjectTasks(projectId).length > 0) {
+        throw new MockApiError("TASK_TREE_NOT_EMPTY", "Task가 없는 프로젝트에서만 저장할 수 있습니다.", 409);
+      }
+      for (const number of issueNumbersOf(tasks)) {
+        if (db.github.findLink(projectId, "issue", number)) {
+          throw new MockApiError("LINK_ALREADY_EXISTS", `#${number}은 이미 매핑된 Issue입니다.`, 409);
+        }
+        if (!findItem(projectId, "issue", number)) {
+          throw new MockApiError("GITHUB_ITEM_NOT_FOUND", `#${number} Issue를 찾을 수 없습니다.`, 404);
+        }
+      }
+      let createdTaskCount = 0;
+      let createdLinkCount = 0;
+      const save = (nodes: RepositoryTaskDraftNode[], parentId: string | null): AppliedDraftNode[] =>
+        nodes.map((node) => {
+          const task = db.tasks.create(projectId, { title: node.title, parentId });
+          createdTaskCount += 1;
+          node.issueNumbers.forEach((githubItemNumber) => {
+            db.github.createLink(projectId, { taskId: task.id, itemType: "issue", githubItemNumber });
+            createdLinkCount += 1;
+          });
+          return {
+            id: task.id,
+            title: task.title,
+            issueNumbers: [...node.issueNumbers],
+            children: save(node.children, task.id),
+          };
+        });
+      const saved = save(tasks, null);
+      return { createdTaskCount, createdLinkCount, tasks: saved };
+    },
+    /** 매핑 자동 추천 목록. 그 사이 같은 PR이 매핑됐으면 넣지 않는다. */
+    listSuggestions(projectId: string): LinkSuggestion[] {
+      return ensure(suggestionsByProject, projectId)
+        .filter(({ suggestion }) => !db.github.findLink(projectId, "pr", suggestion.githubItemNumber))
+        .map(({ suggestion }) => suggestion);
+    },
+    /**
+     * 추천 처리. accept면 매핑을 만들고, 이미 같은 PR이 매핑돼 있으면 409를 던진다.
+     * 어느 쪽이든 추천은 목록에서 빠진다. 없는 추천이면 404.
+     */
+    resolveSuggestion(
+      projectId: string,
+      suggestionId: string,
+      action: "accept" | "dismiss"
+    ): TaskGithubLink | null {
+      const list = ensure(suggestionsByProject, projectId);
+      const index = list.findIndex(({ suggestion }) => suggestion.id === suggestionId);
+      if (index === -1) throw new MockApiError("NOT_FOUND", "추천을 찾을 수 없습니다.", 404);
+      const [{ suggestion, pull }] = list.splice(index, 1);
+      if (action === "dismiss") return null;
+      if (db.github.findLink(projectId, "pr", suggestion.githubItemNumber)) {
+        throw new MockApiError("LINK_ALREADY_EXISTS", "이미 매핑된 PR이에요", 409);
+      }
+      const pulls = ensure(pullsByProject, projectId);
+      if (!pulls.some((p) => p.number === pull.number)) pulls.unshift(clone(pull));
+      return db.github.createLink(projectId, {
+        taskId: suggestion.taskId,
+        itemType: "pr",
+        githubItemNumber: suggestion.githubItemNumber,
+      });
+    },
     removeLink(projectId: string, linkId: string): boolean {
       const links = ensure(linksByProject, projectId);
       const index = links.findIndex((link) => link.id === linkId);
@@ -557,13 +832,17 @@ export const db = {
 
 export function resetDb() {
   projects = clone(mockProjects);
+  webhookByProject.clear();
   tasksByProject.clear();
   tasksByProject.set("1", clone(mockFlatTasks));
   repositories = clone(mockRepositories);
   issuesByProject.clear();
   issuesByProject.set("1", clone(mockIssues));
+  issuesByProject.set("4", clone(mockDocsSiteIssues));
   pullsByProject.clear();
   pullsByProject.set("1", clone(mockPulls));
   linksByProject.clear();
   linksByProject.set("1", clone(mockTaskGithubLinks));
+  suggestionsByProject.clear();
+  suggestionsByProject.set("1", clone(mockLinkSuggestions));
 }

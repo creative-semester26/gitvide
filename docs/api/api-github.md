@@ -15,6 +15,7 @@ GitHub API는 **요청한 사용자 본인의 GitHub OAuth 토큰**으로 호출
 | Issue / PR 목록 조회 | OWNER, ADMIN, MEMBER | 연결된 저장소의 읽기 권한 |
 | 저장소 기반 Task Tree 초안 생성 (협의 전 초안) | OWNER, ADMIN, MEMBER | 연결된 저장소의 읽기 권한 |
 | 저장소 기반 Task Tree 초안 저장 (협의 전 초안) | OWNER, ADMIN, MEMBER | 연결된 저장소의 읽기 권한 |
+| Task에서 AI로 Issue 초안 생성 | OWNER, ADMIN, MEMBER | 연결된 저장소의 읽기 권한 (README 조회) |
 
 > **프로젝트 멤버마다 GitHub 권한이 다를 수 있습니다.**
 > 저장소를 연결한 ADMIN은 읽기 권한이 있어도, 다른 멤버는 그 저장소(특히 private 저장소)에 접근 권한이 없거나 소속 Organization의 앱 승인 상태가 달라 Issue/PR 조회가 `403`/`404`로 실패할 수 있습니다. 이는 해당 멤버의 GitHub 권한 문제이며 프로젝트 권한(`Member.role`)과 무관합니다.
@@ -293,27 +294,29 @@ Dashboard의 동기화 버튼이 호출합니다. 요청 본문은 없고, 프�
   "syncedAt": "2026-11-01T03:00:00.000Z",
   "updatedTaskCount": 2,
   "syncedLinkCount": 5,
-  "autoLinkedCount": 1
+  "suggestedCount": 1
 }
 ```
 
 - `syncedAt`: 동기화 시각. `Project.lastSyncedAt`(프로젝트 응답의 `lastSyncedAt`)과, 이번에 상태를 확인한 매핑의 `lastSyncedAt`에 같은 값으로 저장합니다.
 - `updatedTaskCount`: 이번 동기화로 `DONE`이 된 Task 수입니다.
 - `syncedLinkCount`: GitHub에서 상태를 다시 확인한 매핑 수입니다.
-- `autoLinkedCount`: PR 본문·브랜치의 Task 표기로 이번에 새로 만든 매핑 수입니다(10회차 추가, 아래 "매핑 자동 인식").
+- `suggestedCount`: PR 본문·브랜치의 Task 표기로 이번에 새로 만든 매핑 **추천** 수입니다(11회차, 아래 "매핑 자동 인식"). 10회차의 `autoLinkedCount`(바로 매핑한 수)를 대체했습니다. 프론트는 이 필드를 쓰지 않았습니다.
 
 처리 순서:
 
 1. 멤버 권한, 연동 저장소, 요청자의 GitHub 토큰을 확인합니다(Issue/PR 조회와 같은 `getRepositoryContext`).
 2. 프로젝트의 매핑마다 GitHub에서 현재 상태를 조회합니다. 매핑 등록 때와 같은 `getRepositoryItemState`를 쓰고, 동시에 최대 5건씩 보냅니다.
-3. 최근 수정된 PR 첫 페이지(최대 100개)를 한 번 조회해, 본문·브랜치에 이 프로젝트의 Task id가 적힌 PR 중 아직 매핑되지 않은 것을 고릅니다(10회차).
-4. 한 트랜잭션에서 매핑의 `githubState`·`lastSyncedAt`(같은 상태끼리 묶어 갱신), 자동 매핑, 완료 Task, `Project.lastSyncedAt`, 오늘의 진행률 스냅샷을 저장합니다.
+3. 최근 수정된 PR 첫 페이지(최대 100개)를 한 번 조회해, 본문·브랜치에 이 프로젝트의 Task id가 적힌 PR 중 아직 매핑되지 않은 것을 고릅니다(10회차). 고른 PR은 매핑이 아니라 **추천**으로 저장합니다(11회차).
+4. 한 트랜잭션에서 매핑의 `githubState`·`lastSyncedAt`(같은 상태끼리 묶어 갱신), 매핑 추천, 완료 Task, `Project.lastSyncedAt`, 오늘의 진행률 스냅샷을 저장합니다.
 
 같은 프로젝트의 동기화가 이미 돌고 있으면 `409 SYNC_IN_PROGRESS`로 거절합니다(버튼 연타·동시 클릭). 끝나거나 실패하면 바로 다시 받습니다.
 
-### 매핑 자동 인식 (10회차, 팀원 A)
+### 매핑 자동 추천 (10회차 인식 · 11회차 추천으로 변경, 팀원 A)
 
-PRD "Issue / PR ↔ Task 매핑 자동 추천"의 1단계입니다. PR에 아래처럼 Task id를 적어 두면 다음 동기화 때 그 Task에 자동으로 매핑합니다.
+PRD "Issue / PR ↔ Task 매핑 자동 추천"의 1단계입니다. PR에 아래처럼 Task id를 적어 두면 다음 동기화 때 그 Task로 **매핑을 추천**합니다. 추천은 아래 "매핑 추천 조회·수락·무시"에서 팀원이 확인해야 매핑이 됩니다.
+
+> **11회차 변경:** 10회차에는 인식한 PR을 바로 매핑했습니다. 공개 저장소에서는 팀원이 아닌 사람도 Task id를 적은 PR을 열 수 있어, 외부인이 PR을 열었다 닫는 것만으로 Task가 완료되고 진행률이 오르는 문제가 있었습니다(2026-11-13 보안 검토). 그래서 인식 결과는 추천으로만 저장하고, 사람이 수락한 매핑만 완료 판정에 쓰입니다.
 
 | 위치 | 표기 | 예 |
 |---|---|---|
@@ -321,11 +324,68 @@ PRD "Issue / PR ↔ Task 매핑 자동 추천"의 1단계입니다. PR에 아래
 | 브랜치 이름 | `task/<taskId>` 또는 `task/<taskId>-설명` (`task-<taskId>-설명`도 허용) | `task/cm3x1abcdefghijklmnop-login` |
 
 - Task id는 Task 응답의 `id`(cuid, 소문자·숫자)입니다. 브랜치에서는 첫 `-` 앞까지를 id로 봅니다.
-- 이 프로젝트의 Task가 아닌 id, 없는 id는 무시합니다. 여러 개가 적혀 있으면 프로젝트에 있는 첫 번째(본문 → 브랜치 순) 하나에만 매핑합니다.
-- 이미 매핑된 PR은 Task가 달라도 건드리지 않습니다(같은 PR은 프로젝트에서 한 Task에만, 수동 매핑의 `LINK_ALREADY_EXISTS` 규칙과 같음).
-- 이미 병합된 PR을 자동 매핑하면 같은 동기화에서 Task 완료 규칙이 바로 적용됩니다.
+- 이 프로젝트의 Task가 아닌 id, 없는 id는 무시합니다. 여러 개가 적혀 있으면 프로젝트에 있는 첫 번째(본문 → 브랜치 순) 하나만 추천합니다.
+- 이미 매핑된 PR은 Task가 달라도 추천하지 않습니다(같은 PR은 프로젝트에서 한 Task에만, 수동 매핑의 `LINK_ALREADY_EXISTS` 규칙과 같음).
+- 같은 PR의 추천은 프로젝트에서 한 건입니다. 확인 대기 중인 추천은 동기화 때마다 PR 제목·상태·작성자 정보를 새로 고치고, **무시했거나 이미 수락한 PR은 다시 추천하지 않습니다.**
+- 추천만으로는 Task 상태도 진행률도 바뀌지 않습니다. 수락해서 만들어진 매핑은 수동 매핑과 같은 완료 규칙(아래)을 따릅니다.
 - PR 목록 조회가 실패하면 다른 GitHub 오류처럼 동기화 전체가 실패합니다.
 - 2단계(제목이 비슷한 Task 추천)는 아직 없습니다. 화면에서 Task id를 복사하는 버튼은 프론트 담당과 협의 대상입니다.
+
+### 매핑 추천 조회·수락·무시 (11회차, 팀원 A)
+
+세 API 모두 프로젝트 멤버(`MEMBER` 이상)면 호출할 수 있습니다(수동 매핑 등록과 같은 권한). 추천은 동기화(`POST /projects/:projectId/syncs`)가 만듭니다. 계약은 팀원 D의 제안(`docs/handoff/2026-11-link-suggestions-proposal.md`)을 그대로 따랐습니다.
+
+#### 목록
+
+`GET /projects/:projectId/link-suggestions` → `200`, 먼저 만들어진 순서
+
+```json
+[
+  {
+    "id": "cm3x9suggestion0001",
+    "itemType": "pr",
+    "githubItemNumber": 38,
+    "title": "Discord 일일 요약 설정 화면",
+    "htmlUrl": "https://github.com/owner/repo/pull/38",
+    "author": "yujin-choi",
+    "authorAssociation": "MEMBER",
+    "headRepoIsFork": false,
+    "branch": "task/cm3x1abcdefghijklmnop-discord",
+    "githubState": "OPEN",
+    "taskId": "cm3x1abcdefghijklmnop",
+    "taskTitle": "Issue/PR 매핑 UI",
+    "reason": "BRANCH"
+  }
+]
+```
+
+- `authorAssociation`: GitHub 값 그대로(`OWNER`·`MEMBER`·`COLLABORATOR`·`CONTRIBUTOR`·`NONE` 등), 알 수 없으면 `null`. 앞의 셋이 아니면 화면이 "외부 기여자"로 경고합니다.
+- `headRepoIsFork`: 다른 저장소(포크)에서 온 PR이면 `true`. 포크 저장소가 삭제되어 출처를 알 수 없는 PR도 `true`로 봅니다.
+- `author`: 작성자 GitHub 로그인(탈퇴한 계정이면 `null`). `branch`: PR 브랜치 이름.
+- `githubState`: 마지막 동기화 때 본 PR 상태(`OPEN`·`CLOSED`·`MERGED`).
+- `reason`: `BODY`(PR 본문의 `Task: <id>`) 또는 `BRANCH`(브랜치 이름).
+- 확인 대기 중인 추천만 나옵니다. 이미 수락·무시한 추천, 그 사이 손으로 매핑된 PR의 추천, 삭제된 Task를 가리키는 추천은 나오지 않습니다. 추천이 없으면 빈 배열입니다.
+
+#### 수락
+
+`POST /projects/:projectId/link-suggestions/:suggestionId/accept` → `201`, 응답은 매핑 등록과 같은 `TaskGithubLink`입니다. 추천은 목록에서 빠집니다.
+
+- 매핑의 `githubState`는 동기화 때 본 PR 상태이고, 다음 동기화가 최신 값으로 고칩니다. GitHub를 다시 부르지는 않습니다.
+- 이 매핑이 만들어진 뒤에는 수동 매핑과 같은 규칙으로 Task 완료에 쓰입니다(연결된 항목이 모두 `CLOSED`/`MERGED`이면 다음 동기화에서 Task `DONE`).
+
+#### 무시
+
+`POST /projects/:projectId/link-suggestions/:suggestionId/dismiss` → `200`, `data`는 `null`. 같은 PR은 이후 동기화가 다시 추천하지 않습니다.
+
+| 상태 | errorCode | 상황 |
+|---|---|---|
+| 401 | `TOKEN_MISSING` / `TOKEN_INVALID` / `TOKEN_EXPIRED` | 인증 실패 |
+| 403 | `PROJECT_ACCESS_DENIED` | 프로젝트 멤버가 아님 |
+| 404 | `PROJECT_NOT_FOUND` | 프로젝트 없음 |
+| 404 | `NOT_FOUND` | 추천이 없음(이미 수락·무시했거나, 다른 프로젝트의 추천 id) |
+| 409 | `LINK_ALREADY_EXISTS` | (수락만) 그 사이 같은 PR이 이미 매핑됨, 또는 동시 요청이 겹침. 추천은 목록에서 빠집니다 |
+
+화면에서 쓰는 순서: 동기화 → `GET .../link-suggestions`로 "추천 연결 n건" 표시 → 사용자가 [연결](accept) 또는 [무시](dismiss). 이 API가 없는 서버(404)에서는 카드를 숨기는 기존 프론트 동작 그대로 두면 됩니다.
 
 Task 완료 규칙:
 
@@ -393,6 +453,60 @@ PRD "Task에서 AI로 GitHub Issue 만들기"의 서버 API입니다. 화면은 
 | 429·502 | `GITHUB_API_ERROR` | 호출 한도 초과, GitHub 오류 |
 
 Issue는 GitHub에 만들어진 뒤 매핑을 저장하므로, 저장 단계에서 서버 오류가 나면 Issue만 남을 수 있습니다. 이때는 Issue/PR 화면에서 수동으로 매핑합니다.
+
+## Task에서 AI로 Issue 초안 만들기 (11회차, 팀원 B)
+
+`POST /tasks/:taskId/github-issues/ai-draft` (`backend/src/task-issue-ai-drafts/`)
+
+위 [초안 미리보기](#초안-미리보기)의 AI 버전입니다. AI가 Task 내용으로 Issue 제목과 본문(개요 · 할 일 · 완료 조건 · 관련 파일 힌트)을 만들어 **돌려주기만 합니다**. DB에 저장하지 않고 GitHub Issue도 만들지 않습니다. 요청 본문은 없고, 프로젝트 멤버면 누구나 호출할 수 있습니다. 저장하는 리소스가 없으므로 `200`으로 응답합니다. AI 호출 비용과 호출 횟수를 쓰므로 GET이 아니라 POST입니다.
+
+화면 흐름(11회차 D):
+
+1. 이 API로 AI 초안을 받습니다. 실패하면 `GET /tasks/:taskId/github-issues/draft`의 기본 초안을 대신 씁니다.
+2. 사용자가 미리보기에서 제목 · 본문을 고칩니다.
+3. 고친 값을 `POST /tasks/:taskId/github-issues`의 `title` · `body`로 보내 Issue를 만들고 매핑합니다(위 API 그대로).
+
+처리 순서:
+
+1. Task를 확인합니다(없으면 `404 TASK_NOT_FOUND`).
+2. 멤버 권한, 연동 저장소, 요청자의 GitHub 토큰을 확인합니다. Issue 생성 API와 같은 조건입니다.
+3. 상위 · 하위 Task 제목, 프로젝트 이름 · 설명을 읽고 연결 저장소의 README를 조회합니다. README가 없으면 README 없이 만듭니다.
+4. AI 호출 제한을 하나 소비합니다. 기존 AI Task 생성 · 저장소 기반 초안과 **같은 사용자별 한도**를 함께 씁니다. 1~3단계에서 실패한 요청은 횟수를 쓰지 않습니다.
+5. AI 응답을 검증하고 본문을 조립해 돌려줍니다.
+
+```json
+{
+  "title": "JWT Access 토큰 재발급 구현",
+  "body": "## 개요\n\n만료된 Access 토큰을 Refresh 토큰으로 다시 발급한다.\n\n## 할 일\n\n- [ ] 재발급 엔드포인트 추가\n- [ ] Refresh 토큰 검증\n\n## 세부 작업\n\n- [ ] 만료 처리\n\n## 상위 작업\n\n백엔드 › 인증\n\n## 완료 조건\n\n- [ ] 만료된 토큰으로 요청하면 새 토큰을 받는다\n\n## 관련 파일 힌트\n\n> README에 언급된 경로입니다. 실제 파일 위치는 저장소에서 확인해 주세요.\n\n- `src/auth/token.service.ts`\n\n---\nTask: cm3x1abcdefghijklmnop",
+  "source": { "readmeIncluded": true, "readmeTruncated": false }
+}
+```
+
+| 필드 | 설명 |
+|---|---|
+| `title` | 1~256자. AI 제목이 비면 Task 제목. Issue 생성 API의 제목 검증을 그대로 통과합니다 |
+| `body` | 최대 60,000자. Issue 생성 API의 본문 검증을 그대로 통과합니다. 넘치면 앞부분을 자르고 마지막 `Task:` 줄은 남깁니다 |
+| `source.readmeIncluded` | AI에 README를 넘겼는지. 없거나(404) 너무 커서 읽을 수 없거나 비어 있으면 `false` |
+| `source.readmeTruncated` | README가 길어 앞 4,000자만 넘겼는지 |
+
+본문 규칙:
+
+- **개요 · 할 일 · 완료 조건 · 관련 파일 힌트**는 AI가 씁니다. 할 일은 최대 10개, 완료 조건은 최대 8개, 항목당 300자입니다. 할 일이 비면 Task 제목 한 줄, 완료 조건이 비면 기본 조건 한 줄로 채웁니다.
+- **세부 작업 · 상위 작업**은 AI가 아니라 DB의 실제 하위 · 상위 Task로 채웁니다(기본 초안과 같은 형식). 없으면 그 절을 넣지 않습니다.
+- **관련 파일 힌트**는 저장소 파일 목록을 조회하지 않으므로, AI에 넘긴 README에 그대로 나오는 경로만 남깁니다(최대 5개). README가 없으면 이 절을 넣지 않습니다. 파일이 실제로 있는지는 확인하지 않습니다.
+- **`Task: <taskId>` 줄**은 서버가 본문 끝에 정확히 한 번 붙입니다. AI 출력이나 Task 제목 안의 `Task: xxx` 표기는 동기화의 자동 매핑 규칙이 다른 id로 읽지 않도록 `Task - xxx`로 바꿉니다.
+- **`@멘션`**은 Issue를 만들 때 실제 알림이 가므로 인라인 코드(`` `@user` ``)로 감쌉니다.
+- AI에 넘기는 자료와 한도: Task 제목, 상위 Task 제목, 하위 Task 제목(최대 50개), 프로젝트 이름 · 설명(앞 2,000자), README(앞 4,000자). 제목은 각 200자로 자릅니다. 모두 JSON 데이터로만 넘기며, 그 안의 지시문은 따르지 않도록 지시합니다.
+
+| 상태 | errorCode | 상황 |
+|---|---|---|
+| 401 | `TOKEN_MISSING` / `TOKEN_INVALID` / `TOKEN_EXPIRED` | 인증 실패 |
+| 403 | `PROJECT_ACCESS_DENIED` | 프로젝트 멤버가 아님 |
+| 404 | `TASK_NOT_FOUND` / `PROJECT_NOT_FOUND` | Task 없음 / 프로젝트 없음 |
+| 404 | `NOT_FOUND` | 연동된 저장소가 없음 |
+| 401·403·502 | `GITHUB_TOKEN_INVALID` / `GITHUB_API_ERROR` 등 | GitHub 토큰 · README 조회 실패(Issue / PR 공통 오류와 같음). AI 호출 횟수를 쓰지 않음 |
+| 429 | `AI_RATE_LIMIT_EXCEEDED` | AI 호출 횟수 제한 초과 |
+| 500 | `INTERNAL_SERVER_ERROR` | AI 응답 실패 · 파싱 실패 · 쓸 내용이 없는 응답(기존 AI 기능과 같은 처리). 화면은 기본 초안으로 대신합니다 |
 
 ## 저장소 기반 Task Tree 초안 (협의 전 초안)
 
