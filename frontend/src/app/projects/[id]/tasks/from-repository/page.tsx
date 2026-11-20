@@ -30,6 +30,7 @@ import { githubApi } from "@/lib/services/github";
 import { projectApi } from "@/lib/services/project";
 import { cn } from "@/lib/utils";
 import { ConfirmDialog } from "./confirm-dialog";
+import { DocumentPicker, DraftDocumentsSummary } from "./document-picker";
 import { DraftEditor, draftTitleInputId, UnlinkedIssues } from "./draft-editor";
 
 /**
@@ -119,6 +120,8 @@ export default function RepositoryTaskDraftPage({
   const [nodes, setNodes] = useState<EditableDraftNode[]>([]);
   const [generating, setGenerating] = useState(false);
   const [draftError, setDraftError] = useState<string | null>(null);
+  // 초안에 함께 읽을 문서(B 11회차). 다시 만들기도 같은 선택을 쓴다.
+  const [documentPaths, setDocumentPaths] = useState<string[]>([]);
 
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<SaveError | null>(null);
@@ -177,7 +180,7 @@ export default function RepositoryTaskDraftPage({
     setGenerating(true);
     setDraftError(null);
     try {
-      const next = await githubApi.createRepositoryTaskDraft(id);
+      const next = await githubApi.createRepositoryTaskDraft(id, documentPaths);
       setDraft(next);
       setNodes(toEditable(next.tasks));
       setSaveError(null);
@@ -316,6 +319,12 @@ export default function RepositoryTaskDraftPage({
                   README와 열린 Issue를 읽어 AI가 Task Tree 초안을 만들어요. AI 호출 1회를 써요.
                   초안은 저장하기 전까지 프로젝트에 반영되지 않아요.
                 </p>
+                <DocumentPicker
+                  projectId={id}
+                  selected={documentPaths}
+                  onChange={setDocumentPaths}
+                  disabled={generating}
+                />
                 <Button onClick={generate} disabled={generating} className="gap-2">
                   <Sparkles aria-hidden className="h-4 w-4" />
                   {generating ? "초안 만드는 중..." : "초안 만들기"}
@@ -351,6 +360,11 @@ export default function RepositoryTaskDraftPage({
                   <p>AI 결과 중 일부(없는 Issue 번호, 너무 긴 제목 등)는 자동으로 고쳐졌어요</p>
                 )}
               </div>
+
+              <DraftDocumentsSummary
+                documents={draft.documents}
+                skipped={draft.skippedDocuments}
+              />
 
               {total > 0 ? (
                 <DraftEditor
