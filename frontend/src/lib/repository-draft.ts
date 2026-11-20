@@ -116,10 +116,6 @@ export function draftTitleError(title: string): string | null {
   return null;
 }
 
-export function hasInvalidTitle(nodes: EditableDraftNode[]): boolean {
-  return nodes.some((node) => draftTitleError(node.title) !== null || hasInvalidTitle(node.children));
-}
-
 /** 저장 버튼 옆에 "n곳"으로 알릴 잘못된 제목 수 */
 export function countInvalidTitles(nodes: EditableDraftNode[]): number {
   return nodes.reduce(

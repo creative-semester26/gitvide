@@ -125,6 +125,8 @@ function IssueForm({
   } | null>(null);
   // 같은 이벤트 루프에서 두 번 눌러도 상태가 반영되기 전이라 막히지 않으므로 ref로 한 번 더 막는다.
   const inFlight = useRef(false);
+  // AI 호출 한도를 쓰므로 초안 만들기(레포 분해 화면)와 같게 ref로도 연타를 막는다.
+  const aiInFlight = useRef(false);
   const confirmShownAt = useRef(0);
   // 확인 단계에서는 확인 문구를 읽기 전에 Enter로 바로 만들지 않도록 "돌아가기"에 포커스를 둔다.
   const backButtonRef = useRef<HTMLButtonElement>(null);
@@ -153,7 +155,8 @@ function IssueForm({
   }, [taskId, draftAttempt]);
 
   async function fillWithAi() {
-    if (aiState === "loading") return;
+    if (aiState === "loading" || aiInFlight.current) return;
+    aiInFlight.current = true;
     const previous = { title, body, aiState };
     setAiState("loading");
     setAiNotice(null);
@@ -176,6 +179,8 @@ function IssueForm({
       setAiState(previous.aiState);
       const kept = previous.aiState === "done" ? "지금 초안을" : "기본 초안을";
       setAiNotice(`AI 초안을 만들지 못해 ${kept} 그대로 둘게요. ${describeApiError(err, "")}`.trim());
+    } finally {
+      aiInFlight.current = false;
     }
   }
 

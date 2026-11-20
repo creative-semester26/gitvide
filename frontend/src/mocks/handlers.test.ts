@@ -1039,6 +1039,21 @@ describe("repository-task-drafts (팀원 B 10주차, 협의 전 초안)", () => 
     expect(body.data).not.toHaveProperty("skippedDocuments");
   });
 
+  it("README를 고르면 서버처럼 DUPLICATE_README로 건너뛴다", async () => {
+    const { body } = await call<RepositoryTaskDraft>(
+      DRAFT,
+      json("POST", { documentPaths: ["README.md"] })
+    );
+    if (!body.success) throw new Error("실패 응답");
+    expect(body.data.skippedDocuments).toEqual([{ path: "README.md", reason: "DUPLICATE_README" }]);
+  });
+
+  it("본문이 JSON이 아니면 400 VALIDATION_ERROR", async () => {
+    const { status, body } = await call(DRAFT, { method: "POST", body: "{not json" });
+    expect(status).toBe(400);
+    expect(!body.success && body.errorCode).toBe("VALIDATION_ERROR");
+  });
+
   it("문서 4개는 400", async () => {
     const { status, body } = await call(
       DRAFT,

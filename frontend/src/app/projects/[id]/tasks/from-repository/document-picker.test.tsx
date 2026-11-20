@@ -40,10 +40,14 @@ describe("DocumentPicker", () => {
     render(<Harness />);
 
     expect(toggle()).toHaveAttribute("aria-expanded", "false");
+    // 접힌 동안에는 패널이 없으므로 없는 id를 가리키지 않는다.
+    expect(toggle()).not.toHaveAttribute("aria-controls");
     expect(listDocs).not.toHaveBeenCalled();
 
     await userEvent.click(toggle());
     expect(toggle()).toHaveAttribute("aria-expanded", "true");
+    const panelId = toggle().getAttribute("aria-controls");
+    expect(panelId && document.getElementById(panelId)).toBeTruthy();
     expect(await screen.findByRole("checkbox", { name: "docs/plan.md" })).toBeInTheDocument();
     expect(screen.getByText("1.5KB")).toBeInTheDocument();
 

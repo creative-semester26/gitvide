@@ -74,7 +74,7 @@ export function DocumentPicker({
           variant="ghost"
           onClick={toggleOpen}
           aria-expanded={open}
-          aria-controls={panelId}
+          aria-controls={open ? panelId : undefined}
           className="min-h-9 gap-1.5 px-2 text-sm font-medium"
         >
           <ChevronDown

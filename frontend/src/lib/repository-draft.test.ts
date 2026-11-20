@@ -6,7 +6,6 @@ import {
   countNodes,
   draftTitleError,
   focusTargetAfterRemove,
-  hasInvalidTitle,
   linkedIssueNumbers,
   removeNode,
   renameNode,
@@ -91,10 +90,9 @@ describe("repository-draft", () => {
     expect(draftTitleError(" ok ")).toBeNull();
   });
 
-  it("손자 Task 제목이 비어도 잘못된 제목으로 본다", () => {
+  it("손자 Task 제목이 비어도 잘못된 제목으로 센다", () => {
     const nodes = renameNode(toEditable(draft), "0.0", " ");
-    expect(hasInvalidTitle(nodes)).toBe(true);
-    expect(hasInvalidTitle(toEditable(draft))).toBe(false);
+    expect(countInvalidTitles(nodes)).toBe(1);
   });
 
   it("지운 뒤 포커스는 다음 형제 → 이전 형제 → 부모 순으로 옮긴다", () => {

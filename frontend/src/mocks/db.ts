@@ -321,10 +321,6 @@ function requireLinkedRepository(projectId: string): string {
   return fullName;
 }
 
-/**
- * 초안 저장 요청 검증. 서버처럼 고치지 않고 거부하며, DB를 건드리기 전에 모두 확인한다.
- * 위치는 `tasks[0].children[1].title`처럼 메시지에 넣는다.
- */
 /** 목업 프로젝트 4(docs-site)의 .md·.txt 문서 */
 const MOCK_DOCS_SITE_DOCUMENTS = [
   { path: "docs/plan.md", size: 1530 },
@@ -349,22 +345,32 @@ export function validateDocumentPaths(value: unknown): string[] {
   return unique;
 }
 
+/** 목업 README 경로. 서버는 README로 이미 읽은 파일을 DUPLICATE_README로 건너뛴다 */
+const MOCK_README_PATH = "README.md";
+
 function draftDocuments(projectId: string, repositoryFullName: string, paths: string[]) {
   const known = new Set(db.github.repositoryDocuments(projectId).files.map((f) => f.path));
+  const skipReason = (path: string) =>
+    path === MOCK_README_PATH ? "DUPLICATE_README" : known.has(path) ? null : "NOT_FOUND";
   return {
     documents: paths
-      .filter((path) => known.has(path))
+      .filter((path) => skipReason(path) === null)
       .map((path) => ({
         path,
         htmlUrl: `https://github.com/${repositoryFullName}/blob/main/${path}`,
         truncated: false,
       })),
-    skippedDocuments: paths
-      .filter((path) => !known.has(path))
-      .map((path) => ({ path, reason: "NOT_FOUND" })),
+    skippedDocuments: paths.flatMap((path) => {
+      const reason = skipReason(path);
+      return reason ? [{ path, reason }] : [];
+    }),
   };
 }
 
+/**
+ * 초안 저장 요청 검증. 서버처럼 고치지 않고 거부하며, DB를 건드리기 전에 모두 확인한다.
+ * 위치는 `tasks[0].children[1].title`처럼 메시지에 넣는다.
+ */
 function validateDraftTree(tasks: unknown): RepositoryTaskDraftNode[] {
   if (!Array.isArray(tasks) || tasks.length === 0) {
     throw new MockApiError("VALIDATION_ERROR", "tasks는 1개 이상이어야 합니다.");

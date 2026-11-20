@@ -338,12 +338,17 @@ export const handlers = [
     const projectId = params.id as string;
     // 본문은 없어도 된다(문서를 고르지 않은 요청). 배열 본문 등은 서버처럼 documentPaths 없음으로 본다.
     const text = await request.text();
-    const parsed: unknown = text ? JSON.parse(text) : null;
-    const documentPaths =
-      parsed && typeof parsed === "object" && !Array.isArray(parsed)
-        ? (parsed as { documentPaths?: unknown }).documentPaths
-        : undefined;
     return handle(() => {
+      let parsed: unknown = null;
+      try {
+        parsed = text ? JSON.parse(text) : null;
+      } catch {
+        throw new MockApiError("VALIDATION_ERROR", "요청 본문이 올바른 JSON이 아닙니다.");
+      }
+      const documentPaths =
+        parsed && typeof parsed === "object" && !Array.isArray(parsed)
+          ? (parsed as { documentPaths?: unknown }).documentPaths
+          : undefined;
       // 서버처럼 형식 검사가 권한 확인보다 먼저다.
       validateDocumentPaths(documentPaths);
       requireRole(projectId);

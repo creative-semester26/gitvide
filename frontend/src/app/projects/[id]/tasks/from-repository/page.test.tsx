@@ -469,6 +469,7 @@ describe("미룬 작은 문제 (2026-11-20)", () => {
     await screen.findByRole("alert");
 
     expect(screen.getByRole("button", { name: "다시 만들기" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Task 3개 저장" })).toBeDisabled();
   });
 
   it("초안 만들기를 연달아 눌러도 한 번만 부른다", async () => {
