@@ -257,7 +257,8 @@ export type SkippedDraftDocument = { path: string; reason: string };
 
 export type RepositoryTaskDraft = {
   repositoryFullName: string;
-  readme: { path: string; htmlUrl: string } | null;
+  /** htmlUrl은 GitHub가 주지 않으면 null(서버 계약) */
+  readme: { path: string; htmlUrl: string | null } | null;
   tasks: RepositoryTaskDraftNode[];
   issues: RepositoryDraftIssue[];
   source: {

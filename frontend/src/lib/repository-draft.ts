@@ -120,6 +120,15 @@ export function hasInvalidTitle(nodes: EditableDraftNode[]): boolean {
   return nodes.some((node) => draftTitleError(node.title) !== null || hasInvalidTitle(node.children));
 }
 
+/** 저장 버튼 옆에 "n곳"으로 알릴 잘못된 제목 수 */
+export function countInvalidTitles(nodes: EditableDraftNode[]): number {
+  return nodes.reduce(
+    (sum, node) =>
+      sum + (draftTitleError(node.title) !== null ? 1 : 0) + countInvalidTitles(node.children),
+    0
+  );
+}
+
 /**
  * key를 지운 뒤 키보드 포커스를 둘 노드(지우기 전 트리 기준). 다음 형제 → 이전 형제 → 부모 순이고,
  * 남는 노드가 없으면 null. 누르던 버튼이 사라져 포커스가 페이지 맨 위로 튀지 않게 한다(WCAG 2.4.3).

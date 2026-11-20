@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { RepositoryDraftIssue, RepositoryTaskDraftNode } from "@/lib/domains/github";
 import {
   countDescendants,
+  countInvalidTitles,
   countNodes,
   draftTitleError,
   focusTargetAfterRemove,
@@ -105,5 +106,11 @@ describe("repository-draft", () => {
     const onlyChild = removeNode(nodes, "0.1");
     expect(focusTargetAfterRemove(onlyChild, "0.0")).toBe("0");
     expect(focusTargetAfterRemove(removeNode(nodes, "1"), "0")).toBeNull();
+  });
+
+  it("잘못된 제목 수를 손자까지 센다", () => {
+    const nodes = renameNode(renameNode(toEditable(draft), "0.0", " "), "1", "");
+    expect(countInvalidTitles(nodes)).toBe(2);
+    expect(countInvalidTitles(toEditable(draft))).toBe(0);
   });
 });
