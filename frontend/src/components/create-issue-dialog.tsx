@@ -117,6 +117,12 @@ function IssueForm({
   // AI 초안(팀원 B 11회차, 11회차 C 연결). 기본 초안을 먼저 보여주고, 누를 때만 AI를 부른다(호출 한도).
   const [aiState, setAiState] = useState<"idle" | "loading" | "done">("idle");
   const [aiNotice, setAiNotice] = useState<string | null>(null);
+  // AI 초안이 덮어쓰기 전 내용. 사용자가 고친 글을 잃지 않게 한 번 되돌릴 수 있다. 다시 고치면 지운다.
+  const [beforeAi, setBeforeAi] = useState<{
+    title: string;
+    body: string;
+    aiState: "idle" | "done";
+  } | null>(null);
   // 같은 이벤트 루프에서 두 번 눌러도 상태가 반영되기 전이라 막히지 않으므로 ref로 한 번 더 막는다.
   const inFlight = useRef(false);
   const confirmShownAt = useRef(0);
@@ -147,13 +153,19 @@ function IssueForm({
   }, [taskId, draftAttempt]);
 
   async function fillWithAi() {
+    if (aiState === "loading") return;
+    const previous = { title, body, aiState };
     setAiState("loading");
     setAiNotice(null);
+    setBeforeAi(null);
     try {
       const draft = await githubApi.getIssueAiDraft(taskId);
       setTitle(draft.title);
       setBody(draft.body);
       setAiState("done");
+      if (previous.title !== draft.title || previous.body !== draft.body) {
+        setBeforeAi(previous);
+      }
       setAiNotice(
         draft.source.readmeIncluded
           ? "AI가 Task와 저장소 README를 읽고 쓴 초안이에요. 만들기 전에 내용을 확인해 주세요."
@@ -161,9 +173,19 @@ function IssueForm({
       );
     } catch (err) {
       // 실패하면 기본 초안을 그대로 둔다(docs/api/api-github.md "AI로 Issue 초안 만들기" 화면 흐름 1).
-      setAiState("idle");
-      setAiNotice(`AI 초안을 만들지 못해 기본 초안을 그대로 둘게요. ${describeApiError(err, "")}`.trim());
+      setAiState(previous.aiState);
+      const kept = previous.aiState === "done" ? "지금 초안을" : "기본 초안을";
+      setAiNotice(`AI 초안을 만들지 못해 ${kept} 그대로 둘게요. ${describeApiError(err, "")}`.trim());
     }
+  }
+
+  function undoAi() {
+    if (!beforeAi) return;
+    setTitle(beforeAi.title);
+    setBody(beforeAi.body);
+    setAiState(beforeAi.aiState);
+    setBeforeAi(null);
+    setAiNotice("AI 초안 전 내용으로 되돌렸어요.");
   }
 
   function retryDraft() {
@@ -176,6 +198,7 @@ function IssueForm({
   const canSubmit =
     draftState === "ready" &&
     !submitting &&
+    aiState !== "loading" &&
     title.trim().length > 0 &&
     title.length <= TITLE_MAX &&
     body.length <= BODY_MAX;
@@ -286,11 +309,20 @@ function IssueForm({
               {aiState === "loading" ? "AI가 쓰는 중..." : aiState === "done" ? "AI로 다시 쓰기" : "AI로 초안 쓰기"}
             </Button>
           </div>
-          {aiNotice && (
-            <p className="text-xs text-muted-foreground" role="status">
-              {aiNotice}
-            </p>
-          )}
+          <div role="status" className="flex flex-wrap items-center gap-x-2 gap-y-1 empty:hidden">
+            {aiNotice && <p className="text-xs text-muted-foreground">{aiNotice}</p>}
+            {beforeAi && (
+              <Button
+                type="button"
+                variant="link"
+                size="xs"
+                onClick={undoAi}
+                className="h-auto min-h-6 px-0 text-xs"
+              >
+                AI 초안 전으로 되돌리기
+              </Button>
+            )}
+          </div>
           <div className="space-y-2">
             <div className="flex items-baseline justify-between">
               <Label htmlFor="issue-title">제목</Label>
@@ -308,8 +340,11 @@ function IssueForm({
             <Input
               id="issue-title"
               value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              disabled={submitting}
+              onChange={(e) => {
+                setTitle(e.target.value);
+                setBeforeAi(null);
+              }}
+              disabled={submitting || aiState === "loading"}
               aria-invalid={
                 title.trim().length === 0 || title.length > TITLE_MAX
               }
@@ -345,8 +380,11 @@ function IssueForm({
             <Textarea
               id="issue-body"
               value={body}
-              onChange={(e) => setBody(e.target.value)}
-              disabled={submitting}
+              onChange={(e) => {
+                setBody(e.target.value);
+                setBeforeAi(null);
+              }}
+              disabled={submitting || aiState === "loading"}
               rows={12}
               // 기본 Textarea는 내용만큼 늘어난다(field-sizing-content). 긴 AI 초안이면 대화 상자가 화면 밖으로
               // 밀려 만들기 버튼이 안 보이므로 미리보기와 같은 높이에서 멈추고 안에서 스크롤한다.
