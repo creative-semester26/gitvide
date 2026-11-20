@@ -7,6 +7,7 @@ import type {
   LinkSuggestion,
   Repository,
   RepositoryConnection,
+  RepositoryDocumentList,
   RepositoryTaskDraft,
   RepositoryTaskDraftNode,
   TaskGithubLink,
@@ -151,8 +152,22 @@ export const githubApi = {
    * README와 열린 Issue를 AI가 읽어 초안을 준다. DB에 저장하지 않지만 AI 호출 횟수를 하나 쓴다
    * (AI Task 생성과 같은 한도). README도 열린 Issue도 없으면 400 VALIDATION_ERROR.
    */
-  createRepositoryTaskDraft(projectId: string) {
-    return apiPost<RepositoryTaskDraft>(`/api/projects/${projectId}/repository-task-drafts`);
+  createRepositoryTaskDraft(projectId: string, documentPaths: string[] = []) {
+    // 문서를 고르지 않으면 본문 없이 보낸다(서버는 문서 기능 이전과 완전히 같게 처리).
+    return apiPost<RepositoryTaskDraft>(
+      `/api/projects/${projectId}/repository-task-drafts`,
+      documentPaths.length > 0 ? { documentPaths } : undefined
+    );
+  },
+
+  /**
+   * 초안에 함께 넘길 수 있는 .md·.txt 문서 목록(팀원 B 11회차, 협의 전 초안). AI 호출 횟수를 쓰지 않지만
+   * GitHub를 부르므로 사용자가 문서 고르기를 펼칠 때만 부른다. 최대 200개, README 파일은 빠진다.
+   */
+  listRepositoryDocuments(projectId: string) {
+    return apiGet<RepositoryDocumentList>(
+      `/api/projects/${projectId}/repository-task-drafts/documents`
+    );
   },
 
   /**

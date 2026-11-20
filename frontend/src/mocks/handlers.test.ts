@@ -9,6 +9,7 @@ import type {
   GithubItem,
   Repository,
   RepositoryConnection,
+  RepositoryDocumentList,
   RepositoryTaskDraft,
   TaskGithubLink,
 } from "@/lib/domains/github";
@@ -1005,6 +1006,46 @@ describe("repository-task-drafts (팀원 B 10주차, 협의 전 초안)", () => 
     );
     expect(status).toBe(404);
     expect(!body.success && body.errorCode).toBe("NOT_FOUND");
+  });
+
+  it("문서 목록: 프로젝트 4는 docs-site 문서 4개를 얕은 경로순으로 준다", async () => {
+    const { status, body } = await call<RepositoryDocumentList>(`${DRAFT}/documents`);
+    expect(status).toBe(200);
+    if (!body.success) throw new Error("실패 응답");
+    expect(body.data.files.map((f) => f.path)).toEqual([
+      "CONTRIBUTING.md",
+      "docs/plan.md",
+      "notes/meeting.txt",
+      "docs/guide/setup.md",
+    ]);
+    expect(body.data.truncated).toBe(false);
+    expect(body.data.omittedFileCount).toBe(0);
+  });
+
+  it("문서를 고르면 읽은 문서와 건너뛴 문서를 함께 준다", async () => {
+    const { body } = await call<RepositoryTaskDraft>(
+      DRAFT,
+      json("POST", { documentPaths: ["docs/plan.md", "docs/missing.md"] })
+    );
+    if (!body.success) throw new Error("실패 응답");
+    expect(body.data.documents?.map((d) => d.path)).toEqual(["docs/plan.md"]);
+    expect(body.data.skippedDocuments).toEqual([{ path: "docs/missing.md", reason: "NOT_FOUND" }]);
+  });
+
+  it("문서를 고르지 않으면 documents 필드가 없다", async () => {
+    const { body } = await call<RepositoryTaskDraft>(DRAFT, { method: "POST" });
+    if (!body.success) throw new Error("실패 응답");
+    expect(body.data).not.toHaveProperty("documents");
+    expect(body.data).not.toHaveProperty("skippedDocuments");
+  });
+
+  it("문서 4개는 400", async () => {
+    const { status, body } = await call(
+      DRAFT,
+      json("POST", { documentPaths: ["a.md", "b.md", "c.md", "d.md"] })
+    );
+    expect(status).toBe(400);
+    expect(!body.success && body.message).toBe("분석에 추가할 문서는 최대 3개까지 고를 수 있습니다.");
   });
 
   it("고친 트리를 Task와 Issue 매핑으로 저장하고, 다시 보내면 409 TASK_TREE_NOT_EMPTY", async () => {

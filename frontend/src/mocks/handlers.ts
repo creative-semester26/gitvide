@@ -1,5 +1,5 @@
 import { http } from "msw";
-import { db, MockApiError } from "@/mocks/db";
+import { db, MockApiError, validateDocumentPaths } from "@/mocks/db";
 import { ok, fail } from "@/mocks/response";
 import { isDiscordWebhookUrl } from "@/lib/discord-webhook";
 import type { GithubItemState, GithubItemType } from "@/lib/domains/github";
@@ -326,11 +326,28 @@ export const handlers = [
 
   // --- 저장소 기반 Task Tree 초안 (팀원 B 10주차, 협의 전 초안 — docs/api/api-github.md) ---
   // 초안은 저장하지 않으므로 200. 프로젝트 멤버면 누구나.
-  http.post("*/api/projects/:id/repository-task-drafts", ({ params }) => {
+  http.get("*/api/projects/:id/repository-task-drafts/documents", ({ params }) => {
     const projectId = params.id as string;
     return handle(() => {
       requireRole(projectId);
-      return ok(db.github.repositoryTaskDraft(projectId));
+      return ok(db.github.repositoryDocuments(projectId));
+    });
+  }),
+
+  http.post("*/api/projects/:id/repository-task-drafts", async ({ params, request }) => {
+    const projectId = params.id as string;
+    // 본문은 없어도 된다(문서를 고르지 않은 요청). 배열 본문 등은 서버처럼 documentPaths 없음으로 본다.
+    const text = await request.text();
+    const parsed: unknown = text ? JSON.parse(text) : null;
+    const documentPaths =
+      parsed && typeof parsed === "object" && !Array.isArray(parsed)
+        ? (parsed as { documentPaths?: unknown }).documentPaths
+        : undefined;
+    return handle(() => {
+      // 서버처럼 형식 검사가 권한 확인보다 먼저다.
+      validateDocumentPaths(documentPaths);
+      requireRole(projectId);
+      return ok(db.github.repositoryTaskDraft(projectId, documentPaths));
     });
   }),
 

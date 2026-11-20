@@ -241,6 +241,20 @@ export type RepositoryDraftIssue = {
 };
 
 /** POST /projects/:projectId/repository-task-drafts 응답 (DB에 저장하지 않음) */
+/** 저장소 문서 목록(팀원 B 11회차, 협의 전 초안). 초안에 함께 넘길 .md·.txt 후보 */
+export type RepositoryDocument = { path: string; size: number };
+export type RepositoryDocumentList = {
+  files: RepositoryDocument[];
+  /** GitHub가 트리를 잘라 보냈으면 true. 목록에 없는 문서가 있을 수 있다 */
+  truncated: boolean;
+  /** 조건에 맞지만 200개를 넘어 뺀 문서 수 */
+  omittedFileCount: number;
+};
+/** 초안에 실제로 넣은 문서. truncated면 앞부분만 넣었다 */
+export type DraftDocument = { path: string; htmlUrl: string | null; truncated: boolean };
+/** 넣지 못한 문서. reason: NOT_FOUND·NOT_FILE·TOO_LARGE·NOT_TEXT·EMPTY·DUPLICATE_README 등 */
+export type SkippedDraftDocument = { path: string; reason: string };
+
 export type RepositoryTaskDraft = {
   repositoryFullName: string;
   readme: { path: string; htmlUrl: string } | null;
@@ -262,6 +276,9 @@ export type RepositoryTaskDraft = {
     depthLimitedCount: number;
     droppedTaskCount: number;
   };
+  /** documentPaths를 보냈을 때만 skippedDocuments와 함께 붙는다 */
+  documents?: DraftDocument[];
+  skippedDocuments?: SkippedDraftDocument[];
 };
 
 /** 저장 응답의 트리. 요청과 같은 모양에 생성된 Task id가 붙는다 */

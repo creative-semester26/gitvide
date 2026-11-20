@@ -14,6 +14,7 @@ import {
   mockDocsSiteIssues,
   mockIssues,
   mockRepositoryTaskDraftTree,
+  type RepositoryDocumentList,
   mockPulls,
   mockRepositories,
   mockTaskGithubLinks,
@@ -324,6 +325,46 @@ function requireLinkedRepository(projectId: string): string {
  * 초안 저장 요청 검증. 서버처럼 고치지 않고 거부하며, DB를 건드리기 전에 모두 확인한다.
  * 위치는 `tasks[0].children[1].title`처럼 메시지에 넣는다.
  */
+/** 목업 프로젝트 4(docs-site)의 .md·.txt 문서 */
+const MOCK_DOCS_SITE_DOCUMENTS = [
+  { path: "docs/plan.md", size: 1530 },
+  { path: "CONTRIBUTING.md", size: 2048 },
+  { path: "docs/guide/setup.md", size: 900 },
+  { path: "notes/meeting.txt", size: 400 },
+];
+
+/** 서버 draft-request.ts 검증의 축소판: 배열·문자열·중복 제거 후 3개 이하 */
+export function validateDocumentPaths(value: unknown): string[] {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value)) {
+    throw new MockApiError("VALIDATION_ERROR", "documentPaths는 문서 경로 문자열 배열이어야 합니다.");
+  }
+  if (value.some((item) => typeof item !== "string")) {
+    throw new MockApiError("VALIDATION_ERROR", "documentPaths에는 문서 경로 문자열만 넣을 수 있습니다.");
+  }
+  const unique = [...new Set(value as string[])];
+  if (unique.length > 3) {
+    throw new MockApiError("VALIDATION_ERROR", "분석에 추가할 문서는 최대 3개까지 고를 수 있습니다.");
+  }
+  return unique;
+}
+
+function draftDocuments(projectId: string, repositoryFullName: string, paths: string[]) {
+  const known = new Set(db.github.repositoryDocuments(projectId).files.map((f) => f.path));
+  return {
+    documents: paths
+      .filter((path) => known.has(path))
+      .map((path) => ({
+        path,
+        htmlUrl: `https://github.com/${repositoryFullName}/blob/main/${path}`,
+        truncated: false,
+      })),
+    skippedDocuments: paths
+      .filter((path) => !known.has(path))
+      .map((path) => ({ path, reason: "NOT_FOUND" })),
+  };
+}
+
 function validateDraftTree(tasks: unknown): RepositoryTaskDraftNode[] {
   if (!Array.isArray(tasks) || tasks.length === 0) {
     throw new MockApiError("VALIDATION_ERROR", "tasks는 1개 이상이어야 합니다.");
@@ -721,10 +762,23 @@ ${draft.body}`,
       return { issue: toServerItem(projectId, "issue", item), link };
     },
     /**
+     * 초안에 함께 넘길 수 있는 저장소 문서(팀원 B 11회차, 협의 전 초안). 얕은 경로부터, 같은 깊이는 경로순.
+     * 프로젝트 4만 문서가 있고, 그 밖의 연결 저장소는 빈 목록이다.
+     */
+    repositoryDocuments(projectId: string): RepositoryDocumentList {
+      requireLinkedRepository(projectId);
+      const files = projectId === "4" ? clone(MOCK_DOCS_SITE_DOCUMENTS) : [];
+      const depth = (path: string) => path.split("/").length;
+      files.sort((a, b) => depth(a.path) - depth(b.path) || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+      return { files, truncated: false, omittedFileCount: 0 };
+    },
+    /**
      * 저장소 기반 Task Tree 초안(팀원 B 10주차, 협의 전 초안). DB에 저장하지 않는다.
      * 프로젝트 4는 고정 초안, 그 밖의 프로젝트는 열린 Issue를 한 Task로 묶은 초안을 돌려준다.
+     * documentPaths(11회차)는 서버처럼 권한 확인보다 먼저 형식을 검사하고, 목록에 없는 문서는 NOT_FOUND로 건너뛴다.
      */
-    repositoryTaskDraft(projectId: string): RepositoryTaskDraft {
+    repositoryTaskDraft(projectId: string, documentPaths?: unknown): RepositoryTaskDraft {
+      const paths = validateDocumentPaths(documentPaths);
       const repositoryFullName = requireLinkedRepository(projectId);
       const open = db.github.listIssues(projectId).filter((issue) => issue.state === "OPEN");
       const tasks: RepositoryTaskDraftNode[] =
@@ -758,6 +812,7 @@ ${draft.body}`,
           depthLimitedCount: 0,
           droppedTaskCount: 0,
         },
+        ...(paths.length > 0 ? draftDocuments(projectId, repositoryFullName, paths) : {}),
       };
     },
     /** 초안 저장. 검증·사전 확인을 모두 마친 뒤에만 Task와 매핑을 만든다(서버의 한 트랜잭션과 같은 결과). */
