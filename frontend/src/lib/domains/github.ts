@@ -94,10 +94,10 @@ export type LinkSuggestion = {
   githubItemNumber: number;
   title: string;
   htmlUrl: string;
-  /** PR 작성자 GitHub 로그인 */
-  author: string;
-  /** GitHub author_association 그대로. OWNER·MEMBER·COLLABORATOR가 아니면 외부 기여자로 본다. */
-  authorAssociation: string;
+  /** PR 작성자 GitHub 로그인. 탈퇴한 계정이면 null(A 11회차 서버) */
+  author: string | null;
+  /** GitHub author_association 그대로, 알 수 없으면 null. OWNER·MEMBER·COLLABORATOR가 아니면 외부 기여자로 본다. */
+  authorAssociation: string | null;
   /** 포크 저장소에서 연 PR인지 */
   headRepoIsFork: boolean;
   branch: string;

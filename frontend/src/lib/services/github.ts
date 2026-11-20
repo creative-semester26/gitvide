@@ -186,21 +186,21 @@ export const githubApi = {
   },
 
   /**
-   * 매핑 자동 추천 목록. **제안 계약(서버 미구현)** — docs/handoff/2026-11-link-suggestions-proposal.md.
-   * 실제 서버에 API가 없으면 404이므로 화면은 카드를 숨긴다.
+   * 매핑 자동 추천 목록(D 제안 계약을 A가 11회차에 그대로 구현, docs/api/api-github.md "매핑 추천 조회·수락·무시").
+   * 추천은 동기화가 만든다. 이 API가 아직 배포되지 않은 서버(404)에서는 화면이 카드를 숨긴다.
    */
   listLinkSuggestions(projectId: string) {
     return apiGet<LinkSuggestion[]>(`/api/projects/${projectId}/link-suggestions`);
   },
 
-  /** 추천 수락: 매핑을 만든다. 그 사이 같은 PR이 매핑됐으면 409 LINK_ALREADY_EXISTS. (제안 계약) */
+  /** 추천 수락: 매핑을 만든다. 그 사이 같은 PR이 매핑됐으면 409 LINK_ALREADY_EXISTS. */
   acceptLinkSuggestion(projectId: string, suggestionId: string) {
     return apiPost<TaskGithubLink>(
       `/api/projects/${projectId}/link-suggestions/${suggestionId}/accept`
     );
   },
 
-  /** 추천 무시: 같은 PR·Task 조합은 다시 추천하지 않는다. (제안 계약) */
+  /** 추천 무시: 같은 PR은 이후 동기화가 다시 추천하지 않는다. */
   dismissLinkSuggestion(projectId: string, suggestionId: string) {
     return apiPost<null>(`/api/projects/${projectId}/link-suggestions/${suggestionId}/dismiss`);
   },

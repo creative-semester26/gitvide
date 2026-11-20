@@ -16,8 +16,15 @@ const REASON_LABEL: Record<LinkSuggestion["reason"], string> = {
   BRANCH: "브랜치 이름",
 };
 
+/** 탈퇴한 계정 등 작성자를 알 수 없는 PR */
+const UNKNOWN_AUTHOR = "알 수 없는 작성자";
+
 function isOutsider(s: LinkSuggestion) {
-  return s.headRepoIsFork || !TRUSTED_AUTHOR_ASSOCIATIONS.includes(s.authorAssociation);
+  return (
+    s.headRepoIsFork ||
+    s.authorAssociation === null ||
+    !TRUSTED_AUTHOR_ASSOCIATIONS.includes(s.authorAssociation)
+  );
 }
 
 /**
@@ -119,7 +126,7 @@ export function LinkSuggestionsCard({
                     {outsider && (
                       <Badge
                         variant="outline"
-                        title={`${s.author}${s.headRepoIsFork ? " · 포크 저장소" : ""} — 팀 밖에서 연 PR이에요. 내용을 확인한 뒤 연결하세요.`}
+                        title={`${s.author ?? UNKNOWN_AUTHOR}${s.headRepoIsFork ? " · 포크 저장소" : ""} — 팀 밖에서 연 PR이에요. 내용을 확인한 뒤 연결하세요.`}
                         className="gap-1 border-warning/50 text-warning"
                       >
                         <AlertTriangle aria-hidden className="h-3 w-3" />
@@ -137,7 +144,7 @@ export function LinkSuggestionsCard({
                     <ExternalLink aria-hidden className="h-3 w-3 shrink-0 text-muted-foreground" />
                   </a>
                   <p className="truncate text-xs text-muted-foreground">
-                    {s.author} → <span className="text-foreground">{s.taskTitle}</span>
+                    {s.author ?? UNKNOWN_AUTHOR} → <span className="text-foreground">{s.taskTitle}</span>
                   </p>
                 </div>
                 <div className="flex shrink-0 gap-2">
