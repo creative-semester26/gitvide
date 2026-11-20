@@ -1,5 +1,5 @@
 import { http } from "msw";
-import { db, MockApiError } from "@/mocks/db";
+import { db, MockApiError, validateDocumentPaths } from "@/mocks/db";
 import { ok, fail } from "@/mocks/response";
 import { isDiscordWebhookUrl } from "@/lib/discord-webhook";
 import type { GithubItemState, GithubItemType } from "@/lib/domains/github";
@@ -25,6 +25,8 @@ function isCalendarDate(value: string): boolean {
 
 /** 서버(팀원 B)와 같은 저장소 이름 형식 검사: owner/repository, 앞뒤 공백 제거. */
 const REPOSITORY_FULL_NAME = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+/** 동기화 중인 프로젝트. 서버의 동시 동기화 차단(SYNC_IN_PROGRESS)을 흉내 낸다. */
+const syncingProjects = new Set<string>();
 
 /**
  * Issue/PR 목록의 state 쿼리 검사. 서버처럼 응답과 같은 대문자만 받고, 빈 값·중복 지정·
@@ -220,6 +222,15 @@ export const handlers = [
     return ok(db.projects.progress(projectId));
   }),
 
+  // 정체 Task (11회차 팀원 C, docs/api/api-github.md "정체 Task"). 판정은 Discord 요약과 같은 서버 함수다.
+  http.get("*/api/projects/:id/stalled-tasks", ({ params }) => {
+    const projectId = params.id as string;
+    return handle(() => {
+      requireRole(projectId);
+      return ok(db.projects.stalledTasks(projectId));
+    });
+  }),
+
   // --- Tasks (팀원 A docs/api/api-tasks.md, 5주차) ---
   // 규칙(전이 표·하위 완료·깊이·순환·상위 자동 반영)은 db.tasks가 서버와 같게 검사한다.
   http.get("*/api/projects/:id/tasks", ({ params }) => {
@@ -315,11 +326,33 @@ export const handlers = [
 
   // --- 저장소 기반 Task Tree 초안 (팀원 B 10주차, 협의 전 초안 — docs/api/api-github.md) ---
   // 초안은 저장하지 않으므로 200. 프로젝트 멤버면 누구나.
-  http.post("*/api/projects/:id/repository-task-drafts", ({ params }) => {
+  http.get("*/api/projects/:id/repository-task-drafts/documents", ({ params }) => {
     const projectId = params.id as string;
     return handle(() => {
       requireRole(projectId);
-      return ok(db.github.repositoryTaskDraft(projectId));
+      return ok(db.github.repositoryDocuments(projectId));
+    });
+  }),
+
+  http.post("*/api/projects/:id/repository-task-drafts", async ({ params, request }) => {
+    const projectId = params.id as string;
+    // 본문은 없어도 된다(문서를 고르지 않은 요청). 배열 본문 등은 서버처럼 documentPaths 없음으로 본다.
+    const text = await request.text();
+    return handle(() => {
+      let parsed: unknown = null;
+      try {
+        parsed = text ? JSON.parse(text) : null;
+      } catch {
+        throw new MockApiError("VALIDATION_ERROR", "요청 본문이 올바른 JSON이 아닙니다.");
+      }
+      const documentPaths =
+        parsed && typeof parsed === "object" && !Array.isArray(parsed)
+          ? (parsed as { documentPaths?: unknown }).documentPaths
+          : undefined;
+      // 서버처럼 형식 검사가 권한 확인보다 먼저다.
+      validateDocumentPaths(documentPaths);
+      requireRole(projectId);
+      return ok(db.github.repositoryTaskDraft(projectId, documentPaths));
     });
   }),
 
@@ -402,16 +435,24 @@ export const handlers = [
     });
   }),
 
-  // [서버 미구현, 팀원 B 9주차] 동기화 실행 — 3주차 명세 기준 목업
+  // 동기화 실행(팀원 A 9회차). 같은 프로젝트가 이미 동기화 중이면 서버처럼 409 SYNC_IN_PROGRESS.
   http.post("*/api/projects/:id/syncs", async ({ params }) => {
     const projectId = params.id as string;
     if (!db.projects.get(projectId)?.repositoryFullName) {
       return fail("NOT_FOUND", "프로젝트에 연결된 GitHub 저장소가 없습니다.", 404);
     }
-    // 실제 동기화는 GitHub 호출이 있어 즉시 끝나지 않는다. 버튼의 진행 중 상태를
-    // 확인할 수 있도록 지연을 준다.
-    await new Promise((resolve) => setTimeout(resolve, 600));
-    return ok(db.github.sync(projectId), "GitHub 활동을 최신 상태로 동기화했어요");
+    if (syncingProjects.has(projectId)) {
+      return fail("SYNC_IN_PROGRESS", "이미 동기화가 진행 중입니다.", 409);
+    }
+    syncingProjects.add(projectId);
+    try {
+      // 실제 동기화는 GitHub 호출이 있어 즉시 끝나지 않는다. 버튼의 진행 중 상태를
+      // 확인할 수 있도록 지연을 준다.
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      return ok(db.github.sync(projectId), "GitHub 활동을 최신 상태로 동기화했어요");
+    } finally {
+      syncingProjects.delete(projectId);
+    }
   }),
 
   // Task-Issue/PR 매핑 (팀원 B 8주차 구현, docs/api/api-github.md)
@@ -463,6 +504,17 @@ export const handlers = [
     return handle(() => {
       requireRole(projectId);
       return ok(db.github.issueDraft(projectId, taskId));
+    });
+  }),
+
+  // AI Issue 초안(팀원 B 11회차). 저장소가 연결돼 있어야 한다(README를 읽으므로).
+  http.post("*/api/tasks/:taskId/github-issues/ai-draft", ({ params }) => {
+    const taskId = params.taskId as string;
+    const projectId = db.tasks.findProjectByTask(taskId);
+    if (!projectId) return fail("TASK_NOT_FOUND", "Task를 찾을 수 없어요", 404);
+    return handle(() => {
+      requireLinkedRepository(requireRole(projectId));
+      return ok(db.github.issueAiDraft(projectId, taskId));
     });
   }),
 

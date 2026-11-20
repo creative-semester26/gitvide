@@ -17,7 +17,7 @@ import {
   countDescendants,
   countNodes,
   focusTargetAfterRemove,
-  hasInvalidTitle,
+  countInvalidTitles,
   removeNode,
   renameNode,
   toEditable,
@@ -30,6 +30,7 @@ import { githubApi } from "@/lib/services/github";
 import { projectApi } from "@/lib/services/project";
 import { cn } from "@/lib/utils";
 import { ConfirmDialog } from "./confirm-dialog";
+import { DocumentPicker, DraftDocumentsSummary } from "./document-picker";
 import { DraftEditor, draftTitleInputId, UnlinkedIssues } from "./draft-editor";
 
 /**
@@ -68,6 +69,7 @@ function describeDraftError(err: unknown) {
 }
 
 const EMPTY_TREE_ID = "draft-empty-tree";
+const SAVE_BLOCKED_ID = "draft-save-blocked";
 
 /** 포커스를 둘 제목칸. 남은 Task가 없으면 빈 트리 안내로 */
 function titleElement(key: string | null): HTMLElement | null {
@@ -118,12 +120,18 @@ export default function RepositoryTaskDraftPage({
   const [draft, setDraft] = useState<RepositoryTaskDraft | null>(null);
   const [nodes, setNodes] = useState<EditableDraftNode[]>([]);
   const [generating, setGenerating] = useState(false);
+  // 같은 이벤트 루프의 연타는 state가 반영되기 전이라 막히지 않으므로 ref로 한 번 더 막는다(AI 호출 한도).
+  const generateInFlight = useRef(false);
   const [draftError, setDraftError] = useState<string | null>(null);
+  // 초안에 함께 읽을 문서(B 11회차). 다시 만들기도 같은 선택을 쓴다.
+  const [documentPaths, setDocumentPaths] = useState<string[]>([]);
 
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<SaveError | null>(null);
   const saveInFlight = useRef(false);
+  // 대화 상자 내용은 닫혀도 남겨, 닫히는 애니메이션 동안 다른 종류 문구로 깜빡이지 않게 한다.
   const [confirm, setConfirm] = useState<Confirm | null>(null);
+  const [confirmOpen, setConfirmOpen] = useState(false);
   // 지우기·Issue 빼기로 누르던 버튼이 사라지면 포커스를 옮길 제목칸과 화면 낭독기 알림
   const [focusRequest, setFocusRequest] = useState<{ key: string | null; seq: number } | null>(null);
   const [announcement, setAnnouncement] = useState("");
@@ -174,10 +182,12 @@ export default function RepositoryTaskDraftPage({
   }
 
   async function generate() {
+    if (generateInFlight.current) return;
+    generateInFlight.current = true;
     setGenerating(true);
     setDraftError(null);
     try {
-      const next = await githubApi.createRepositoryTaskDraft(id);
+      const next = await githubApi.createRepositoryTaskDraft(id, documentPaths);
       setDraft(next);
       setNodes(toEditable(next.tasks));
       setSaveError(null);
@@ -185,6 +195,7 @@ export default function RepositoryTaskDraftPage({
       // 다시 만들기가 실패하면 고치던 초안은 그대로 둔다.
       setDraftError(describeDraftError(err));
     } finally {
+      generateInFlight.current = false;
       setGenerating(false);
     }
   }
@@ -238,7 +249,7 @@ export default function RepositoryTaskDraftPage({
       setFocusRequest((prev) => ({ key: target, seq: (prev?.seq ?? 0) + 1 }));
       return;
     }
-    setConfirm({ kind: "remove", node, descendants });
+    openConfirm({ kind: "remove", node, descendants });
   }
 
   function unlinkAndFocus(key: string, issueNumber: number) {
@@ -247,20 +258,26 @@ export default function RepositoryTaskDraftPage({
     setFocusRequest((prev) => ({ key, seq: (prev?.seq ?? 0) + 1 }));
   }
 
+  function openConfirm(next: Confirm) {
+    setConfirm(next);
+    setConfirmOpen(true);
+  }
+
   function confirmAction() {
-    if (!confirm) return;
+    if (!confirm || !confirmOpen) return;
     if (confirm.kind === "remove") {
       // 대화 상자를 연 버튼이 사라지므로, 닫힌 뒤 포커스는 finalFocus로 이웃 제목칸에 둔다.
       pendingFocusKey.current = removeAndAnnounce(confirm.node);
     } else {
       void generate();
     }
-    setConfirm(null);
+    setConfirmOpen(false);
   }
 
   const busy = generating || saving;
   const total = countNodes(nodes);
-  const invalid = hasInvalidTitle(nodes);
+  const invalidCount = countInvalidTitles(nodes);
+  const invalid = invalidCount > 0;
   const canSave = !!draft && total > 0 && !invalid && !busy && !saveError?.blocked;
 
   return (
@@ -316,6 +333,12 @@ export default function RepositoryTaskDraftPage({
                   README와 열린 Issue를 읽어 AI가 Task Tree 초안을 만들어요. AI 호출 1회를 써요.
                   초안은 저장하기 전까지 프로젝트에 반영되지 않아요.
                 </p>
+                <DocumentPicker
+                  projectId={id}
+                  selected={documentPaths}
+                  onChange={setDocumentPaths}
+                  disabled={generating}
+                />
                 <Button onClick={generate} disabled={generating} className="gap-2">
                   <Sparkles aria-hidden className="h-4 w-4" />
                   {generating ? "초안 만드는 중..." : "초안 만들기"}
@@ -351,6 +374,11 @@ export default function RepositoryTaskDraftPage({
                   <p>AI 결과 중 일부(없는 Issue 번호, 너무 긴 제목 등)는 자동으로 고쳐졌어요</p>
                 )}
               </div>
+
+              <DraftDocumentsSummary
+                documents={draft.documents}
+                skipped={draft.skippedDocuments}
+              />
 
               {total > 0 ? (
                 <DraftEditor
@@ -392,15 +420,28 @@ export default function RepositoryTaskDraftPage({
               )}
 
               <div className="flex flex-col-reverse gap-2 border-t border-border pt-4 sm:flex-row sm:justify-end">
+                {invalid && (
+                  <p
+                    id={SAVE_BLOCKED_ID}
+                    className="self-center text-sm text-destructive sm:mr-auto"
+                  >
+                    제목을 고쳐야 저장할 수 있어요 ({invalidCount}곳)
+                  </p>
+                )}
                 <Button
                   variant="outline"
-                  onClick={() => setConfirm({ kind: "regenerate" })}
-                  disabled={busy}
+                  onClick={() => openConfirm({ kind: "regenerate" })}
+                  // 409로 막힌 뒤 다시 만들어도 저장할 수 없으므로 AI 호출을 쓰지 않게 막는다.
+                  disabled={busy || !!saveError?.blocked}
                   className="border-border"
                 >
                   다시 만들기
                 </Button>
-                <Button onClick={save} disabled={!canSave}>
+                <Button
+                  onClick={save}
+                  disabled={!canSave}
+                  aria-describedby={invalid ? SAVE_BLOCKED_ID : undefined}
+                >
                   {saving ? "저장하는 중..." : `Task ${total}개 저장`}
                 </Button>
               </div>
@@ -410,7 +451,7 @@ export default function RepositoryTaskDraftPage({
       )}
 
       <ConfirmDialog
-        open={confirm !== null}
+        open={confirmOpen}
         title={
           confirm?.kind === "remove"
             ? `"${confirm.node.title.trim() || "제목 없는 Task"}"을(를) 지울까요?`
@@ -424,7 +465,7 @@ export default function RepositoryTaskDraftPage({
         confirmLabel={confirm?.kind === "remove" ? "지우기" : "다시 만들기"}
         destructive={confirm?.kind === "remove"}
         onConfirm={confirmAction}
-        onCancel={() => setConfirm(null)}
+        onCancel={() => setConfirmOpen(false)}
         finalFocus={() => {
           const key = pendingFocusKey.current;
           if (key === undefined) return true;

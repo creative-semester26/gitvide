@@ -27,6 +27,8 @@ export interface GithubPullResponse {
   user?: { login?: string | null } | null;
   /** 작성자와 저장소의 관계(OWNER·MEMBER·COLLABORATOR·CONTRIBUTOR·NONE 등). 외부 기여자 구분에 쓴다 (11회차) */
   author_association?: string | null;
+  /** ISO 8601. 커밋 push·리뷰·댓글·병합 등 GitHub 쪽 활동이 있으면 바뀐다. 정체 판정용으로 동기화가 저장한다(11회차 B) */
+  updated_at?: string | null;
 }
 
 export interface GithubPullDto {

@@ -9,6 +9,7 @@ import type {
   GithubItem,
   Repository,
   RepositoryConnection,
+  RepositoryDocumentList,
   RepositoryTaskDraft,
   TaskGithubLink,
 } from "@/lib/domains/github";
@@ -302,7 +303,7 @@ describe("Task-Issue/PR 매핑 (팀원 B 8주차 구현)", () => {
   });
 });
 
-describe("동기화 (서버 미구현, 팀원 B 9주차 — 3주차 명세 기준 목업)", () => {
+describe("동기화 (팀원 A 9회차 계약)", () => {
   it("동기화 시각과 갱신 건수를 돌려준다", async () => {
     const { body } = await call<{ syncedAt: string; updatedTaskCount: number }>(
       "/api/projects/1/syncs",
@@ -334,6 +335,24 @@ describe("동기화 (서버 미구현, 팀원 B 9주차 — 3주차 명세 기�
 
     const tasks = await listTasks("1");
     expect(tasks.find((t) => t.id === "t3-2")?.status).toBe("DONE");
+  });
+
+  it("동기화 시각을 프로젝트의 lastSyncedAt에도 남긴다", async () => {
+    const { body } = await call<{ syncedAt: string }>("/api/projects/1/syncs", { method: "POST" });
+    if (!body.success) throw new Error("실패 응답");
+    const project = await call<Project>("/api/projects/1");
+    if (!project.body.success) throw new Error("실패 응답");
+    expect(project.body.data.lastSyncedAt).toBe(body.data.syncedAt);
+  });
+
+  it("같은 프로젝트를 동시에 동기화하면 뒤 요청은 409 SYNC_IN_PROGRESS", async () => {
+    const [first, second] = await Promise.all([
+      call("/api/projects/1/syncs", { method: "POST" }),
+      call("/api/projects/1/syncs", { method: "POST" }),
+    ]);
+    expect(first.status).toBe(200);
+    expect(second.status).toBe(409);
+    expect(second.body.success === false && second.body.errorCode).toBe("SYNC_IN_PROGRESS");
   });
 
   it("Repository 미연결이면 404 NOT_FOUND", async () => {
@@ -733,6 +752,18 @@ describe("Task에서 GitHub Issue 만들기 (팀원 A 10회차 계약)", () => {
     return { parent, children };
   }
 
+  it("AI 초안(팀원 B 11회차)도 본문 마지막 줄에 Task id를 담고, 출처 정보를 준다", async () => {
+    const { parent } = await parentWithChildren();
+    const { status, body } = await call<Draft & { source: { readmeIncluded: boolean } }>(
+      `/api/tasks/${parent.id}/github-issues/ai-draft`,
+      { method: "POST" }
+    );
+    expect(status).toBe(200);
+    if (!body.success) throw new Error("실패 응답");
+    expect(body.data.body.trimEnd().endsWith(`Task: ${parent.id}`)).toBe(true);
+    expect(typeof body.data.source.readmeIncluded).toBe("boolean");
+  });
+
   it("초안은 Task 제목을 제목으로, 본문 마지막 줄에 Task id를 담는다", async () => {
     const { parent, children } = await parentWithChildren();
     const { status, body } = await call<Draft>(`/api/tasks/${parent.id}/github-issues/draft`);
@@ -809,6 +840,37 @@ describe("Task에서 GitHub Issue 만들기 (팀원 A 10회차 계약)", () => {
     expect(status).toBe(404);
     if (body.success) throw new Error("성공하면 안 됨");
     expect(body.errorCode).toBe("NOT_FOUND");
+  });
+});
+
+describe("정체 Task (11회차 팀원 C 계약)", () => {
+  type Stalled = {
+    stalledAfterDays: number;
+    tasks: Array<{ id: string; title: string; reason: string; idleDays: number }>;
+  };
+
+  it("진행 중 리프 Task만, 연결이 없으면 NO_LINK로 오래 멈춘 순서로 준다", async () => {
+    const { status, body } = await call<Stalled>("/api/projects/1/stalled-tasks");
+    expect(status).toBe(200);
+    if (!body.success) throw new Error("실패 응답");
+    expect(body.data.stalledAfterDays).toBe(3);
+
+    const tasks = await listTasks("1");
+    const parentIds = new Set(tasks.map((t) => t.parentId));
+    for (const stalled of body.data.tasks) {
+      const task = tasks.find((t) => t.id === stalled.id)!;
+      expect(task.status).toBe("IN_PROGRESS");
+      expect(parentIds.has(task.id)).toBe(false);
+      expect(["NO_LINK", "NO_RECENT_UPDATE"]).toContain(stalled.reason);
+    }
+    const days = body.data.tasks.map((t) => t.idleDays);
+    expect(days).toEqual([...days].sort((a, b) => b - a));
+  });
+
+  it("Task가 없는 프로젝트는 빈 목록", async () => {
+    const { body } = await call<Stalled>("/api/projects/4/stalled-tasks");
+    if (!body.success) throw new Error("실패 응답");
+    expect(body.data.tasks).toEqual([]);
   });
 });
 
@@ -944,6 +1006,61 @@ describe("repository-task-drafts (팀원 B 10주차, 협의 전 초안)", () => 
     );
     expect(status).toBe(404);
     expect(!body.success && body.errorCode).toBe("NOT_FOUND");
+  });
+
+  it("문서 목록: 프로젝트 4는 docs-site 문서 4개를 얕은 경로순으로 준다", async () => {
+    const { status, body } = await call<RepositoryDocumentList>(`${DRAFT}/documents`);
+    expect(status).toBe(200);
+    if (!body.success) throw new Error("실패 응답");
+    expect(body.data.files.map((f) => f.path)).toEqual([
+      "CONTRIBUTING.md",
+      "docs/plan.md",
+      "notes/meeting.txt",
+      "docs/guide/setup.md",
+    ]);
+    expect(body.data.truncated).toBe(false);
+    expect(body.data.omittedFileCount).toBe(0);
+  });
+
+  it("문서를 고르면 읽은 문서와 건너뛴 문서를 함께 준다", async () => {
+    const { body } = await call<RepositoryTaskDraft>(
+      DRAFT,
+      json("POST", { documentPaths: ["docs/plan.md", "docs/missing.md"] })
+    );
+    if (!body.success) throw new Error("실패 응답");
+    expect(body.data.documents?.map((d) => d.path)).toEqual(["docs/plan.md"]);
+    expect(body.data.skippedDocuments).toEqual([{ path: "docs/missing.md", reason: "NOT_FOUND" }]);
+  });
+
+  it("문서를 고르지 않으면 documents 필드가 없다", async () => {
+    const { body } = await call<RepositoryTaskDraft>(DRAFT, { method: "POST" });
+    if (!body.success) throw new Error("실패 응답");
+    expect(body.data).not.toHaveProperty("documents");
+    expect(body.data).not.toHaveProperty("skippedDocuments");
+  });
+
+  it("README를 고르면 서버처럼 DUPLICATE_README로 건너뛴다", async () => {
+    const { body } = await call<RepositoryTaskDraft>(
+      DRAFT,
+      json("POST", { documentPaths: ["README.md"] })
+    );
+    if (!body.success) throw new Error("실패 응답");
+    expect(body.data.skippedDocuments).toEqual([{ path: "README.md", reason: "DUPLICATE_README" }]);
+  });
+
+  it("본문이 JSON이 아니면 400 VALIDATION_ERROR", async () => {
+    const { status, body } = await call(DRAFT, { method: "POST", body: "{not json" });
+    expect(status).toBe(400);
+    expect(!body.success && body.errorCode).toBe("VALIDATION_ERROR");
+  });
+
+  it("문서 4개는 400", async () => {
+    const { status, body } = await call(
+      DRAFT,
+      json("POST", { documentPaths: ["a.md", "b.md", "c.md", "d.md"] })
+    );
+    expect(status).toBe(400);
+    expect(!body.success && body.message).toBe("분석에 추가할 문서는 최대 3개까지 고를 수 있습니다.");
   });
 
   it("고친 트리를 Task와 Issue 매핑으로 저장하고, 다시 보내면 409 TASK_TREE_NOT_EMPTY", async () => {

@@ -200,3 +200,126 @@ describe("CreateIssueDialog 확인 단계 연타 방지(최종 리뷰)", () => {
     await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
   });
 });
+
+describe("CreateIssueDialog — AI 초안(팀원 B 11회차, 11회차 C 연결)", () => {
+  it("열 때는 AI를 부르지 않고, 누르면 AI 초안으로 제목·본문을 바꾼다", async () => {
+    vi.spyOn(githubApi, "getIssueDraft").mockResolvedValue(draft);
+    const aiDraft = vi.spyOn(githubApi, "getIssueAiDraft").mockResolvedValue({
+      title: "JWT Access 토큰 재발급 구현",
+      body: "## 개요\n\n만료 토큰 재발급\n\n---\nTask: task-1",
+      source: { readmeIncluded: true, readmeTruncated: false },
+    });
+    renderDialog();
+
+    await screen.findByLabelText("제목");
+    expect(aiDraft).not.toHaveBeenCalled();
+
+    await userEvent.click(screen.getByRole("button", { name: "AI로 초안 쓰기" }));
+    await waitFor(() =>
+      expect(screen.getByLabelText("제목")).toHaveValue("JWT Access 토큰 재발급 구현")
+    );
+    expect(screen.getByText(/README를 읽고 쓴 초안/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "AI로 다시 쓰기" })).toBeEnabled();
+  });
+
+  it("AI 초안이 실패하면 기본 초안을 그대로 두고 이유를 알린다", async () => {
+    vi.spyOn(githubApi, "getIssueDraft").mockResolvedValue(draft);
+    vi.spyOn(githubApi, "getIssueAiDraft").mockRejectedValue(
+      new ApiError("한도 초과", { status: 429, code: "AI_RATE_LIMIT_EXCEEDED" })
+    );
+    renderDialog();
+
+    await screen.findByLabelText("제목");
+    await userEvent.click(screen.getByRole("button", { name: "AI로 초안 쓰기" }));
+
+    expect(await screen.findByText(/기본 초안을 그대로 둘게요/)).toBeInTheDocument();
+    expect(screen.getByLabelText("제목")).toHaveValue(draft.title);
+  });
+});
+
+describe("CreateIssueDialog — AI 초안 점검(11회차 D)", () => {
+  const ai = {
+    title: "AI 제목",
+    body: "## 개요\n\nAI 본문\n\n---\nTask: task-1",
+    source: { readmeIncluded: true, readmeTruncated: false },
+  };
+
+  it("고친 내용을 AI 초안으로 바꾸면 되돌리기로 고친 내용을 돌려받는다", async () => {
+    vi.spyOn(githubApi, "getIssueDraft").mockResolvedValue(draft);
+    vi.spyOn(githubApi, "getIssueAiDraft").mockResolvedValue(ai);
+    renderDialog();
+
+    const title = await screen.findByLabelText("제목");
+    await userEvent.clear(title);
+    await userEvent.type(title, "내가 고친 제목");
+    await userEvent.click(screen.getByRole("button", { name: "AI로 초안 쓰기" }));
+    await waitFor(() => expect(screen.getByLabelText("제목")).toHaveValue("AI 제목"));
+
+    await userEvent.click(screen.getByRole("button", { name: "AI 초안 전으로 되돌리기" }));
+    expect(screen.getByLabelText("제목")).toHaveValue("내가 고친 제목");
+    expect(screen.getByLabelText("본문")).toHaveValue(draft.body);
+    expect(screen.queryByRole("button", { name: "AI 초안 전으로 되돌리기" })).not.toBeInTheDocument();
+  });
+
+  it("다시 쓰기가 실패해도 고친 내용으로 되돌릴 기회는 남는다", async () => {
+    vi.spyOn(githubApi, "getIssueDraft").mockResolvedValue(draft);
+    vi.spyOn(githubApi, "getIssueAiDraft")
+      .mockResolvedValueOnce(ai)
+      .mockRejectedValueOnce(new ApiError("한도 초과", { status: 429, code: "AI_RATE_LIMIT_EXCEEDED" }));
+    renderDialog();
+
+    const title = await screen.findByLabelText("제목");
+    await userEvent.clear(title);
+    await userEvent.type(title, "내가 고친 제목");
+    await userEvent.click(screen.getByRole("button", { name: "AI로 초안 쓰기" }));
+    await userEvent.click(await screen.findByRole("button", { name: "AI로 다시 쓰기" }));
+    await screen.findByText(/지금 초안을 그대로 둘게요/);
+
+    await userEvent.click(screen.getByRole("button", { name: "AI 초안 전으로 되돌리기" }));
+    expect(screen.getByLabelText("제목")).toHaveValue("내가 고친 제목");
+  });
+
+  it("AI가 쓰는 동안 제목·본문 입력과 만들기를 막는다", async () => {
+    vi.spyOn(githubApi, "getIssueDraft").mockResolvedValue(draft);
+    vi.spyOn(githubApi, "getIssueAiDraft").mockReturnValue(new Promise(() => {}));
+    renderDialog();
+
+    await screen.findByLabelText("제목");
+    await userEvent.click(screen.getByRole("button", { name: "AI로 초안 쓰기" }));
+
+    expect(screen.getByLabelText("제목")).toBeDisabled();
+    expect(screen.getByLabelText("본문")).toBeDisabled();
+    expect(screen.getByRole("button", { name: "GitHub에 Issue 만들기" })).toBeDisabled();
+  });
+
+  it("다시 쓰기가 실패하면 지금 AI 초안을 그대로 둔다고 알린다", async () => {
+    vi.spyOn(githubApi, "getIssueDraft").mockResolvedValue(draft);
+    vi.spyOn(githubApi, "getIssueAiDraft")
+      .mockResolvedValueOnce(ai)
+      .mockRejectedValueOnce(new ApiError("실패", { status: 500, code: "INTERNAL_SERVER_ERROR" }));
+    renderDialog();
+
+    await screen.findByLabelText("제목");
+    await userEvent.click(screen.getByRole("button", { name: "AI로 초안 쓰기" }));
+    await userEvent.click(await screen.findByRole("button", { name: "AI로 다시 쓰기" }));
+
+    expect(await screen.findByText(/지금 초안을 그대로 둘게요/)).toBeInTheDocument();
+    expect(screen.queryByText(/기본 초안을 그대로 둘게요/)).not.toBeInTheDocument();
+    expect(screen.getByLabelText("제목")).toHaveValue("AI 제목");
+    expect(screen.getByRole("button", { name: "AI로 다시 쓰기" })).toBeEnabled();
+  });
+
+  it("AI 버튼을 연달아 눌러도 AI는 한 번만 부른다(호출 한도)", async () => {
+    vi.spyOn(githubApi, "getIssueDraft").mockResolvedValue(draft);
+    const aiDraft = vi.spyOn(githubApi, "getIssueAiDraft").mockResolvedValue(ai);
+    renderDialog();
+
+    await screen.findByLabelText("제목");
+    const button = screen.getByRole("button", { name: "AI로 초안 쓰기" });
+    fireEvent.click(button);
+    fireEvent.click(button);
+
+    await waitFor(() => expect(screen.getByLabelText("제목")).toHaveValue("AI 제목"));
+    expect(aiDraft).toHaveBeenCalledTimes(1);
+  });
+});

@@ -396,3 +396,98 @@ describe("저장", () => {
     );
   });
 });
+
+describe("함께 읽을 문서 (2026-11-20)", () => {
+  const docs = {
+    files: [
+      { path: "docs/plan.md", size: 1530 },
+      { path: "notes/meeting.txt", size: 400 },
+    ],
+    truncated: false,
+    omittedFileCount: 0,
+  };
+
+  it("문서를 고르지 않으면 빈 배열로 초안을 만든다", async () => {
+    const { create } = setup();
+    await openDraft();
+    expect(create).toHaveBeenCalledWith("4", []);
+  });
+
+  it("고른 문서와 함께 초안을 만들고, 다시 만들기도 같은 문서를 쓴다", async () => {
+    vi.spyOn(githubApi, "listRepositoryDocuments").mockResolvedValue(docs);
+    const { create } = setup();
+
+    await userEvent.click(await screen.findByRole("button", { name: /함께 읽을 문서 고르기/ }));
+    await userEvent.click(await screen.findByRole("checkbox", { name: "docs/plan.md" }));
+    await openDraft();
+    expect(create).toHaveBeenLastCalledWith("4", ["docs/plan.md"]);
+
+    await userEvent.click(screen.getByRole("button", { name: "다시 만들기" }));
+    await userEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "다시 만들기" }));
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(2));
+    expect(create).toHaveBeenLastCalledWith("4", ["docs/plan.md"]);
+  });
+
+  it("초안을 받으면 읽은 문서와 못 읽은 이유를 보여 준다", async () => {
+    setup({
+      draft: makeDraft({
+        documents: [
+          { path: "docs/plan.md", htmlUrl: `https://github.com/${REPO}/blob/main/docs/plan.md`, truncated: false },
+        ],
+        skippedDocuments: [{ path: "docs/missing.md", reason: "NOT_FOUND" }],
+      }),
+    });
+    await openDraft();
+
+    expect(screen.getByRole("link", { name: "docs/plan.md" })).toBeInTheDocument();
+    expect(screen.getByText("docs/missing.md — 파일을 찾지 못했어요")).toBeInTheDocument();
+  });
+});
+
+describe("미룬 작은 문제 (2026-11-20)", () => {
+  it("제목 오류로 저장이 막히면 저장 버튼에 이유를 붙인다", async () => {
+    setup();
+    await openDraft();
+    await userEvent.clear(screen.getByLabelText("검색 기능 제목"));
+    await userEvent.clear(screen.getByLabelText("배포 자동화 제목"));
+
+    const reason = screen.getByText("제목을 고쳐야 저장할 수 있어요 (2곳)");
+    const save = screen.getByRole("button", { name: /Task \d+개 저장/ });
+    expect(save.getAttribute("aria-describedby")).toContain(reason.id);
+  });
+
+  it("409로 막히면 다시 만들기도 막힌다", async () => {
+    const { apply } = setup();
+    apply.mockRejectedValue(
+      new ApiError("Task가 없는 프로젝트에서만 저장할 수 있습니다.", {
+        code: "TASK_TREE_NOT_EMPTY",
+        status: 409,
+      })
+    );
+    await openDraft();
+    await userEvent.click(screen.getByRole("button", { name: "Task 3개 저장" }));
+    await screen.findByRole("alert");
+
+    expect(screen.getByRole("button", { name: "다시 만들기" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Task 3개 저장" })).toBeDisabled();
+  });
+
+  it("초안 만들기를 연달아 눌러도 한 번만 부른다", async () => {
+    const { create } = setup();
+    let resolve: (draft: RepositoryTaskDraft) => void = () => {};
+    create.mockReturnValue(new Promise((r) => (resolve = r)));
+    const button = await screen.findByRole("button", { name: "초안 만들기" });
+    button.click();
+    button.click();
+    resolve(makeDraft());
+
+    await screen.findByLabelText("문서 구조 정리 제목");
+    expect(create).toHaveBeenCalledTimes(1);
+  });
+
+  it("README 링크가 없으면(htmlUrl null) 초안을 그대로 보여 준다", async () => {
+    setup({ draft: makeDraft({ readme: { path: "README.md", htmlUrl: null } }) });
+    await openDraft();
+    expect(screen.getByLabelText("문서 구조 정리 제목")).toBeInTheDocument();
+  });
+});

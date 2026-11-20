@@ -7,7 +7,7 @@ import { ApiError } from "@/lib/api";
 import { githubApi } from "@/lib/services/github";
 import type { LinkSuggestion, TaskGithubLink } from "@/lib/domains/github";
 
-/** 매핑 자동 추천 카드(10회차 D, 제안 계약 목업). */
+/** 매핑 자동 추천 카드(10회차 D 제안 → 11회차 A 서버 구현, 계약 그대로). */
 
 const member: LinkSuggestion = {
   id: "ls1",
@@ -73,6 +73,18 @@ describe("LinkSuggestionsCard", () => {
     const row = await screen.findByRole("listitem", { name: /#27/ });
     expect(within(row).getByText("외부 기여자")).toBeInTheDocument();
     expect(within(row).getByText("PR 본문")).toBeInTheDocument();
+  });
+
+  it("작성자를 알 수 없으면(탈퇴 계정, null) '알 수 없는 작성자'로 쓰고 외부 기여자로 경고한다", async () => {
+    vi.spyOn(githubApi, "listLinkSuggestions").mockResolvedValue([
+      { ...member, author: null, authorAssociation: null },
+    ]);
+    render(<LinkSuggestionsCard projectId="1" onLinked={vi.fn()} />);
+
+    const row = await screen.findByRole("listitem", { name: /#38/ });
+    expect(within(row).getByText(/알 수 없는 작성자/)).toBeInTheDocument();
+    expect(within(row).queryByText(/null/)).not.toBeInTheDocument();
+    expect(within(row).getByText("외부 기여자")).toBeInTheDocument();
   });
 
   it("연결하면 수락 API를 한 번 부르고 줄을 지운 뒤 onLinked를 부른다", async () => {

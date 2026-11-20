@@ -5,9 +5,10 @@ import { zodTextFormat } from 'openai/helpers/zod';
 import { z } from 'zod/v4';
 import {
   AnalyzedIssue,
+  buildRepositoryTaskInstructions,
   prepareRepositoryAnalysis,
-  REPOSITORY_TASK_INSTRUCTIONS,
   RepositoryAnalysisInput,
+  RepositoryDocumentsSource,
   RepositoryDraftAdjustments,
   RepositoryDraftSource,
   RepositoryTaskNode,
@@ -74,6 +75,8 @@ export interface RepositoryTaskDraft {
   source: RepositoryDraftSource;
   /** 응답 검증에서 고치거나 버린 내용 */
   adjustments: RepositoryDraftAdjustments;
+  /** 선택 문서 처리 결과(11회차 B). 입력에 documents를 넘겼을 때만 있다 */
+  documents?: RepositoryDocumentsSource;
 }
 
 @Injectable()
@@ -120,7 +123,8 @@ export class AiService {
     const tree = await this.parseTaskTree(
       RepositoryTaskTreeSchema,
       'repository_task_tree',
-      REPOSITORY_TASK_INSTRUCTIONS,
+      // 문서가 입력에 들어갔을 때만 문서 지침이 붙는다. 없으면 REPOSITORY_TASK_INSTRUCTIONS 그대로
+      buildRepositoryTaskInstructions(prepared),
       prepared.input,
     );
 
@@ -132,7 +136,9 @@ export class AiService {
       throw new Error('AI response did not contain any valid task');
     }
 
-    return { tasks, unmappedIssues, source: prepared.source, adjustments };
+    const draft: RepositoryTaskDraft = { tasks, unmappedIssues, source: prepared.source, adjustments };
+    if (prepared.documents) draft.documents = prepared.documents;
+    return draft;
   }
 
   /**

@@ -13,6 +13,7 @@ import type { Task } from "@/lib/domains/task";
 
 type TasksPageData = {
   myRole: MemberRole;
+  repoLinked: boolean;
   tasks: Task[];
   links: TaskGithubLink[];
 };
@@ -25,13 +26,17 @@ async function loadTasksPage(projectId: string): Promise<TasksPageData> {
     // 실패해도 Task Tree는 그대로 보여준다.
     githubApi.listProjectLinks(projectId).catch(() => [] as TaskGithubLink[]),
   ]);
-  return { myRole: project.myRole, tasks, links };
+  return { myRole: project.myRole, repoLinked: !!project.repositoryFullName, tasks, links };
 }
 
 export default function TasksPage({
   params,
+  searchParams,
 }: PageProps<"/projects/[id]/tasks">) {
   const { id } = use(params);
+  // Dashboard의 정체 Task처럼 특정 Task를 열고 들어올 때 ?task=<id>
+  const { task: requestedTask } = use(searchParams);
+  const initialSelectedId = typeof requestedTask === "string" ? requestedTask : null;
   const [data, setData] = useState<TasksPageData | null>(null);
 
   useEffect(() => {
@@ -60,6 +65,8 @@ export default function TasksPage({
           myRole={data.myRole}
           initialTasks={data.tasks}
           links={data.links}
+          repoLinked={data.repoLinked}
+          initialSelectedId={initialSelectedId}
         />
       )}
     </div>

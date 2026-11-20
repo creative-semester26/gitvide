@@ -167,6 +167,45 @@ describe('DiscordService', () => {
     expect(result).toEqual({ sentAt: NOW.toISOString(), content: body.content });
   });
 
+  describe('정체 Task 활동 시각 (11회차 B, F1 수정)', () => {
+    const leaf = (id: string, githubLinks: Array<Record<string, Date | null>>) => ({
+      id,
+      parentId: null,
+      title: id,
+      status: TaskStatus.IN_PROGRESS,
+      updatedAt: daysAgo(5),
+      githubLinks,
+    });
+
+    it('연결 항목은 GithubLink.updatedAt이 아니라 GitHub updated_at·연결 시각을 활동으로 본다', async () => {
+      prisma.task.findMany.mockResolvedValue([
+        // 방금 동기화했지만(updatedAt이 지금) GitHub 활동은 5일 전 → 정체
+        leaf('synced-only', [{ createdAt: daysAgo(9), githubUpdatedAt: daysAgo(5), updatedAt: NOW }]),
+        // GitHub 활동이 하루 전 → 정체 아님
+        leaf('active', [{ createdAt: daysAgo(9), githubUpdatedAt: daysAgo(1) }]),
+        // 동기화 전 기존 매핑 → 연결 시각(4일 전) 기준 정체
+        leaf('legacy', [{ createdAt: daysAgo(4), githubUpdatedAt: null }]),
+        // 연결 없음 → 기존대로 NO_LINK
+        leaf('nolink', []),
+      ]);
+
+      const content = await service.buildContent('project-1', NOW);
+
+      expect(prisma.task.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          select: expect.objectContaining({
+            githubLinks: { select: { createdAt: true, githubUpdatedAt: true } },
+          }),
+        }),
+      );
+      expect(content).toContain('⏸ 살펴볼 Task 3건');
+      expect(content).toContain('- synced-only — 5일째 업데이트가 없어요');
+      expect(content).toContain('- legacy — 4일째 업데이트가 없어요');
+      expect(content).toContain('- nolink — 진행 중이지만 연결된 Issue/PR이 없어요');
+      expect(content).not.toContain('- active');
+    });
+  });
+
   it('웹훅이 없으면 DISCORD_WEBHOOK_NOT_CONFIGURED', async () => {
     prisma.project.findUnique.mockResolvedValue({ discordWebhookUrl: null });
     await expect(service.sendNow('project-1', 'admin-1')).rejects.toMatchObject({

@@ -3,6 +3,11 @@
 작성 2026-11-14 · D의 남은 작업(`frontend/docs/specs/2026-11-14-member-d-remaining-work-design.md`) 중
 C 화면·C 담당 파일과 닿는 것만 모았다. D는 C 파일(`task-tree.tsx`, Task Tree·Dashboard 페이지, 차트)을 고치지 않았다.
 
+> **2026-11-20 갱신:** C가 붙인 Issue 대화 상자 "AI로 초안 쓰기"를 D가 확인했다. 고친 제목 · 본문을 AI 초안이
+> 말없이 덮어쓰던 문제를 "AI 초안 전으로 되돌리기"로 막고, AI가 쓰는 동안 입력 · 만들기를 잠갔다(`create-issue-dialog.tsx`, D 파일).
+> B의 선택 문서 API에 맞춘 "함께 읽을 문서 고르기" 화면은 D가 레포 분해 확인 화면에 만들었다. B의 초안 계약을 그대로 쓴다.
+> C 파일은 이번에 고치지 않았다.
+
 > **2026-11-14 갱신:** C의 확인을 기다리던 D 항목은 D가 직접 끝냈다
 > (설계 `frontend/docs/specs/2026-11-14-member-d-precomplete-design.md`). 아래 2·3번과 4번 일부가 그렇다.
 > C 파일은 `dashboard/page.tsx`(배치·링크 높이)와 `task-tree.tsx`(클래스 3곳)만 고쳤고, 구조는 그대로다.

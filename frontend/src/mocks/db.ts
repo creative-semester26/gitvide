@@ -14,6 +14,7 @@ import {
   mockDocsSiteIssues,
   mockIssues,
   mockRepositoryTaskDraftTree,
+  type RepositoryDocumentList,
   mockPulls,
   mockRepositories,
   mockTaskGithubLinks,
@@ -35,7 +36,7 @@ import {
   countLeafStatuses,
   MAX_TASK_TREE_DEPTH,
 } from "@/lib/task-tree";
-import type { ProjectProgress } from "@/lib/services/project";
+import type { ProjectProgress, StalledTasks } from "@/lib/services/project";
 
 /**
  * MSW 핸들러가 읽고 쓰는 인메모리 "DB". 페이지를 이동해도 핸들러는 항상 이 모듈을
@@ -320,6 +321,52 @@ function requireLinkedRepository(projectId: string): string {
   return fullName;
 }
 
+/** 목업 프로젝트 4(docs-site)의 .md·.txt 문서 */
+const MOCK_DOCS_SITE_DOCUMENTS = [
+  { path: "docs/plan.md", size: 1530 },
+  { path: "CONTRIBUTING.md", size: 2048 },
+  { path: "docs/guide/setup.md", size: 900 },
+  { path: "notes/meeting.txt", size: 400 },
+];
+
+/** 서버 draft-request.ts 검증의 축소판: 배열·문자열·중복 제거 후 3개 이하 */
+export function validateDocumentPaths(value: unknown): string[] {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value)) {
+    throw new MockApiError("VALIDATION_ERROR", "documentPaths는 문서 경로 문자열 배열이어야 합니다.");
+  }
+  if (value.some((item) => typeof item !== "string")) {
+    throw new MockApiError("VALIDATION_ERROR", "documentPaths에는 문서 경로 문자열만 넣을 수 있습니다.");
+  }
+  const unique = [...new Set(value as string[])];
+  if (unique.length > 3) {
+    throw new MockApiError("VALIDATION_ERROR", "분석에 추가할 문서는 최대 3개까지 고를 수 있습니다.");
+  }
+  return unique;
+}
+
+/** 목업 README 경로. 서버는 README로 이미 읽은 파일을 DUPLICATE_README로 건너뛴다 */
+const MOCK_README_PATH = "README.md";
+
+function draftDocuments(projectId: string, repositoryFullName: string, paths: string[]) {
+  const known = new Set(db.github.repositoryDocuments(projectId).files.map((f) => f.path));
+  const skipReason = (path: string) =>
+    path === MOCK_README_PATH ? "DUPLICATE_README" : known.has(path) ? null : "NOT_FOUND";
+  return {
+    documents: paths
+      .filter((path) => skipReason(path) === null)
+      .map((path) => ({
+        path,
+        htmlUrl: `https://github.com/${repositoryFullName}/blob/main/${path}`,
+        truncated: false,
+      })),
+    skippedDocuments: paths.flatMap((path) => {
+      const reason = skipReason(path);
+      return reason ? [{ path, reason }] : [];
+    }),
+  };
+}
+
 /**
  * 초안 저장 요청 검증. 서버처럼 고치지 않고 거부하며, DB를 건드리기 전에 모두 확인한다.
  * 위치는 `tasks[0].children[1].title`처럼 메시지에 넣는다.
@@ -441,6 +488,32 @@ export const db = {
           done: counts.DONE,
         },
         tasks: calcTaskProgressRates(tree),
+      };
+    },
+    /**
+     * GET /api/projects/{id}/stalled-tasks 의 목업. 서버(findStalledTasks)와 같이 진행 중 리프만 보고,
+     * 연결이 없으면 NO_LINK, 있으면 3일 이상 활동이 없을 때 NO_RECENT_UPDATE다.
+     * 목업 매핑에는 GitHub 활동 시각이 없어 Task의 updatedAt만 활동으로 본다.
+     */
+    stalledTasks(projectId: string, now = new Date()): StalledTasks {
+      const STALLED_AFTER_DAYS = 3;
+      const DAY_MS = 24 * 60 * 60 * 1000;
+      const tasks = ensureProjectTasks(projectId);
+      const parentIds = new Set(tasks.map((t) => t.parentId).filter(Boolean));
+      const linkedIds = new Set(ensure(linksByProject, projectId).map((l) => l.taskId));
+      const stalled: StalledTasks["tasks"] = [];
+      for (const task of tasks) {
+        if (task.status !== "IN_PROGRESS" || parentIds.has(task.id)) continue;
+        const idleDays = Math.floor((now.getTime() - new Date(task.updatedAt).getTime()) / DAY_MS);
+        if (!linkedIds.has(task.id)) {
+          stalled.push({ id: task.id, title: task.title, reason: "NO_LINK", idleDays });
+        } else if (idleDays >= STALLED_AFTER_DAYS) {
+          stalled.push({ id: task.id, title: task.title, reason: "NO_RECENT_UPDATE", idleDays });
+        }
+      }
+      return {
+        stalledAfterDays: STALLED_AFTER_DAYS,
+        tasks: stalled.sort((a, b) => b.idleDays - a.idleDays),
       };
     },
   },
@@ -663,6 +736,22 @@ export const db = {
       sections.push("## 완료 조건\n\n- [ ] 기능이 동작하고 관련 테스트를 통과한다");
       return { title: task.title, body: `${sections.join("\n\n")}\n\n---\nTask: ${task.id}` };
     },
+    /**
+     * POST /tasks/:taskId/github-issues/ai-draft 의 목업(팀원 B 11회차). 실제로는 AI가 개요·할 일·완료 조건을
+     * 쓰고, 세부 작업·상위 작업은 DB 값으로 채운다. 목업은 기본 초안 앞에 개요 한 절을 붙인다.
+     */
+    issueAiDraft(projectId: string, taskId: string) {
+      const draft = db.github.issueDraft(projectId, taskId);
+      return {
+        title: `${draft.title} 구현`,
+        body: `## 개요
+
+${draft.title} 기능을 구현하고 동작을 확인한다.
+
+${draft.body}`,
+        source: { readmeIncluded: false, readmeTruncated: false },
+      };
+    },
     /** POST /tasks/:taskId/github-issues 의 목업: 다음 번호로 OPEN Issue를 만들고 그 Task에 매핑한다. */
     createIssue(
       projectId: string,
@@ -679,10 +768,23 @@ export const db = {
       return { issue: toServerItem(projectId, "issue", item), link };
     },
     /**
+     * 초안에 함께 넘길 수 있는 저장소 문서(팀원 B 11회차, 협의 전 초안). 얕은 경로부터, 같은 깊이는 경로순.
+     * 프로젝트 4만 문서가 있고, 그 밖의 연결 저장소는 빈 목록이다.
+     */
+    repositoryDocuments(projectId: string): RepositoryDocumentList {
+      requireLinkedRepository(projectId);
+      const files = projectId === "4" ? clone(MOCK_DOCS_SITE_DOCUMENTS) : [];
+      const depth = (path: string) => path.split("/").length;
+      files.sort((a, b) => depth(a.path) - depth(b.path) || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+      return { files, truncated: false, omittedFileCount: 0 };
+    },
+    /**
      * 저장소 기반 Task Tree 초안(팀원 B 10주차, 협의 전 초안). DB에 저장하지 않는다.
      * 프로젝트 4는 고정 초안, 그 밖의 프로젝트는 열린 Issue를 한 Task로 묶은 초안을 돌려준다.
+     * documentPaths(11회차)는 서버처럼 권한 확인보다 먼저 형식을 검사하고, 목록에 없는 문서는 NOT_FOUND로 건너뛴다.
      */
-    repositoryTaskDraft(projectId: string): RepositoryTaskDraft {
+    repositoryTaskDraft(projectId: string, documentPaths?: unknown): RepositoryTaskDraft {
+      const paths = validateDocumentPaths(documentPaths);
       const repositoryFullName = requireLinkedRepository(projectId);
       const open = db.github.listIssues(projectId).filter((issue) => issue.state === "OPEN");
       const tasks: RepositoryTaskDraftNode[] =
@@ -716,6 +818,7 @@ export const db = {
           depthLimitedCount: 0,
           droppedTaskCount: 0,
         },
+        ...(paths.length > 0 ? draftDocuments(projectId, repositoryFullName, paths) : {}),
       };
     },
     /** 초안 저장. 검증·사전 확인을 모두 마친 뒤에만 Task와 매핑을 만든다(서버의 한 트랜잭션과 같은 결과). */
@@ -805,8 +908,11 @@ export const db = {
      * Issue/PR 상태를 링크에 다시 반영하고, 닫히거나 병합된 항목이 걸린 Task를 완료로 올린다.
      * 실제 계산 규칙은 팀원 B 담당이며 여기서는 화면 피드백(갱신 건수·시각) 확인이 목적이다.
      */
-    sync(projectId: string): { syncedAt: string; updatedTaskCount: number } {
+    sync(projectId: string): { syncedAt: string; updatedTaskCount: number; suggestedCount: number } {
       const syncedAt = new Date().toISOString();
+      // 서버처럼 프로젝트 응답의 lastSyncedAt도 같은 값으로 바꾼다(Dashboard 상시 표시).
+      const project = projects.find((p) => p.id === projectId);
+      if (project) project.lastSyncedAt = syncedAt;
       const links = ensure(linksByProject, projectId);
       const updatedTaskIds = new Set<string>();
 
@@ -825,7 +931,7 @@ export const db = {
       }
 
       if (updatedTaskIds.size > 0) recalcProjectProgress(projectId);
-      return { syncedAt, updatedTaskCount: updatedTaskIds.size };
+      return { syncedAt, updatedTaskCount: updatedTaskIds.size, suggestedCount: 0 };
     },
   },
 };

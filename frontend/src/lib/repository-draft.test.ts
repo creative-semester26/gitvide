@@ -2,10 +2,10 @@ import { describe, expect, it } from "vitest";
 import type { RepositoryDraftIssue, RepositoryTaskDraftNode } from "@/lib/domains/github";
 import {
   countDescendants,
+  countInvalidTitles,
   countNodes,
   draftTitleError,
   focusTargetAfterRemove,
-  hasInvalidTitle,
   linkedIssueNumbers,
   removeNode,
   renameNode,
@@ -90,10 +90,9 @@ describe("repository-draft", () => {
     expect(draftTitleError(" ok ")).toBeNull();
   });
 
-  it("손자 Task 제목이 비어도 잘못된 제목으로 본다", () => {
+  it("손자 Task 제목이 비어도 잘못된 제목으로 센다", () => {
     const nodes = renameNode(toEditable(draft), "0.0", " ");
-    expect(hasInvalidTitle(nodes)).toBe(true);
-    expect(hasInvalidTitle(toEditable(draft))).toBe(false);
+    expect(countInvalidTitles(nodes)).toBe(1);
   });
 
   it("지운 뒤 포커스는 다음 형제 → 이전 형제 → 부모 순으로 옮긴다", () => {
@@ -105,5 +104,11 @@ describe("repository-draft", () => {
     const onlyChild = removeNode(nodes, "0.1");
     expect(focusTargetAfterRemove(onlyChild, "0.0")).toBe("0");
     expect(focusTargetAfterRemove(removeNode(nodes, "1"), "0")).toBeNull();
+  });
+
+  it("잘못된 제목 수를 손자까지 센다", () => {
+    const nodes = renameNode(renameNode(toEditable(draft), "0.0", " "), "1", "");
+    expect(countInvalidTitles(nodes)).toBe(2);
+    expect(countInvalidTitles(toEditable(draft))).toBe(0);
   });
 });

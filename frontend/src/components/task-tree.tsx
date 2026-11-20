@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { toast } from "sonner";
 import {
   ChevronDown,
@@ -12,6 +13,7 @@ import {
   Link2,
   Loader2,
   ListTree,
+  CircleDot,
 } from "lucide-react";
 import { TaskStatusBadge } from "@/components/status-badge";
 import { AvatarFallbackCircle } from "@/components/avatar-fallback-circle";
@@ -37,6 +39,7 @@ import {
   type TaskFormValues,
 } from "@/components/task-form-dialog";
 import { AiDecomposeDialog } from "@/components/ai-decompose-dialog";
+import { CreateIssueDialog } from "@/components/create-issue-dialog";
 import { describeApiError } from "@/lib/api-error-messages";
 import { projectApi } from "@/lib/services/project";
 import type { TaskGithubLink } from "@/lib/domains/github";
@@ -67,6 +70,9 @@ function assigneeInitial(assignee: TaskAssignee | null) {
 function linkLabel(link: TaskGithubLink) {
   return `${link.itemType === "pr" ? "PR " : ""}#${link.githubItemNumber}`;
 }
+
+const ROW_ACTION_CLASS =
+  "flex size-6 items-center justify-center rounded-sm text-muted-foreground hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring";
 
 function findNode(tasks: Task[], id: string): Task | undefined {
   for (const task of tasks) {
@@ -157,14 +163,18 @@ function TaskNode({
           />
         </span>
 
-        <div className="hidden items-center gap-1 group-hover:flex">
+        {/*
+          마우스를 올리거나 키보드 초점이 행 안에 있을 때 보인다. 숨김을 display:none이 아니라 투명도로 해서
+          Tab으로 버튼에 닿을 수 있게 한다(팀원 D 점검표). 누르는 영역은 24px이다.
+        */}
+        <div className="flex items-center opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100">
           {/* 5단계 Task 밑에는 서버가 TASK_TREE_TOO_DEEP으로 거부하므로 추가 버튼을 숨긴다. */}
           {canAddChild(depth + 1) && (
             <button
               type="button"
               onClick={() => onRequestAddChild(task)}
-              className="text-muted-foreground hover:text-foreground"
-              aria-label="하위 Task 추가"
+              className={ROW_ACTION_CLASS}
+              aria-label={`"${task.title}" 하위 Task 추가`}
             >
               <Plus className="h-3.5 w-3.5" />
             </button>
@@ -172,8 +182,8 @@ function TaskNode({
           <button
             type="button"
             onClick={() => onRequestEdit(task)}
-            className="text-muted-foreground hover:text-foreground"
-            aria-label="수정"
+            className={ROW_ACTION_CLASS}
+            aria-label={`"${task.title}" 수정`}
           >
             <Pencil className="h-3.5 w-3.5" />
           </button>
@@ -182,8 +192,8 @@ function TaskNode({
             <button
               type="button"
               onClick={() => onRequestDelete(task)}
-              className="text-muted-foreground hover:text-destructive"
-              aria-label="삭제"
+              className={cn(ROW_ACTION_CLASS, "hover:text-destructive")}
+              aria-label={`"${task.title}" 삭제`}
             >
               <Trash2 className="h-3.5 w-3.5" />
             </button>
@@ -363,7 +373,9 @@ export function TaskTree({
   projectId,
   myRole,
   initialTasks,
-  links,
+  links: initialLinks,
+  repoLinked,
+  initialSelectedId = null,
 }: {
   projectId: string;
   /** 내 역할. 삭제 버튼 노출에 쓴다. */
@@ -372,13 +384,20 @@ export function TaskTree({
   initialTasks: Task[];
   /** Task별 연결된 Issue/PR 뱃지. 매핑 등록·해제는 GitHub Issue/PR 화면에서 한다. */
   links: TaskGithubLink[];
+  /** 저장소가 연결돼 있는지. 연결 전에는 "Issue 만들기" 대신 GitHub 연동 안내를 보여준다. */
+  repoLinked: boolean;
+  /** 처음 열 Task(Dashboard 정체 Task 등에서 ?task=로 들어올 때). */
+  initialSelectedId?: string | null;
 }) {
   // 화면 상태는 평탄 배열로 들고 있다. 수정·상태 변경 응답을 id 하나로 바로 반영할 수 있고,
   // 그릴 때마다 parentId로 트리를 다시 만든다.
   const [flatTasks, setFlatTasks] = useState(() => flattenTaskTree(initialTasks));
   const tasks = buildTaskTree(flatTasks);
   // 선택은 id로만 기억한다. Task 객체를 들고 있으면 상태가 바뀐 뒤에도 옛 값을 보여준다.
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(initialSelectedId);
+  // Issue를 만들면 응답의 매핑을 바로 뱃지에 더한다(다시 불러오지 않음).
+  const [links, setLinks] = useState(initialLinks);
+  const [issueTarget, setIssueTarget] = useState<Task | null>(null);
   const selected = selectedId ? findNode(tasks, selectedId) : undefined;
   const [deleteTarget, setDeleteTarget] = useState<Task | null>(null);
   const [formTarget, setFormTarget] = useState<FormTarget | null>(null);
@@ -698,6 +717,14 @@ export function TaskTree({
         </DialogContent>
       </Dialog>
 
+      <CreateIssueDialog
+        task={issueTarget ? { id: issueTarget.id, title: issueTarget.title } : null}
+        linkedCount={issueTarget ? (linksByTask.get(issueTarget.id) ?? []).length : 0}
+        open={!!issueTarget}
+        onOpenChange={(open) => !open && setIssueTarget(null)}
+        onCreated={(result) => setLinks((prev) => [...prev, result.link])}
+      />
+
       <aside
         className={cn(
           "w-full shrink-0 rounded-lg border border-border bg-card p-4 lg:block lg:w-72",
@@ -752,12 +779,35 @@ export function TaskTree({
                   : "없음"}
               </span>
             </div>
-            <div className="flex items-center justify-between">
-              <p className="text-xs text-muted-foreground">연결된 Issue/PR</p>
-              <span className="text-sm text-foreground">
-                {(linksByTask.get(selected.id) ?? []).map(linkLabel).join(", ") ||
-                  "없음"}
-              </span>
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <p className="text-xs text-muted-foreground">연결된 Issue/PR</p>
+                <span className="text-sm text-foreground">
+                  {(linksByTask.get(selected.id) ?? []).map(linkLabel).join(", ") ||
+                    "없음"}
+                </span>
+              </div>
+              {repoLinked ? (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setIssueTarget(selected)}
+                  className="w-full gap-2 border-border text-foreground"
+                >
+                  <CircleDot className="h-4 w-4" />
+                  이 Task로 GitHub Issue 만들기
+                </Button>
+              ) : (
+                <p className="text-xs text-muted-foreground">
+                  저장소를 연결하면 이 Task로 GitHub Issue를 만들 수 있어요.{" "}
+                  <Link
+                    href={`/projects/${projectId}/github`}
+                    className="text-primary underline-offset-2 hover:underline"
+                  >
+                    GitHub 연동으로 이동
+                  </Link>
+                </p>
+              )}
             </div>
           </div>
         ) : (

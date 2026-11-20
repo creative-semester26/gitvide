@@ -7,6 +7,7 @@ import {
   Info,
   Loader2,
   RotateCw,
+  Sparkles,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -33,6 +34,7 @@ type Step = "edit" | "confirm" | "done";
 
 /**
  * Task로 GitHub Issue를 만드는 대화 상자(11회차 D). 서버 초안을 받아 사용자가 고친 뒤 만든다.
+ * "AI로 초안 쓰기"는 팀원 B의 AI 초안 API를 부른다(11회차 C 연결, 실패하면 기본 초안 유지).
  * Issue/PR 화면이 쓰고, Task Tree의 진입 버튼(11회차 C)도 같은 부품을 쓴다.
  *
  * - 서버는 같은 Task로 Issue를 또 만드는 것을 막지 않으므로, 이미 연결된 Issue/PR이 있으면
@@ -112,8 +114,19 @@ function IssueForm({
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [result, setResult] = useState<CreatedIssue | null>(null);
+  // AI 초안(팀원 B 11회차, 11회차 C 연결). 기본 초안을 먼저 보여주고, 누를 때만 AI를 부른다(호출 한도).
+  const [aiState, setAiState] = useState<"idle" | "loading" | "done">("idle");
+  const [aiNotice, setAiNotice] = useState<string | null>(null);
+  // AI 초안이 덮어쓰기 전 내용. 사용자가 고친 글을 잃지 않게 한 번 되돌릴 수 있다. 다시 고치면 지운다.
+  const [beforeAi, setBeforeAi] = useState<{
+    title: string;
+    body: string;
+    aiState: "idle" | "done";
+  } | null>(null);
   // 같은 이벤트 루프에서 두 번 눌러도 상태가 반영되기 전이라 막히지 않으므로 ref로 한 번 더 막는다.
   const inFlight = useRef(false);
+  // AI 호출 한도를 쓰므로 초안 만들기(레포 분해 화면)와 같게 ref로도 연타를 막는다.
+  const aiInFlight = useRef(false);
   const confirmShownAt = useRef(0);
   // 확인 단계에서는 확인 문구를 읽기 전에 Enter로 바로 만들지 않도록 "돌아가기"에 포커스를 둔다.
   const backButtonRef = useRef<HTMLButtonElement>(null);
@@ -141,6 +154,45 @@ function IssueForm({
     };
   }, [taskId, draftAttempt]);
 
+  async function fillWithAi() {
+    if (aiState === "loading" || aiInFlight.current) return;
+    aiInFlight.current = true;
+    const previous = { title, body, aiState };
+    setAiState("loading");
+    setAiNotice(null);
+    try {
+      const draft = await githubApi.getIssueAiDraft(taskId);
+      setTitle(draft.title);
+      setBody(draft.body);
+      setAiState("done");
+      // 되돌리기는 늘 사용자가 마지막으로 직접 쓴 내용으로 간다. 다시 쓰기로 AI 초안끼리 바뀌어도 유지한다.
+      setBeforeAi((kept) =>
+        kept ?? (previous.title !== draft.title || previous.body !== draft.body ? previous : null)
+      );
+      setAiNotice(
+        draft.source.readmeIncluded
+          ? "AI가 Task와 저장소 README를 읽고 쓴 초안이에요. 만들기 전에 내용을 확인해 주세요."
+          : "AI가 Task 내용으로 쓴 초안이에요(README는 읽지 못했어요). 만들기 전에 내용을 확인해 주세요."
+      );
+    } catch (err) {
+      // 실패하면 기본 초안을 그대로 둔다(docs/api/api-github.md "AI로 Issue 초안 만들기" 화면 흐름 1).
+      setAiState(previous.aiState);
+      const kept = previous.aiState === "done" ? "지금 초안을" : "기본 초안을";
+      setAiNotice(`AI 초안을 만들지 못해 ${kept} 그대로 둘게요. ${describeApiError(err, "")}`.trim());
+    } finally {
+      aiInFlight.current = false;
+    }
+  }
+
+  function undoAi() {
+    if (!beforeAi) return;
+    setTitle(beforeAi.title);
+    setBody(beforeAi.body);
+    setAiState(beforeAi.aiState);
+    setBeforeAi(null);
+    setAiNotice("AI 초안 전 내용으로 되돌렸어요.");
+  }
+
   function retryDraft() {
     setDraftState("loading");
     setDraftAttempt((n) => n + 1);
@@ -151,6 +203,7 @@ function IssueForm({
   const canSubmit =
     draftState === "ready" &&
     !submitting &&
+    aiState !== "loading" &&
     title.trim().length > 0 &&
     title.length <= TITLE_MAX &&
     body.length <= BODY_MAX;
@@ -243,6 +296,38 @@ function IssueForm({
         </div>
       ) : (
         <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-secondary/40 px-3 py-2">
+            <p className="text-sm text-muted-foreground">
+              {aiState === "done" ? "AI 초안을 채웠어요" : "기본 초안이에요. AI가 할 일·완료 조건을 채울 수 있어요"}
+            </p>
+            <Button
+              size="sm"
+              onClick={fillWithAi}
+              disabled={aiState === "loading" || submitting}
+              className="gap-1.5 bg-gradient-to-r from-primary to-ai-gradient-end text-primary-foreground hover:opacity-90"
+            >
+              {aiState === "loading" ? (
+                <Loader2 aria-hidden className="h-4 w-4 animate-spin" />
+              ) : (
+                <Sparkles aria-hidden className="h-4 w-4" />
+              )}
+              {aiState === "loading" ? "AI가 쓰는 중..." : aiState === "done" ? "AI로 다시 쓰기" : "AI로 초안 쓰기"}
+            </Button>
+          </div>
+          <div role="status" className="flex flex-wrap items-center gap-x-2 gap-y-1 empty:hidden">
+            {aiNotice && <p className="text-xs text-muted-foreground">{aiNotice}</p>}
+            {beforeAi && aiState !== "loading" && (
+              <Button
+                type="button"
+                variant="link"
+                size="xs"
+                onClick={undoAi}
+                className="h-auto min-h-6 px-0 text-xs"
+              >
+                AI 초안 전으로 되돌리기
+              </Button>
+            )}
+          </div>
           <div className="space-y-2">
             <div className="flex items-baseline justify-between">
               <Label htmlFor="issue-title">제목</Label>
@@ -260,8 +345,11 @@ function IssueForm({
             <Input
               id="issue-title"
               value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              disabled={submitting}
+              onChange={(e) => {
+                setTitle(e.target.value);
+                setBeforeAi(null);
+              }}
+              disabled={submitting || aiState === "loading"}
               aria-invalid={
                 title.trim().length === 0 || title.length > TITLE_MAX
               }
@@ -297,10 +385,15 @@ function IssueForm({
             <Textarea
               id="issue-body"
               value={body}
-              onChange={(e) => setBody(e.target.value)}
-              disabled={submitting}
+              onChange={(e) => {
+                setBody(e.target.value);
+                setBeforeAi(null);
+              }}
+              disabled={submitting || aiState === "loading"}
               rows={12}
-              className={cn("text-sm", preview && "hidden")}
+              // 기본 Textarea는 내용만큼 늘어난다(field-sizing-content). 긴 AI 초안이면 대화 상자가 화면 밖으로
+              // 밀려 만들기 버튼이 안 보이므로 미리보기와 같은 높이에서 멈추고 안에서 스크롤한다.
+              className={cn("max-h-80 overflow-y-auto text-sm", preview && "hidden")}
               aria-describedby={
                 missingTaskLine ? "issue-body-task-line" : undefined
               }

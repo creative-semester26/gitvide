@@ -7,6 +7,7 @@ import type {
   LinkSuggestion,
   Repository,
   RepositoryConnection,
+  RepositoryDocumentList,
   RepositoryTaskDraft,
   RepositoryTaskDraftNode,
   TaskGithubLink,
@@ -23,15 +24,22 @@ import { mergeRecentActivity, DEFAULT_ACTIVITY_LIMIT } from "@/lib/github-activi
  */
 
 export type SyncResult = {
-  /** ISO 8601 */
+  /** ISO 8601. 프로젝트 응답의 lastSyncedAt에도 같은 값이 저장된다. */
   syncedAt: string;
   updatedTaskCount: number;
+  /** 이번 동기화로 새로 생긴 매핑 추천 수(11회차 팀원 A). 수락해야 매핑이 된다. */
+  suggestedCount?: number;
 };
 
 type ServerGithubItem = Omit<GithubItem, "itemType">;
 
 /** GET /tasks/:taskId/github-issues/draft 응답 */
 export type IssueDraft = { title: string; body: string };
+
+/** POST /tasks/:taskId/github-issues/ai-draft 응답(11회차 팀원 B). DB·GitHub에 아무것도 만들지 않는다. */
+export type IssueAiDraft = IssueDraft & {
+  source: { readmeIncluded: boolean; readmeTruncated: boolean };
+};
 
 /** POST /tasks/:taskId/github-issues 응답. link는 매핑 API와 같은 형식이다. */
 export type CreatedIssue = { issue: ServerGithubItem; link: TaskGithubLink };
@@ -87,7 +95,10 @@ export const githubApi = {
     return withType("pr")(items);
   },
 
-  /** 동기화 실행. 서버 미구현(팀원 B 9주차) — 3주차 명세 기준 목업 경로. */
+  /**
+   * 동기화 실행(팀원 A 9회차). 요청 한 번 안에 끝나는 동기 응답이다.
+   * 같은 프로젝트의 동기화가 이미 돌고 있으면 409 SYNC_IN_PROGRESS.
+   */
   sync(projectId: string) {
     return apiPost<SyncResult>(`/api/projects/${projectId}/syncs`);
   },
@@ -121,6 +132,14 @@ export const githubApi = {
   },
 
   /**
+   * AI가 Task 내용(상·하위 Task, 프로젝트 설명, README)으로 Issue 제목·본문을 쓴다(팀원 B 11회차).
+   * AI 호출 한도를 AI Task 생성과 함께 쓰므로(429 AI_RATE_LIMIT_EXCEEDED) 사용자가 누를 때만 부른다.
+   */
+  getIssueAiDraft(taskId: string) {
+    return apiPost<IssueAiDraft>(`/api/tasks/${taskId}/github-issues/ai-draft`);
+  },
+
+  /**
    * 연결 저장소에 Issue를 만들고 그 Task에 OPEN으로 매핑한다. 생략한 제목·본문은 초안으로 채운다.
    * 서버는 같은 Task로 Issue를 또 만드는 것을 막지 않으므로 중복 확인은 화면이 한다.
    */
@@ -133,8 +152,22 @@ export const githubApi = {
    * README와 열린 Issue를 AI가 읽어 초안을 준다. DB에 저장하지 않지만 AI 호출 횟수를 하나 쓴다
    * (AI Task 생성과 같은 한도). README도 열린 Issue도 없으면 400 VALIDATION_ERROR.
    */
-  createRepositoryTaskDraft(projectId: string) {
-    return apiPost<RepositoryTaskDraft>(`/api/projects/${projectId}/repository-task-drafts`);
+  createRepositoryTaskDraft(projectId: string, documentPaths: string[] = []) {
+    // 문서를 고르지 않으면 본문 없이 보낸다(서버는 문서 기능 이전과 완전히 같게 처리).
+    return apiPost<RepositoryTaskDraft>(
+      `/api/projects/${projectId}/repository-task-drafts`,
+      documentPaths.length > 0 ? { documentPaths } : undefined
+    );
+  },
+
+  /**
+   * 초안에 함께 넘길 수 있는 .md·.txt 문서 목록(팀원 B 11회차, 협의 전 초안). AI 호출 횟수를 쓰지 않지만
+   * GitHub를 부르므로 사용자가 문서 고르기를 펼칠 때만 부른다. 최대 200개, README 파일은 빠진다.
+   */
+  listRepositoryDocuments(projectId: string) {
+    return apiGet<RepositoryDocumentList>(
+      `/api/projects/${projectId}/repository-task-drafts/documents`
+    );
   },
 
   /**
@@ -153,21 +186,21 @@ export const githubApi = {
   },
 
   /**
-   * 매핑 자동 추천 목록. **제안 계약(서버 미구현)** — docs/handoff/2026-11-link-suggestions-proposal.md.
-   * 실제 서버에 API가 없으면 404이므로 화면은 카드를 숨긴다.
+   * 매핑 자동 추천 목록(D 제안 계약을 A가 11회차에 그대로 구현, docs/api/api-github.md "매핑 추천 조회·수락·무시").
+   * 추천은 동기화가 만든다. 이 API가 아직 배포되지 않은 서버(404)에서는 화면이 카드를 숨긴다.
    */
   listLinkSuggestions(projectId: string) {
     return apiGet<LinkSuggestion[]>(`/api/projects/${projectId}/link-suggestions`);
   },
 
-  /** 추천 수락: 매핑을 만든다. 그 사이 같은 PR이 매핑됐으면 409 LINK_ALREADY_EXISTS. (제안 계약) */
+  /** 추천 수락: 매핑을 만든다. 그 사이 같은 PR이 매핑됐으면 409 LINK_ALREADY_EXISTS. */
   acceptLinkSuggestion(projectId: string, suggestionId: string) {
     return apiPost<TaskGithubLink>(
       `/api/projects/${projectId}/link-suggestions/${suggestionId}/accept`
     );
   },
 
-  /** 추천 무시: 같은 PR·Task 조합은 다시 추천하지 않는다. (제안 계약) */
+  /** 추천 무시: 같은 PR은 이후 동기화가 다시 추천하지 않는다. */
   dismissLinkSuggestion(projectId: string, suggestionId: string) {
     return apiPost<null>(`/api/projects/${projectId}/link-suggestions/${suggestionId}/dismiss`);
   },
