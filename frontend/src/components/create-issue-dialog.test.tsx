@@ -261,6 +261,24 @@ describe("CreateIssueDialog — AI 초안 점검(11회차 D)", () => {
     expect(screen.queryByRole("button", { name: "AI 초안 전으로 되돌리기" })).not.toBeInTheDocument();
   });
 
+  it("다시 쓰기가 실패해도 고친 내용으로 되돌릴 기회는 남는다", async () => {
+    vi.spyOn(githubApi, "getIssueDraft").mockResolvedValue(draft);
+    vi.spyOn(githubApi, "getIssueAiDraft")
+      .mockResolvedValueOnce(ai)
+      .mockRejectedValueOnce(new ApiError("한도 초과", { status: 429, code: "AI_RATE_LIMIT_EXCEEDED" }));
+    renderDialog();
+
+    const title = await screen.findByLabelText("제목");
+    await userEvent.clear(title);
+    await userEvent.type(title, "내가 고친 제목");
+    await userEvent.click(screen.getByRole("button", { name: "AI로 초안 쓰기" }));
+    await userEvent.click(await screen.findByRole("button", { name: "AI로 다시 쓰기" }));
+    await screen.findByText(/지금 초안을 그대로 둘게요/);
+
+    await userEvent.click(screen.getByRole("button", { name: "AI 초안 전으로 되돌리기" }));
+    expect(screen.getByLabelText("제목")).toHaveValue("내가 고친 제목");
+  });
+
   it("AI가 쓰는 동안 제목·본문 입력과 만들기를 막는다", async () => {
     vi.spyOn(githubApi, "getIssueDraft").mockResolvedValue(draft);
     vi.spyOn(githubApi, "getIssueAiDraft").mockReturnValue(new Promise(() => {}));

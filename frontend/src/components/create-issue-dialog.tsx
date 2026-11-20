@@ -157,15 +157,15 @@ function IssueForm({
     const previous = { title, body, aiState };
     setAiState("loading");
     setAiNotice(null);
-    setBeforeAi(null);
     try {
       const draft = await githubApi.getIssueAiDraft(taskId);
       setTitle(draft.title);
       setBody(draft.body);
       setAiState("done");
-      if (previous.title !== draft.title || previous.body !== draft.body) {
-        setBeforeAi(previous);
-      }
+      // 되돌리기는 늘 사용자가 마지막으로 직접 쓴 내용으로 간다. 다시 쓰기로 AI 초안끼리 바뀌어도 유지한다.
+      setBeforeAi((kept) =>
+        kept ?? (previous.title !== draft.title || previous.body !== draft.body ? previous : null)
+      );
       setAiNotice(
         draft.source.readmeIncluded
           ? "AI가 Task와 저장소 README를 읽고 쓴 초안이에요. 만들기 전에 내용을 확인해 주세요."
@@ -311,7 +311,7 @@ function IssueForm({
           </div>
           <div role="status" className="flex flex-wrap items-center gap-x-2 gap-y-1 empty:hidden">
             {aiNotice && <p className="text-xs text-muted-foreground">{aiNotice}</p>}
-            {beforeAi && (
+            {beforeAi && aiState !== "loading" && (
               <Button
                 type="button"
                 variant="link"
