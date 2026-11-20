@@ -11,6 +11,7 @@ import { AiService, TaskTree } from '../ai/ai.service';
 import { ErrorCode } from '../common/constants/error-code';
 import { EncryptionService } from '../common/crypto/encryption.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { calculateProjectProgress, ProgressTaskInput } from '../progress/progress.calculator';
 import { ProjectAccessService } from '../project-access/project-access.service';
 import { TasksService } from '../tasks/tasks.service';
 import {
@@ -111,10 +112,24 @@ export class ProjectsService {
       },
     });
 
+    // 목록 카드의 진행률 바용(11회차). 프로젝트마다 조회하지 않고 Task를 한 번에 읽어 프로젝트별로 나눈다.
+    const tasksByProject = new Map<string, ProgressTaskInput[]>();
+    if (projects.length > 0) {
+      const tasks = await this.prisma.task.findMany({
+        where: { projectId: { in: projects.map((project) => project.id) } },
+        select: { id: true, projectId: true, parentId: true, status: true },
+      });
+      for (const { projectId, ...task } of tasks) {
+        tasksByProject.set(projectId, [...(tasksByProject.get(projectId) ?? []), task]);
+      }
+    }
+
     return projects.map(({ members, _count, ...project }) => ({
       ...toProjectView(project),
       myRole: project.ownerId === userId ? MemberRole.OWNER : members[0]?.role,
       memberCount: _count.members,
+      // 진행률 API(GET /projects/:id/progress)와 같은 규칙. 0~100 정수
+      progress: calculateProjectProgress(tasksByProject.get(project.id) ?? []).projectProgress,
     }));
   }
 
@@ -167,6 +182,7 @@ export class ProjectsService {
     await this.prisma.$transaction(async (tx) => {
       await tx.githubLink.deleteMany({ where: { projectId } });
       await tx.progressSnapshot.deleteMany({ where: { projectId } });
+      await tx.linkSuggestion.deleteMany({ where: { projectId } });
       await tx.task.deleteMany({ where: { projectId } });
       await tx.member.deleteMany({ where: { projectId } });
       await tx.project.delete({ where: { id: projectId } });

@@ -23,15 +23,22 @@ import { mergeRecentActivity, DEFAULT_ACTIVITY_LIMIT } from "@/lib/github-activi
  */
 
 export type SyncResult = {
-  /** ISO 8601 */
+  /** ISO 8601. 프로젝트 응답의 lastSyncedAt에도 같은 값이 저장된다. */
   syncedAt: string;
   updatedTaskCount: number;
+  /** 이번 동기화로 새로 생긴 매핑 추천 수(11회차 팀원 A). 수락해야 매핑이 된다. */
+  suggestedCount?: number;
 };
 
 type ServerGithubItem = Omit<GithubItem, "itemType">;
 
 /** GET /tasks/:taskId/github-issues/draft 응답 */
 export type IssueDraft = { title: string; body: string };
+
+/** POST /tasks/:taskId/github-issues/ai-draft 응답(11회차 팀원 B). DB·GitHub에 아무것도 만들지 않는다. */
+export type IssueAiDraft = IssueDraft & {
+  source: { readmeIncluded: boolean; readmeTruncated: boolean };
+};
 
 /** POST /tasks/:taskId/github-issues 응답. link는 매핑 API와 같은 형식이다. */
 export type CreatedIssue = { issue: ServerGithubItem; link: TaskGithubLink };
@@ -87,7 +94,10 @@ export const githubApi = {
     return withType("pr")(items);
   },
 
-  /** 동기화 실행. 서버 미구현(팀원 B 9주차) — 3주차 명세 기준 목업 경로. */
+  /**
+   * 동기화 실행(팀원 A 9회차). 요청 한 번 안에 끝나는 동기 응답이다.
+   * 같은 프로젝트의 동기화가 이미 돌고 있으면 409 SYNC_IN_PROGRESS.
+   */
   sync(projectId: string) {
     return apiPost<SyncResult>(`/api/projects/${projectId}/syncs`);
   },
@@ -118,6 +128,14 @@ export const githubApi = {
    */
   getIssueDraft(taskId: string) {
     return apiGet<IssueDraft>(`/api/tasks/${taskId}/github-issues/draft`);
+  },
+
+  /**
+   * AI가 Task 내용(상·하위 Task, 프로젝트 설명, README)으로 Issue 제목·본문을 쓴다(팀원 B 11회차).
+   * AI 호출 한도를 AI Task 생성과 함께 쓰므로(429 AI_RATE_LIMIT_EXCEEDED) 사용자가 누를 때만 부른다.
+   */
+  getIssueAiDraft(taskId: string) {
+    return apiPost<IssueAiDraft>(`/api/tasks/${taskId}/github-issues/ai-draft`);
   },
 
   /**

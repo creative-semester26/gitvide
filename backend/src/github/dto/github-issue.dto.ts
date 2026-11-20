@@ -21,7 +21,19 @@ export interface GithubIssueResponse {
   body?: string | null;
   /** GitHub은 label을 객체로 주지만 문자열로 오는 경우도 문서에 있어 둘 다 받는다 */
   labels?: Array<string | { name?: string | null }> | null;
+  /** ISO 8601. 댓글·상태 변경 등 GitHub 쪽 활동이 있으면 바뀐다. 정체 판정용으로 동기화가 저장한다(11회차 B) */
+  updated_at?: string | null;
 }
+
+/**
+ * GitHub 응답의 updated_at을 Date로 바꾼다. 없거나 형식이 잘못되면 null(모름)이다.
+ * GithubLink.githubUpdatedAt에 저장해 정체 판정의 "마지막 활동"으로 쓴다(11회차 B, backend/docs/stalled-task-criteria.md).
+ */
+export const toGithubUpdatedAt = (value: unknown): Date | null => {
+  if (typeof value !== 'string' || !value) return null;
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? null : date;
+};
 
 /** 필드명은 UserProfileDto(githubId/githubLogin/profileUrl)와 맞춘다 */
 export interface GithubAssigneeDto {

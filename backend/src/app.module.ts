@@ -9,11 +9,13 @@ import { TasksModule } from './tasks/tasks.module';
 import { GithubLinkModule } from './github-link/github-link.module';
 import { GithubModule } from './github/github.module';
 import { ProgressModule } from './progress/progress.module';
+import { LinkSuggestionsModule } from './link-suggestions/link-suggestions.module';
 import { SyncsModule } from './syncs/syncs.module';
 import { RepositoryTaskDraftsModule } from './repository-task-drafts/repository-task-drafts.module';
 import { SnapshotsModule } from './snapshots/snapshots.module';
 import { TaskIssuesModule } from './task-issues/task-issues.module';
 import { DiscordModule } from './discord/discord.module';
+import { TaskIssueAiDraftsModule } from './task-issue-ai-drafts/task-issue-ai-drafts.module';
 
 @Module({
   imports: [
@@ -28,10 +30,12 @@ import { DiscordModule } from './discord/discord.module';
     GithubModule,
     ProgressModule,
     SyncsModule,
+    LinkSuggestionsModule,
     RepositoryTaskDraftsModule,
     SnapshotsModule,
     TaskIssuesModule,
     DiscordModule,
+    TaskIssueAiDraftsModule,
   ],
   controllers: [AppController],
 })

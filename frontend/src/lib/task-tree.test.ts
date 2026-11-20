@@ -6,6 +6,7 @@ import {
   calcFeatureProgress,
   calcProgress,
   calcTaskProgressRates,
+  collectProgressBasis,
   collectParentIds,
   countLeafStatuses,
   flattenTaskTree,
@@ -14,7 +15,7 @@ import {
   statusOptionsFor,
   summarizeProgress,
 } from "@/lib/task-tree";
-import type { FlatTask } from "@/lib/domains/task";
+import type { FlatTask, Task, TaskStatus } from "@/lib/domains/task";
 
 /** 2주차에 수동으로 확인했던 케이스를 테스트로 고정한다. */
 
@@ -362,5 +363,46 @@ describe("canAddChild (하위 Task 추가 가능 깊이)", () => {
   it("5단계 Task 밑에는 더 추가할 수 없다", () => {
     expect(canAddChild(4)).toBe(true); // 4단계 → 하위는 5단계
     expect(canAddChild(5)).toBe(false);
+  });
+});
+
+describe("collectProgressBasis", () => {
+  function node(id: string, status: TaskStatus, children: Task[] = []): Task {
+    return {
+      id,
+      projectId: "p1",
+      parentId: null,
+      title: id,
+      status,
+      progressRate: 0,
+      assignee: null,
+      createdAt: "2026-10-01T00:00:00.000Z",
+      updatedAt: "2026-10-01T00:00:00.000Z",
+      children,
+    };
+  }
+
+  it("기능마다 리프만 세고, 리프에는 기능 아래 상위 Task 경로를 붙인다", () => {
+    const tree = [
+      node("인증", "IN_PROGRESS", [
+        node("로그인", "IN_PROGRESS", [node("화면", "DONE"), node("API", "NOT_STARTED")]),
+        node("로그아웃", "DONE"),
+      ]),
+      node("문서", "DONE"),
+    ];
+    const [auth, docs] = collectProgressBasis(tree);
+
+    expect(auth).toMatchObject({ title: "인증", done: 2, total: 3 });
+    expect(auth.leaves.map((l) => [l.title, l.path])).toEqual([
+      ["화면", ["로그인"]],
+      ["API", ["로그인"]],
+      ["로그아웃", []],
+    ]);
+    // 하위가 없는 최상위 Task는 자기 자신이 리프다
+    expect(docs).toMatchObject({ done: 1, total: 1 });
+    // 합계는 전체 진행률 계산과 같다
+    const done = auth.done + docs.done;
+    const total = auth.total + docs.total;
+    expect(Math.round((done / total) * 100)).toBe(calcProgress(tree));
   });
 });

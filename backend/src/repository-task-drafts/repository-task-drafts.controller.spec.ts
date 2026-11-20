@@ -21,7 +21,7 @@ import { RepositoryTaskDraftsService } from './repository-task-drafts.service';
 describe('RepositoryTaskDraftsController (HTTP)', () => {
   let app: INestApplication;
   let baseUrl: string;
-  const draftsService = { createDraft: jest.fn() };
+  const draftsService = { createDraft: jest.fn(), listDocuments: jest.fn() };
   const applyService = { apply: jest.fn() };
 
   const draftFixture = {
@@ -214,6 +214,105 @@ describe('RepositoryTaskDraftsController (HTTP)', () => {
       success: false,
       errorCode: ErrorCode.INTERNAL_SERVER_ERROR,
       message: '서버 오류가 발생했습니다',
+    });
+  });
+
+  describe('선택 문서 documentPaths (11회차 B)', () => {
+    const postJson = (body: unknown) =>
+      fetch(`${baseUrl}/projects/project-1/repository-task-drafts`, {
+        method: 'POST',
+        headers: { authorization: 'Bearer test-token', 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+
+    it.each([
+      ['{}', {}],
+      ['documentPaths: []', { documentPaths: [] }],
+      ['documentPaths: null', { documentPaths: null }],
+    ])('본문이 %s이면 기존과 같은 인자(projectId·사용자)만 넘긴다', async (_label, body) => {
+      draftsService.createDraft.mockResolvedValue(draftFixture);
+
+      const response = await postJson(body);
+
+      expect(response.status).toBe(200);
+      expect(draftsService.createDraft).toHaveBeenCalledWith('project-1', 'user-1');
+      expect(draftsService.createDraft.mock.calls[0]).toHaveLength(2);
+    });
+
+    it('검증·중복 제거한 documentPaths를 서비스에 넘기고 응답의 documents·skippedDocuments를 그대로 내려준다', async () => {
+      const withDocuments = {
+        ...draftFixture,
+        documents: [{ path: 'docs/plan.md', htmlUrl: null, truncated: false }],
+        skippedDocuments: [{ path: 'docs/gone.md', reason: 'NOT_FOUND' }],
+      };
+      draftsService.createDraft.mockResolvedValue(withDocuments);
+
+      const response = await postJson({ documentPaths: ['docs/plan.md', 'docs/gone.md', 'docs/plan.md'] });
+
+      expect(response.status).toBe(200);
+      expect(draftsService.createDraft).toHaveBeenCalledWith('project-1', 'user-1', ['docs/plan.md', 'docs/gone.md']);
+      await expect(response.json()).resolves.toEqual({ success: true, data: withDocuments, message: '요청 성공' });
+    });
+
+    it.each([
+      ['4개 이상', { documentPaths: ['a.md', 'b.md', 'c.md', 'd.md'] }],
+      ['배열이 아님', { documentPaths: 'docs/plan.md' }],
+      ['문자열이 아닌 항목', { documentPaths: [1] }],
+      ['상위 폴더 경로', { documentPaths: ['../secret/plan.md'] }],
+      ['다른 확장자', { documentPaths: ['src/main.ts'] }],
+    ])('%s이면 400 VALIDATION_ERROR이고 서비스를 호출하지 않는다', async (_label, body) => {
+      const response = await postJson(body);
+
+      expect(response.status).toBe(400);
+      await expect(response.json()).resolves.toMatchObject({
+        success: false,
+        errorCode: ErrorCode.VALIDATION_ERROR,
+      });
+      expect(draftsService.createDraft).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('GET /projects/:projectId/repository-task-drafts/documents (11회차 B)', () => {
+    const getDocuments = (authorized = true) =>
+      fetch(`${baseUrl}/projects/project-1/repository-task-drafts/documents`, {
+        headers: authorized ? { authorization: 'Bearer test-token' } : {},
+      });
+
+    it('200과 공통 성공 형식으로 문서 목록을 돌려준다', async () => {
+      const list = { files: [{ path: 'docs/plan.md', size: 120 }], truncated: false, omittedFileCount: 0 };
+      draftsService.listDocuments.mockResolvedValue(list);
+
+      const response = await getDocuments();
+
+      expect(response.status).toBe(200);
+      expect(draftsService.listDocuments).toHaveBeenCalledWith('project-1', 'user-1');
+      expect(draftsService.createDraft).not.toHaveBeenCalled();
+      await expect(response.json()).resolves.toEqual({ success: true, data: list, message: '요청 성공' });
+    });
+
+    it('비로그인 요청은 401 TOKEN_MISSING이고 서비스를 호출하지 않는다', async () => {
+      const response = await getDocuments(false);
+
+      expect(response.status).toBe(401);
+      expect(draftsService.listDocuments).not.toHaveBeenCalled();
+    });
+
+    it('프로젝트 멤버가 아니면 서비스의 403 PROJECT_ACCESS_DENIED가 공통 오류 형식으로 내려간다', async () => {
+      draftsService.listDocuments.mockRejectedValue(
+        new ForbiddenException({
+          errorCode: ErrorCode.PROJECT_ACCESS_DENIED,
+          message: '이 프로젝트에 접근할 권한이 없습니다.',
+        }),
+      );
+
+      const response = await getDocuments();
+
+      expect(response.status).toBe(403);
+      await expect(response.json()).resolves.toEqual({
+        success: false,
+        errorCode: ErrorCode.PROJECT_ACCESS_DENIED,
+        message: '이 프로젝트에 접근할 권한이 없습니다.',
+      });
     });
   });
 

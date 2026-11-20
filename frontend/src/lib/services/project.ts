@@ -61,6 +61,18 @@ export type ProjectProgress = {
   tasks: Array<{ taskId: string; progressRate: number }>;
 };
 
+/** 정체 판정 이유. NO_LINK: 연결된 Issue/PR 없음, NO_RECENT_UPDATE: 마지막 활동 후 기준 일수 이상 */
+export type StalledReason = "NO_LINK" | "NO_RECENT_UPDATE";
+
+/**
+ * GET /api/projects/{id}/stalled-tasks 응답(11회차 팀원 C, docs/api/api-github.md "정체 Task").
+ * Discord 일일 요약과 같은 서버 판정(findStalledTasks)이다. 오래 멈춘 것부터 온다.
+ */
+export type StalledTasks = {
+  stalledAfterDays: number;
+  tasks: Array<{ id: string; title: string; reason: StalledReason; idleDays: number }>;
+};
+
 /** POST /api/projects/{id}/task-generations 응답. */
 export type TaskGenerationResult = {
   tasks: GeneratedTaskNode[];
@@ -113,6 +125,11 @@ export const projectApi = {
   /** 진행률은 서버가 계산한 정수를 그대로 쓴다. 프로젝트 멤버면 누구나 조회할 수 있다. */
   progress(projectId: string) {
     return apiGet<ProjectProgress>(`/api/projects/${projectId}/progress`);
+  },
+
+  /** 진행 중인데 멈춘 리프 Task. 프로젝트 멤버면 누구나 조회할 수 있다. */
+  stalledTasks(projectId: string) {
+    return apiGet<StalledTasks>(`/api/projects/${projectId}/stalled-tasks`);
   },
 
   /**

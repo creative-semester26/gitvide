@@ -14,18 +14,26 @@ import { EmptyState } from "@/components/empty-state";
 import { RepoNotLinkedState } from "@/components/repo-not-linked-state";
 import { FeatureProgressChart } from "@/components/charts/feature-progress-chart";
 import { TaskStatusChart } from "@/components/charts/task-status-chart";
+import { MemberWorkloadChart } from "@/components/charts/member-workload-chart";
+import { ProgressBasisDialog } from "@/components/progress-basis-dialog";
+import { StalledTasksCard } from "@/components/stalled-tasks-card";
 import { githubApi } from "@/lib/services/github";
-import { projectApi } from "@/lib/services/project";
+import { projectApi, type StalledTasks } from "@/lib/services/project";
 import type { GithubItem } from "@/lib/domains/github";
 import { MEMBER_ROLE_LABEL, type MemberProgress } from "@/lib/domains/member";
 import type { Project } from "@/lib/domains/project";
-import type { TaskStatus } from "@/lib/domains/task";
-import { calcMemberStats } from "@/lib/member-stats";
+import type { FlatTask, Task, TaskStatus } from "@/lib/domains/task";
+import { calcMemberStats, calcMemberWorkload, type MemberWorkload } from "@/lib/member-stats";
 import { flattenTaskTree, summarizeProgress } from "@/lib/task-tree";
 
 type DashboardData = {
   project: Project;
   members: MemberProgress[];
+  workload: MemberWorkload[];
+  tree: Task[];
+  flatTasks: FlatTask[];
+  /** 정체 Task. 이 API가 없는 서버(404)거나 실패하면 null이고 카드를 숨긴다. */
+  stalled: StalledTasks | null;
   /** Issue·PR을 합친 최근 활동. Repository 미연결이거나 불러오지 못했으면 빈 배열이다. */
   activity: GithubItem[];
   repoLinked: boolean;
@@ -60,19 +68,25 @@ async function loadActivity(
 
 async function loadDashboard(projectId: string): Promise<DashboardData> {
   const projectRequest = projectApi.get(projectId);
-  const [project, members, tree, progress, activityResult] = await Promise.all([
+  const [project, members, tree, progress, activityResult, stalled] = await Promise.all([
     projectRequest,
     projectApi.members(projectId),
     projectApi.tasks(projectId),
     // 진행률 API(팀원 B 8주차)가 실패해도 Dashboard는 보여야 하므로 null로 받아 트리로 대체한다.
     projectApi.progress(projectId).catch(() => null),
     projectRequest.then((p) => loadActivity(projectId, !!p.repositoryFullName)),
+    projectApi.stalledTasks(projectId).catch(() => null),
   ]);
+  const flatTasks = flattenTaskTree(tree);
 
   return {
     project,
     // 멤버 응답에는 진행 지표가 없다(팀원 A). 담당자(assignee.id)로 Task에서 산출한다.
-    members: calcMemberStats(members, flattenTaskTree(tree)),
+    members: calcMemberStats(members, flatTasks),
+    workload: calcMemberWorkload(members, flatTasks),
+    tree,
+    flatTasks,
+    stalled,
     activity: activityResult.activity,
     repoLinked: !!project.repositoryFullName,
     activityFailed: activityResult.activityFailed,
@@ -119,6 +133,10 @@ export default function DashboardPage({
   const {
     project,
     members,
+    workload,
+    tree,
+    flatTasks,
+    stalled,
     activity,
     repoLinked,
     activityFailed,
@@ -148,14 +166,31 @@ export default function DashboardPage({
             {project.name}
           </h1>
           <div className="flex items-center gap-3">
-            <Progress value={projectProgress} className="w-full max-w-64" />
+            {/* 부모가 sm 이상에서 w-auto라 w-full이면 막대가 거의 사라진다(11회차 C 수정). 폭을 고정한다. */}
+            <Progress value={projectProgress} className="w-full sm:w-64" />
             <span className="shrink-0 text-sm font-medium text-primary">
               {projectProgress}%
             </span>
+            <ProgressBasisDialog
+              tree={tree}
+              projectProgress={projectProgress}
+              statusCounts={statusCounts}
+            />
           </div>
         </div>
-        <GithubSyncButton projectId={id} onSynced={reload} />
+        {repoLinked && (
+          <GithubSyncButton
+            projectId={id}
+            lastSyncedAt={project.lastSyncedAt}
+            onSynced={reload}
+          />
+        )}
       </div>
+
+      {/* 정체 Task는 요약 바로 아래에 둔다(팀원 D 모바일 배치 제안). 모든 화면 폭에서 같은 자리다. */}
+      {stalled && flatTasks.length > 0 && (
+        <StalledTasksCard projectId={id} stalled={stalled} tasks={flatTasks} />
+      )}
 
       {/*
         모바일(sm 미만)은 DOM 순서 그대로 상태 분포 → 최근 활동 → 팀원 카드(2열) → 기능별 진행도로 보여
@@ -271,6 +306,20 @@ export default function DashboardPage({
             ))}
           </div>
         </div>
+
+        <Card
+          data-slot="dashboard-section"
+          className="border-border bg-card sm:col-span-3 sm:row-start-5 lg:row-start-4"
+        >
+          <CardHeader>
+            <h2 className="text-heading-card font-medium text-muted-foreground">
+              팀원별 업무량
+            </h2>
+          </CardHeader>
+          <CardContent>
+            <MemberWorkloadChart rows={workload} emptyAction={goToTasks} />
+          </CardContent>
+        </Card>
 
         <Card
           data-slot="dashboard-section"

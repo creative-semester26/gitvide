@@ -1,9 +1,10 @@
 import { Suspense } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import DashboardPage from "@/app/projects/[id]/dashboard/page";
 import { githubApi } from "@/lib/services/github";
-import { projectApi } from "@/lib/services/project";
+import { projectApi, type StalledTasks } from "@/lib/services/project";
+import { flattenTaskTree } from "@/lib/task-tree";
 import { mockMembers } from "@/lib/domains/member";
 import { mockProjects } from "@/lib/domains/project";
 import { mockTaskTree } from "@/lib/domains/task";
@@ -22,6 +23,9 @@ vi.mock("@/components/charts/feature-progress-chart", () => ({
 vi.mock("@/components/charts/task-status-chart", () => ({
   TaskStatusChart: () => <div>status-chart</div>,
 }));
+vi.mock("@/components/charts/member-workload-chart", () => ({
+  MemberWorkloadChart: () => <div>workload-chart</div>,
+}));
 vi.mock("@/components/github-sync-button", () => ({ GithubSyncButton: () => null }));
 
 const activity: GithubItem = {
@@ -35,12 +39,25 @@ const activity: GithubItem = {
   updatedAt: "2026-11-01T00:00:00.000Z",
 } as GithubItem;
 
-async function renderDashboard() {
+const stalledLeaf = flattenTaskTree(mockTaskTree).find(
+  (t) => !flattenTaskTree(mockTaskTree).some((c) => c.parentId === t.id)
+)!;
+const stalled: StalledTasks = {
+  stalledAfterDays: 3,
+  tasks: [{ id: stalledLeaf.id, title: stalledLeaf.title, reason: "NO_RECENT_UPDATE", idleDays: 5 }],
+};
+
+async function renderDashboard(stalledResult: StalledTasks | Error = stalled) {
   vi.spyOn(projectApi, "get").mockResolvedValue(mockProjects[0]);
   vi.spyOn(projectApi, "members").mockResolvedValue(mockMembers);
   vi.spyOn(projectApi, "tasks").mockResolvedValue(mockTaskTree);
   vi.spyOn(projectApi, "progress").mockRejectedValue(new Error("no progress"));
   vi.spyOn(githubApi, "listRecentActivity").mockResolvedValue([activity]);
+  if (stalledResult instanceof Error) {
+    vi.spyOn(projectApi, "stalledTasks").mockRejectedValue(stalledResult);
+  } else {
+    vi.spyOn(projectApi, "stalledTasks").mockResolvedValue(stalledResult);
+  }
   const params = Object.assign(Promise.resolve({ id: "1" }), {
     status: "fulfilled",
     value: { id: "1" },
@@ -97,5 +114,33 @@ describe("모바일 Dashboard 배치", () => {
   it("최근 활동 링크는 높이 24px 이상이다", async () => {
     await renderDashboard();
     expect(screen.getByRole("link", { name: /진행률 차트 색상 접근성 개선/ })).toHaveClass("min-h-6");
+  });
+});
+
+describe("11회차 C: 정체 Task · 진행률 근거 · 업무량", () => {
+  it("정체 Task는 요약 바로 아래(상태 분포 위)에 이유와 함께 보이고, 누르면 Task Tree에서 연다", async () => {
+    await renderDashboard();
+    const heading = screen.getByRole("heading", { name: /멈춘 Task/ });
+    expect(follows(heading, screen.getByRole("heading", { name: "Task 상태 분포" }))).toBe(true);
+    expect(screen.getByText("5일째 활동 없음")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: stalledLeaf.title })).toHaveAttribute(
+      "href",
+      `/projects/1/tasks?task=${stalledLeaf.id}`
+    );
+  });
+
+  it("정체 API가 없는 서버(404 등)면 카드를 숨기고 나머지는 그대로 보인다", async () => {
+    await renderDashboard(new Error("404"));
+    expect(screen.queryByRole("heading", { name: /멈춘 Task/ })).toBeNull();
+    expect(screen.getByRole("heading", { name: "팀원별 업무량" })).toBeInTheDocument();
+  });
+
+  it("'근거 보기'는 완료 리프 수 ÷ 전체 리프 수와 기능별 Task 목록을 보여준다", async () => {
+    await renderDashboard();
+    fireEvent.click(screen.getByRole("button", { name: "근거 보기" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText(/이렇게 계산했어요/)).toBeInTheDocument();
+    expect(within(dialog).getByRole("list", { name: "기능별 근거" })).toBeInTheDocument();
+    expect(within(dialog).getByText(mockTaskTree[0].title)).toBeInTheDocument();
   });
 });

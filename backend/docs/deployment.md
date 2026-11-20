@@ -78,7 +78,8 @@
 
 - [ ] `GET /` 응답, 로그인 → `/auth/callback` → `/users/me`
 - [ ] 저장소 연결 → Issue/PR 조회 → 매핑 → 동기화 → 진행률 변화
-- [ ] PR 본문에 `Task: <id>`를 넣은 PR로 동기화 시 자동 매핑
+- [ ] PR 본문에 `Task: <id>`를 넣은 PR로 동기화 → `GET /projects/:id/link-suggestions`에 추천이 생기고(매핑은 아직 없음), 수락하면 매핑이 만들어지는지
+- [ ] 마이그레이션 `20261115120000_add_link_suggestions`가 배포 DB에 적용됐는지(`prisma migrate deploy`)
 - [ ] Task에서 Issue 만들기 → GitHub에 생성·매핑 확인
 - [ ] Discord "테스트 전송", 다음 날 아침 자동 요약
 - [ ] `pg_dump`로 시연 데이터 백업
