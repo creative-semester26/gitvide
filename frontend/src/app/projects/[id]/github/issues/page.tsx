@@ -11,6 +11,7 @@ import {
   Select,
   SelectContent,
   SelectItem,
+  SelectSeparator,
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
@@ -42,6 +43,9 @@ const filterTabs = ["전체", "OPEN", "CLOSED", "MERGED"] as const satisfies rea
 function tabLabel(tab: (typeof filterTabs)[number]) {
   return tab === "전체" ? tab : GITHUB_ITEM_STATE_LABEL[tab];
 }
+
+/** Select는 null 값을 고를 수 없어 "연결 해제"를 이 값으로 표현한다(task-tree.tsx의 ROOT_PARENT와 같은 방식). */
+const UNLINK_VALUE = "__unlink__";
 
 function initial(name: string) {
   return name.slice(0, 1);
@@ -143,6 +147,7 @@ export default function GithubIssuesPage({
         if (!existing) return;
         await githubApi.unlinkTaskItem(id, existing.id);
         setLinks((prev) => prev.filter((link) => link.id !== existing.id));
+        toast.success(`#${item.number}의 Task 연결을 해제했어요`);
         return;
       }
       // 같은 항목을 다른 Task로 옮기는 경우: 서버가 중복 매핑을 409로 막으므로 먼저 해제한다.
@@ -347,9 +352,18 @@ export default function GithubIssuesPage({
                 <Select
                   disabled={!linksAvailable}
                   value={mappedTask?.id ?? ""}
-                  onValueChange={(value: string | null) =>
-                    handleMap(item, value || null)
-                  }
+                  onValueChange={(value: string | null, details) => {
+                    // Base UI는 선택지 목록이 바뀔 때 현재 값이 목록에 없으면(매핑 없음 = "") 사용자 조작 없이
+                    // null로 바꾸며 이 콜백을 부른다(reason "none"). 이를 해제로 처리하면 연결 직후 "연결 해제"
+                    // 항목이 생기는 순간 방금 만든 매핑이 풀리므로 null은 무시한다.
+                    // 해제는 목록에서 직접 고른 경우("item-press")만 한다. 닫힌 상자에서 글자로 고르는
+                    // typeahead("none")로 실수로 풀리지 않게 하기 위해서다.
+                    if (value === UNLINK_VALUE) {
+                      if (details.reason === "item-press") void handleMap(item, null);
+                      return;
+                    }
+                    if (value) void handleMap(item, value);
+                  }}
                 >
                   <SelectTrigger
                     className="w-full sm:w-48"
@@ -370,6 +384,15 @@ export default function GithubIssuesPage({
                         {task.title}
                       </SelectItem>
                     ))}
+                    {/* 매핑이 있을 때만(삭제된 Task에 남은 매핑 포함) 해제를 고를 수 있다. GitHub의 Issue/PR은 바뀌지 않는다. */}
+                    {link && (
+                      <>
+                        <SelectSeparator />
+                        <SelectItem value={UNLINK_VALUE} className="text-destructive">
+                          연결 해제
+                        </SelectItem>
+                      </>
+                    )}
                   </SelectContent>
                 </Select>
               </CardContent>

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { CreateIssueDialog } from "@/components/create-issue-dialog";
 import { ApiError } from "@/lib/api";
@@ -83,17 +83,119 @@ describe("CreateIssueDialog", () => {
     expect(screen.getByText("이 프로젝트에 대한 권한이 없어요")).toBeInTheDocument();
   });
 
-  it("미리보기는 본문을 줄바꿈을 살린 글자로 보여 준다", async () => {
-    vi.spyOn(githubApi, "getIssueDraft").mockResolvedValue(draft);
+  it("미리보기는 Markdown을 제목·체크리스트·문단으로 그린다", async () => {
+    vi.spyOn(githubApi, "getIssueDraft").mockResolvedValue({
+      title: "JWT 재발급",
+      body: "## 개요\n\n만료된 토큰을 **다시** 받는다.\n\n- [ ] 재발급 API\n- [x] 쿠키 경로\n\nTask: task-1",
+    });
     renderDialog();
     await screen.findByLabelText("본문");
 
     await userEvent.click(screen.getByRole("button", { name: "미리보기" }));
 
-    const preview = screen.getByTestId("issue-body-preview");
-    expect(preview.textContent).toBe(draft.body);
-    expect(preview).toHaveClass("whitespace-pre-wrap");
+    const preview = within(screen.getByTestId("issue-body-preview"));
+    expect(preview.getByRole("heading", { level: 2, name: "개요" })).toBeInTheDocument();
+    expect(preview.getByText("다시").tagName).toBe("STRONG");
+    expect(preview.getByText(/만료된 토큰을/).tagName).toBe("P");
+    expect(preview.getByText("Task: task-1").tagName).toBe("P");
+
+    const boxes = preview.getAllByRole("checkbox");
+    expect(boxes).toHaveLength(2);
+    expect(boxes[0]).not.toBeChecked();
+    expect(boxes[1]).toBeChecked();
+    // 미리보기에서 눌러 본문이 바뀌지 않도록 잠겨 있다.
+    boxes.forEach((box) => expect(box).toBeDisabled());
+    expect(preview.queryByText(/\[ \]/)).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "미리보기" })).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("미리보기는 링크·목록·코드 블록을 그리고, 링크는 새 탭으로 연다", async () => {
+    vi.spyOn(githubApi, "getIssueDraft").mockResolvedValue({
+      title: "t",
+      body: [
+        "1. 첫째",
+        "2. 둘째",
+        "",
+        "[명세](https://github.com/o/r/blob/main/docs/api.md) 참고, `apiFetch` 사용",
+        "",
+        "```ts",
+        "const a = 1;",
+        "```",
+      ].join("\n"),
+    });
+    renderDialog();
+    await screen.findByLabelText("본문");
+    await userEvent.click(screen.getByRole("button", { name: "미리보기" }));
+
+    const root = screen.getByTestId("issue-body-preview");
+    const preview = within(root);
+    expect(preview.getAllByRole("listitem").map((li) => li.textContent)).toEqual(["첫째", "둘째"]);
+    expect(root.querySelector("ol")).not.toBeNull();
+
+    const link = preview.getByRole("link", { name: "명세" });
+    expect(link).toHaveAttribute("href", "https://github.com/o/r/blob/main/docs/api.md");
+    expect(link).toHaveAttribute("target", "_blank");
+    expect(link).toHaveAttribute("rel", "noopener noreferrer");
+
+    expect(preview.getByText("apiFetch").tagName).toBe("CODE");
+    const block = root.querySelector("pre code");
+    expect(block?.textContent).toBe("const a = 1;\n");
+  });
+
+  it("미리보기는 본문의 HTML·스크립트를 요소로 만들지 않고 위험한 주소를 막는다", async () => {
+    vi.spyOn(githubApi, "getIssueDraft").mockResolvedValue({
+      title: "t",
+      body: [
+        '<script>window.__xss = 1</script>',
+        "",
+        '<img src="x" onerror="window.__xss = 2">',
+        "",
+        "[눌러 보기](javascript:alert(1))",
+        "",
+        "![그림](https://example.com/a.png)",
+      ].join("\n"),
+    });
+    renderDialog();
+    await screen.findByLabelText("본문");
+    await userEvent.click(screen.getByRole("button", { name: "미리보기" }));
+
+    const root = screen.getByTestId("issue-body-preview");
+    expect(root.querySelector("script")).toBeNull();
+    expect(root.querySelector("img")).toBeNull();
+    expect(root.querySelector("[onerror]")).toBeNull();
+    expect((window as unknown as { __xss?: number }).__xss).toBeUndefined();
+
+    // javascript: 주소는 지워진다.
+    const unsafe = within(root).getByText("눌러 보기").closest("a");
+    expect(unsafe?.getAttribute("href") ?? "").not.toMatch(/javascript:/i);
+
+    // 이미지는 불러오지 않고 링크로만 보여 준다.
+    expect(within(root).getByRole("link", { name: "[이미지: 그림]" })).toHaveAttribute(
+      "href",
+      "https://example.com/a.png"
+    );
+  });
+
+  it("미리보기를 보고 작성으로 돌아와도 원문과 수정 내용이 그대로다", async () => {
+    vi.spyOn(githubApi, "getIssueDraft").mockResolvedValue(draft);
+    const create = vi.spyOn(githubApi, "createIssueFromTask").mockResolvedValue(created);
+    renderDialog();
+    const body = await screen.findByLabelText("본문");
+
+    fireEvent.change(body, { target: { value: "## 고친 본문\n\n- [ ] 할 일\n\nTask: task-1" } });
+    await userEvent.click(screen.getByRole("button", { name: "미리보기" }));
+    expect(screen.getByRole("heading", { name: "고친 본문" })).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "작성" }));
+    expect(screen.queryByTestId("issue-body-preview")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("본문")).toHaveValue("## 고친 본문\n\n- [ ] 할 일\n\nTask: task-1");
+
+    // 서버에는 렌더링 결과가 아니라 Markdown 원문을 보낸다.
+    await userEvent.click(screen.getByRole("button", { name: "GitHub에 Issue 만들기" }));
+    expect(create).toHaveBeenCalledWith("task-1", {
+      title: draft.title,
+      body: "## 고친 본문\n\n- [ ] 할 일\n\nTask: task-1",
+    });
   });
 
   it("본문에서 Task 줄을 지우면 자동 연결 안내를 보여 주지만 만들 수는 있다", async () => {
