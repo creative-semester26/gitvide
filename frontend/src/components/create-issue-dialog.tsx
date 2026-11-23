@@ -20,6 +20,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { MarkdownPreview } from "@/components/markdown-preview";
 import { Textarea } from "@/components/ui/textarea";
 import { describeApiError } from "@/lib/api-error-messages";
 import { githubApi, type CreatedIssue } from "@/lib/services/github";
@@ -399,16 +400,16 @@ function IssueForm({
               }
             />
             {preview && (
-              <div
+              // 원문 HTML은 그리지 않는다(MarkdownPreview 안전 장치 참고). GitHub 표시와 세부 모양은 조금 다를 수 있다.
+              <MarkdownPreview
                 data-testid="issue-body-preview"
-                className="max-h-80 min-h-40 overflow-y-auto rounded-md border border-border bg-muted/40 p-3 text-sm whitespace-pre-wrap text-foreground"
-              >
-                {body}
-              </div>
+                source={body}
+                className="max-h-80 min-h-40 overflow-y-auto rounded-md border border-border bg-muted/40 p-3 text-sm text-foreground"
+              />
             )}
             <p className="text-xs text-muted-foreground">
               {body.length.toLocaleString()}/{BODY_MAX.toLocaleString()}자 ·
-              마크다운은 GitHub에서 서식이 적용돼요
+              마크다운 서식은 미리보기에서 확인할 수 있어요
             </p>
             {missingTaskLine && (
               <p
