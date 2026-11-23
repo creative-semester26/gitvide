@@ -65,6 +65,21 @@ const tasksByProject = new Map<string, FlatTask[]>([["1", clone(mockFlatTasks)]]
 
 const members: Member[] = clone(mockMembers);
 
+/**
+ * 팀원 초대(POST /projects/:projectId/members)로 늘어난 멤버. 목업 기본 4인 팀은 모든 프로젝트가
+ * 공유하므로, 초대한 사람만 프로젝트별로 따로 둔다.
+ */
+const invitedMembersByProject = new Map<string, Member[]>();
+
+/**
+ * GitVide에 가입했지만 기본 팀에 없는 사용자. 서버는 가입 사용자만 GitHub 아이디로 찾을 수 있으므로
+ * 이 목록에 없는 아이디는 USER_NOT_FOUND다.
+ */
+const MOCK_SIGNED_UP_USERS: Array<Member["user"]> = [
+  { id: "u-invite-1", githubId: "9001", githubLogin: "new-teammate", name: "새 팀원", profileUrl: null },
+  { id: "u-invite-2", githubId: "9002", githubLogin: "design-lead", name: "디자인 리드", profileUrl: null },
+];
+
 let repositories: Repository[] = clone(mockRepositories);
 
 // 연결 상태는 서버처럼 프로젝트의 repositoryFullName 하나로만 관리한다(별도 연결 테이블 없음).
@@ -676,8 +691,33 @@ export const db = {
      * GET /projects/:projectId/members 응답. 실제 서버처럼 역할·공개 프로필만 준다.
      * 목업은 모든 프로젝트가 같은 4인 팀을 공유한다.
      */
-    list(): Member[] {
-      return members;
+    list(projectId?: string): Member[] {
+      if (!projectId) return members;
+      return [...members, ...(invitedMembersByProject.get(projectId) ?? [])];
+    },
+    /**
+     * POST /projects/:projectId/members(팀원 A). 서버처럼 GitHub 아이디는 대소문자를 무시하고 찾는다.
+     * 가입 사용자가 아니면 404 USER_NOT_FOUND, 이미 멤버면 409 PROJECT_MEMBER_ALREADY_EXISTS.
+     */
+    add(projectId: string, githubLogin: string, role: "ADMIN" | "MEMBER"): Member {
+      const login = githubLogin.toLowerCase();
+      const current = db.members.list(projectId);
+      if (current.some((m) => m.user.githubLogin?.toLowerCase() === login)) {
+        throw new MockApiError("PROJECT_MEMBER_ALREADY_EXISTS", "이미 프로젝트 멤버입니다.", 409);
+      }
+      const user = MOCK_SIGNED_UP_USERS.find((u) => u.githubLogin?.toLowerCase() === login);
+      if (!user) {
+        throw new MockApiError(
+          "USER_NOT_FOUND",
+          "해당 GitHub 아이디로 가입한 사용자를 찾을 수 없습니다.",
+          404
+        );
+      }
+      const member: Member = { id: createId("m"), role, createdAt: now(), user: clone(user) };
+      ensure(invitedMembersByProject, projectId).push(member);
+      const project = projects.find((p) => p.id === projectId);
+      if (project) project.memberCount = db.members.list(projectId).length;
+      return member;
     },
   },
 
@@ -800,6 +840,32 @@ ${draft.body}`,
       const depth = (path: string) => path.split("/").length;
       files.sort((a, b) => depth(a.path) - depth(b.path) || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
       return { files, truncated: false, omittedFileCount: 0 };
+    },
+    /**
+     * 연결 저장소 문서로 프로젝트 제목·설명 초안(12회차 팀원 A). DB에 저장하지 않는다.
+     * 서버처럼 문서 경로 형식을 먼저 검사하고, 목록에 없는 문서는 NOT_FOUND로 건너뛴다.
+     * 목업 저장소는 모두 README가 있다고 보고, 저장소 이름으로 제목을 만든다.
+     */
+    descriptionDraft(projectId: string, documentPaths?: unknown) {
+      const paths = validateDocumentPaths(documentPaths);
+      const repositoryFullName = requireLinkedRepository(projectId);
+      const repoName = repositoryFullName.split("/").pop() ?? repositoryFullName;
+      const name = repoName.replace(/[-_.]+/g, " ").trim() || repoName;
+      const { documents, skippedDocuments } = draftDocuments(projectId, repositoryFullName, paths);
+      return {
+        repositoryFullName,
+        name,
+        description:
+          `${name}은(는) 소규모 개발팀이 함께 쓰는 웹 서비스예요. README에 적힌 목표를 바탕으로 정리했어요.\n` +
+          "- GitHub 로그인과 팀 프로젝트 관리\n- 기능 단위 Task 분해와 진행 상황 추적\n- 팀원별 진행률 대시보드",
+        readme: {
+          path: MOCK_README_PATH,
+          htmlUrl: `https://github.com/${repositoryFullName}#readme`,
+          truncated: false,
+        },
+        documents,
+        skippedDocuments,
+      };
     },
     /**
      * 저장소 기반 Task Tree 초안(팀원 B 10주차, 협의 전 초안). DB에 저장하지 않는다.
@@ -962,6 +1028,7 @@ ${draft.body}`,
 export function resetDb() {
   projects = clone(mockProjects);
   webhookByProject.clear();
+  invitedMembersByProject.clear();
   tasksByProject.clear();
   tasksByProject.set("1", clone(mockFlatTasks));
   repositories = clone(mockRepositories);
