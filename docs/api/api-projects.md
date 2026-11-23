@@ -173,6 +173,42 @@ OWNER 멤버는 역할 변경과 제거가 모두 금지됩니다.
 
 기존 AI Task 생성·저장 흐름 앞에 프로젝트 멤버 권한 검사가 적용됩니다. 비멤버 요청은 AI 호출 제한 횟수를 소비하거나 OpenAI 비용을 발생시키기 전에 거부됩니다.
 
+## 프로젝트 제목·설명 초안 (12회차, 팀원 A)
+
+`POST /projects/:projectId/description-drafts`
+
+연결 저장소의 README와 사용자가 고른 문서(.md/.txt)를 AI가 읽고 프로젝트 이름·설명을 추천합니다. 새 프로젝트 만들기 2단계(Issue #17)에서 씁니다. **저장하지 않는 초안**이라 `200`이며, 화면이 사용자 확인·수정을 받은 뒤 `PATCH /projects/:projectId`로 저장합니다.
+
+- 권한: 프로젝트 멤버. 연결된 저장소와 요청자의 GitHub 토큰이 필요합니다(`GithubService.getRepositoryContext`).
+- AI 호출 제한(사용자당, AI Task 생성과 같은 한도)을 하나 씁니다. 권한·저장소·GitHub 조회에서 실패하면 쓰지 않습니다.
+- 요청 본문(선택): `{ "documentPaths": ["docs/plan.md"] }` — 최대 3개, 검증은 저장소 기반 Task Tree 초안과 같습니다(`docs/api/api-github.md` "선택 문서 추가"). 고를 수 있는 문서 목록은 `GET /projects/:projectId/repository-task-drafts/documents`로 받습니다.
+
+```json
+{
+  "repositoryFullName": "creative-semester26/gitvide",
+  "name": "GitVide",
+  "description": "GitHub를 쓰는 소규모 개발팀을 위한 ...
+- AI Task 분해
+- 진행률 Dashboard",
+  "readme": { "path": "README.md", "htmlUrl": "https://github.com/...", "truncated": false },
+  "documents": [{ "path": "docs/plan.md", "htmlUrl": "https://github.com/...", "truncated": false }],
+  "skippedDocuments": [{ "path": "docs/old.md", "reason": "NOT_FOUND" }]
+}
+```
+
+- `name`(최대 100자)·`description`(최대 5,000자)은 `PATCH /projects/:projectId` 검증을 그대로 통과합니다. AI가 이름을 비워 보내면 저장소 이름(`git-vide` → `git vide`)으로 채웁니다.
+- AI에는 README 앞 8,000자, 문서는 하나당 4,000자·합계 10,000자까지만 넘깁니다. 잘렸으면 `truncated: true`.
+- `skippedDocuments.reason`: GitHub 조회 단계 `NOT_FOUND`·`NOT_FILE`·`TOO_LARGE`·`NOT_TEXT`, AI 입력 단계 `EMPTY`·`DUPLICATE_README`·`TOTAL_LIMIT`.
+- 문서 내용은 JSON 데이터로만 넘기고, 그 안의 지시문은 따르지 않도록 지시합니다.
+
+| HTTP | 오류 코드 | 상황 |
+|---:|---|---|
+| 400 | `VALIDATION_ERROR` | `documentPaths` 형식 오류(GitHub·AI 호출 전), README와 읽을 수 있는 문서가 모두 없음 |
+| 403 | `PROJECT_ACCESS_DENIED` | 프로젝트 멤버가 아님 |
+| 404 | `NOT_FOUND` | 프로젝트에 연결된 저장소가 없음 |
+| 429 | `AI_RATE_LIMIT_EXCEEDED` | AI 호출 제한 초과 |
+| 502 | `GITHUB_API_ERROR` | 토큰 만료·권한·rate limit 등 저장소 전체 문제 |
+
 ## 주요 오류 코드
 
 | HTTP | 오류 코드 | 의미 |

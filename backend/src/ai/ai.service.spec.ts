@@ -2,6 +2,11 @@ import { ConfigService } from '@nestjs/config';
 import OpenAI from 'openai';
 import { AiService } from './ai.service';
 import {
+  PROJECT_DESCRIPTION_DRAFT_INSTRUCTIONS,
+  ProjectDescriptionContentEmptyError,
+  ProjectDescriptionEmptyResponseError,
+} from './project-description-draft';
+import {
   REPOSITORY_DOCUMENT_INSTRUCTIONS,
   REPOSITORY_TASK_INSTRUCTIONS,
   RepositoryAnalysisInput,
@@ -358,6 +363,57 @@ describe('AiService', () => {
 
       await expect(service.generateRepositoryTaskDraft(repositoryInput())).rejects.toThrow(
         'AI response was not completed: incomplete',
+      );
+    });
+  });
+
+  describe('generateProjectDescriptionDraft', () => {
+    const descriptionInput = {
+      repositoryFullName: 'team/gitvide',
+      readme: { path: 'README.md', content: '# GitVide\nAI Task 분해 대시보드' },
+      documents: [{ path: 'docs/plan.md', content: '기획안' }],
+    };
+
+    it('제목·설명 지시문과 JSON 입력으로 한 번 호출하고 다듬은 초안을 돌려준다', async () => {
+      parseMock.mockResolvedValue({
+        status: 'completed',
+        output_parsed: { name: '"GitVide"', description: '팀을 위한 대시보드.\n- AI Task 분해' },
+      });
+
+      const draft = await service.generateProjectDescriptionDraft(descriptionInput);
+
+      expect(parseMock).toHaveBeenCalledTimes(1);
+      const request = parseMock.mock.calls[0][0];
+      expect(request.instructions).toBe(PROJECT_DESCRIPTION_DRAFT_INSTRUCTIONS);
+      expect(request.text.format.name).toBe('project_description_draft');
+      expect(JSON.parse(request.input)).toEqual({
+        repository: 'team/gitvide',
+        readme: descriptionInput.readme,
+        documents: descriptionInput.documents,
+      });
+      expect(draft).toEqual({
+        name: 'GitVide',
+        description: '팀을 위한 대시보드.\n- AI Task 분해',
+        source: {
+          readme: { path: 'README.md', truncated: false },
+          documents: [{ path: 'docs/plan.md', truncated: false }],
+          skipped: [],
+        },
+      });
+    });
+
+    it('README·문서가 모두 비어 있으면 AI를 부르지 않는다', async () => {
+      await expect(
+        service.generateProjectDescriptionDraft({ repositoryFullName: 'team/x', readme: null, documents: [] }),
+      ).rejects.toBeInstanceOf(ProjectDescriptionContentEmptyError);
+      expect(parseMock).not.toHaveBeenCalled();
+    });
+
+    it('설명이 빈 응답은 거부한다', async () => {
+      parseMock.mockResolvedValue({ status: 'completed', output_parsed: { name: 'X', description: '' } });
+
+      await expect(service.generateProjectDescriptionDraft(descriptionInput)).rejects.toBeInstanceOf(
+        ProjectDescriptionEmptyResponseError,
       );
     });
   });

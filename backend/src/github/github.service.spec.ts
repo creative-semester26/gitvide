@@ -407,6 +407,25 @@ describe('GithubService', () => {
     });
   });
 
+  describe('listUserRepositories (GET /github/repos)', () => {
+    it('프로젝트 권한 확인 없이 사용자 토큰으로 /user/repos를 같은 조건으로 호출한다', async () => {
+      fetchMock.mockResolvedValue(jsonResponse([repositoryFixture()]));
+
+      const repos = await service.listUserRepositories('user-1');
+
+      expect(projectAccess.requireAdmin).not.toHaveBeenCalled();
+      expect(users.getGithubAccessToken).toHaveBeenCalledWith('user-1');
+      const [url] = fetchMock.mock.calls[0] as [URL, RequestInit];
+      expect(url.origin + url.pathname).toBe('https://api.github.com/user/repos');
+      expect(Object.fromEntries(url.searchParams)).toEqual({
+        affiliation: 'owner,collaborator,organization_member',
+        sort: 'updated',
+        per_page: '100',
+      });
+      expect(repos.map((repo) => repo.fullName)).toEqual(['dahye-iris/my-notes']);
+    });
+  });
+
   describe('listRepositories', () => {
     it('GitHub /user/repos를 affiliation, sort=updated, per_page=100으로 호출한다', async () => {
       fetchMock.mockResolvedValue(jsonResponse([]));

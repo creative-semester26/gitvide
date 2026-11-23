@@ -16,6 +16,7 @@ import { SnapshotsModule } from './snapshots/snapshots.module';
 import { TaskIssuesModule } from './task-issues/task-issues.module';
 import { DiscordModule } from './discord/discord.module';
 import { TaskIssueAiDraftsModule } from './task-issue-ai-drafts/task-issue-ai-drafts.module';
+import { ProjectDescriptionDraftsModule } from './project-description-drafts/project-description-drafts.module';
 
 @Module({
   imports: [
@@ -36,6 +37,7 @@ import { TaskIssueAiDraftsModule } from './task-issue-ai-drafts/task-issue-ai-dr
     TaskIssuesModule,
     DiscordModule,
     TaskIssueAiDraftsModule,
+    ProjectDescriptionDraftsModule,
   ],
   controllers: [AppController],
 })

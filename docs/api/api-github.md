@@ -28,6 +28,12 @@ Repository·Issue·PR 목록은 모두 GitHub API의 **첫 페이지(최대 100�
 - Repository: 최근 갱신순 (`sort=updated`)
 - Issue / PR: 최근 생성순. Issue 목록은 PR을 제외하므로 100개보다 적을 수 있습니다.
 
+## 내 저장소 목록 (프로젝트 없이, 12회차 팀원 A)
+
+`GET /github/repos`
+
+새 프로젝트 만들기 1단계(Issue #17)에서 **프로젝트를 만들기 전에** 연결할 저장소를 고르는 데 씁니다. 로그인만 필요하고 프로젝트 권한은 보지 않습니다(본인 GitHub 토큰으로 본인이 볼 수 있는 저장소만 나옵니다). 대상·정렬(최근 갱신순)·개수(최대 100개)·응답 형식은 아래 `GET /projects/:projectId/github/repos`와 같습니다.
+
 ## 연결 가능한 저장소 목록
 
 `GET /projects/:projectId/github/repos`
