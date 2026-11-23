@@ -1,5 +1,5 @@
 import { apiDelete, apiGet, apiPatch, apiPost } from "@/lib/api";
-import type { Member } from "@/lib/domains/member";
+import type { Member, MemberRole } from "@/lib/domains/member";
 import type { Project } from "@/lib/domains/project";
 import type {
   FlatTask,
@@ -73,6 +73,35 @@ export type StalledTasks = {
   tasks: Array<{ id: string; title: string; reason: StalledReason; idleDays: number }>;
 };
 
+/** POST /projects/:projectId/members 요청 본문. role을 생략하면 MEMBER, ADMIN은 소유자만 지정할 수 있다. */
+export type AddMemberInput = { githubLogin: string; role?: Exclude<MemberRole, "OWNER"> };
+
+/** 고른 문서 중 AI에 넘기지 못한 이유(GitHub 조회 단계 + AI 입력 단계) */
+export type DescriptionDraftSkipReason =
+  | "NOT_FOUND"
+  | "NOT_FILE"
+  | "TOO_LARGE"
+  | "NOT_TEXT"
+  | "EMPTY"
+  | "DUPLICATE_README"
+  | "TOTAL_LIMIT"
+  | "INVALID_PATH"
+  | "UNSUPPORTED_EXTENSION"
+  | "EXCLUDED";
+
+/**
+ * POST /projects/:projectId/description-drafts 응답(12회차 팀원 A, docs/api/api-projects.md).
+ * 저장하지 않은 초안이다. name·description은 PATCH /projects/:projectId 검증을 그대로 통과한다.
+ */
+export type ProjectDescriptionDraft = {
+  repositoryFullName: string;
+  name: string;
+  description: string;
+  readme: { path: string; htmlUrl: string | null; truncated: boolean } | null;
+  documents: Array<{ path: string; htmlUrl: string | null; truncated: boolean }>;
+  skippedDocuments: Array<{ path: string; reason: DescriptionDraftSkipReason }>;
+};
+
 /** POST /api/projects/{id}/task-generations 응답. */
 export type TaskGenerationResult = {
   tasks: GeneratedTaskNode[];
@@ -115,6 +144,25 @@ export const projectApi = {
   /** 역할과 공개 프로필만 온다. 담당 건수·완료율은 calcMemberStats로 Task에서 산출한다. */
   members(projectId: string) {
     return apiGet<Member[]>(`/api/projects/${projectId}/members`);
+  },
+
+  /**
+   * GitHub 아이디로 팀원을 초대한다(OWNER·ADMIN). GitVide에 한 번 이상 로그인한 사람만 찾을 수 있다.
+   * 없으면 404 USER_NOT_FOUND, 이미 멤버면 409 PROJECT_MEMBER_ALREADY_EXISTS.
+   */
+  addMember(projectId: string, input: AddMemberInput) {
+    return apiPost<Member>(`/api/projects/${projectId}/members`, input);
+  },
+
+  /**
+   * 연결 저장소의 README와 고른 문서(최대 3개)로 프로젝트 제목·설명 초안을 받는다(12회차 팀원 A).
+   * 저장하지 않지만 AI 호출 횟수를 하나 쓴다. 저장소가 없으면 404, README·문서가 모두 없으면 400.
+   */
+  createDescriptionDraft(projectId: string, documentPaths: string[] = []) {
+    return apiPost<ProjectDescriptionDraft>(
+      `/api/projects/${projectId}/description-drafts`,
+      documentPaths.length > 0 ? { documentPaths } : undefined
+    );
   },
 
   /** 서버가 parentId로 조립한 트리를 그대로 준다. 같은 부모 아래에서는 생성 순서. */

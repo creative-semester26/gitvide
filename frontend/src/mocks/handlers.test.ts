@@ -1139,3 +1139,92 @@ describe("repository-task-drafts (팀원 B 10주차, 협의 전 초안)", () => 
     expect(!body.success && body.errorCode).toBe("TASK_TREE_TOO_DEEP");
   });
 });
+
+describe("새 프로젝트 만들기 마법사 (팀원 A 12회차, Issue #17)", () => {
+  it("GET /github/repos는 프로젝트 없이 내 저장소 목록을 준다", async () => {
+    const { status, body } = await call<Repository[]>("/api/github/repos");
+
+    expect(status).toBe(200);
+    if (!body.success) throw new Error("실패 응답");
+    expect(body.data.length).toBeGreaterThan(0);
+    expect(body.data[0]).toHaveProperty("fullName");
+  });
+
+  async function createConnectedProject(): Promise<string> {
+    const created = await call<Project>("/api/projects", json("POST", { name: "temp", description: "" }));
+    if (!created.body.success) throw new Error("실패 응답");
+    const id = created.body.data.id;
+    const repos = await call<Repository[]>("/api/github/repos");
+    if (!repos.body.success) throw new Error("실패 응답");
+    const readable = repos.body.data.find((repo) => repo.permissions.pull)!;
+    await call<RepositoryConnection>(
+      `/api/projects/${id}/github/repository`,
+      json("PUT", { repositoryFullName: readable.fullName })
+    );
+    return id;
+  }
+
+  it("description-drafts는 연결 저장소로 제목·설명 초안을 주고 저장하지 않는다", async () => {
+    const id = await createConnectedProject();
+
+    const { status, body } = await call<{
+      name: string;
+      description: string;
+      readme: { path: string } | null;
+      skippedDocuments: Array<{ path: string; reason: string }>;
+    }>(`/api/projects/${id}/description-drafts`, json("POST", { documentPaths: ["docs/none.md"] }));
+
+    expect(status).toBe(200);
+    if (!body.success) throw new Error("실패 응답");
+    expect(body.data.name).toBeTruthy();
+    expect(body.data.description).toBeTruthy();
+    expect(body.data.readme?.path).toBe("README.md");
+    expect(body.data.skippedDocuments).toEqual([{ path: "docs/none.md", reason: "NOT_FOUND" }]);
+    const project = await call<Project>(`/api/projects/${id}`);
+    if (!project.body.success) throw new Error("실패 응답");
+    expect(project.body.data.name).toBe("temp");
+  });
+
+  it("description-drafts는 저장소가 없으면 404, 문서를 4개 이상 고르면 400", async () => {
+    const created = await call<Project>("/api/projects", json("POST", { name: "no-repo", description: "" }));
+    if (!created.body.success) throw new Error("실패 응답");
+
+    const noRepo = await call(`/api/projects/${created.body.data.id}/description-drafts`, { method: "POST" });
+    expect(noRepo.status).toBe(404);
+
+    const invalid = await call(
+      `/api/projects/${created.body.data.id}/description-drafts`,
+      json("POST", { documentPaths: ["a.md", "b.md", "c.md", "d.md"] })
+    );
+    expect(invalid.status).toBe(400);
+  });
+
+  it("팀원 초대: 가입 사용자는 201로 추가되고 목록에 나온다. 없는 아이디·중복은 거부한다", async () => {
+    const created = await call<Project>("/api/projects", json("POST", { name: "team", description: "" }));
+    if (!created.body.success) throw new Error("실패 응답");
+    const id = created.body.data.id;
+
+    const added = await call<{ role: string; user: { githubLogin: string } }>(
+      `/api/projects/${id}/members`,
+      json("POST", { githubLogin: "New-Teammate", role: "ADMIN" })
+    );
+    expect(added.status).toBe(201);
+    if (!added.body.success) throw new Error("실패 응답");
+    expect(added.body.data).toMatchObject({ role: "ADMIN", user: { githubLogin: "new-teammate" } });
+
+    const list = await call<Array<{ user: { githubLogin: string | null } }>>(`/api/projects/${id}/members`);
+    if (!list.body.success) throw new Error("실패 응답");
+    expect(list.body.data.some((m) => m.user.githubLogin === "new-teammate")).toBe(true);
+
+    const duplicate = await call(`/api/projects/${id}/members`, json("POST", { githubLogin: "new-teammate" }));
+    expect(duplicate.status).toBe(409);
+    expect(duplicate.body).toMatchObject({ errorCode: "PROJECT_MEMBER_ALREADY_EXISTS" });
+
+    const unknown = await call(`/api/projects/${id}/members`, json("POST", { githubLogin: "nobody-here" }));
+    expect(unknown.status).toBe(404);
+    expect(unknown.body).toMatchObject({ errorCode: "USER_NOT_FOUND" });
+
+    const owner = await call(`/api/projects/${id}/members`, json("POST", { githubLogin: "design-lead", role: "OWNER" }));
+    expect(owner.status).toBe(400);
+  });
+});

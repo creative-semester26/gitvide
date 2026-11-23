@@ -372,11 +372,59 @@ export const handlers = [
     const projectId = params.id as string;
     return handle(() => {
       requireRole(projectId);
-      return ok(db.members.list());
+      return ok(db.members.list(projectId));
+    });
+  }),
+
+  // 팀원 초대(OWNER·ADMIN). role 생략은 MEMBER, OWNER는 지정할 수 없고 ADMIN은 소유자만 지정한다.
+  http.post("*/api/projects/:id/members", async ({ params, request }) => {
+    const projectId = params.id as string;
+    const body = (await request.json()) as { githubLogin?: unknown; role?: unknown };
+    return handle(() => {
+      const project = requireRole(projectId, ["OWNER", "ADMIN"]);
+      const githubLogin = typeof body.githubLogin === "string" ? body.githubLogin.trim() : "";
+      if (!githubLogin || githubLogin.length > 39) {
+        return fail("VALIDATION_ERROR", "GitHub 로그인 아이디를 입력해 주세요.");
+      }
+      const role = body.role ?? "MEMBER";
+      if (role !== "MEMBER" && role !== "ADMIN") {
+        return fail("INVALID_MEMBER_ROLE", "멤버 역할은 ADMIN 또는 MEMBER만 지정할 수 있습니다.");
+      }
+      if (role === "ADMIN" && project.myRole !== "OWNER") {
+        return fail("PROJECT_OWNER_REQUIRED", "프로젝트 소유자만 할 수 있습니다.", 403);
+      }
+      return ok(db.members.add(projectId, githubLogin, role), "요청 성공", 201);
+    });
+  }),
+
+  // --- 프로젝트 제목·설명 초안 (12회차 팀원 A, docs/api/api-projects.md) ---
+  // 저장하지 않으므로 200. 문서 경로 형식 검사가 권한 확인보다 먼저다(Task Tree 초안과 같음).
+  http.post("*/api/projects/:id/description-drafts", async ({ params, request }) => {
+    const projectId = params.id as string;
+    const text = await request.text();
+    return handle(() => {
+      let parsed: unknown = null;
+      try {
+        parsed = text ? JSON.parse(text) : null;
+      } catch {
+        throw new MockApiError("VALIDATION_ERROR", "요청 본문이 올바른 JSON이 아닙니다.");
+      }
+      const documentPaths =
+        parsed && typeof parsed === "object" && !Array.isArray(parsed)
+          ? (parsed as { documentPaths?: unknown }).documentPaths
+          : undefined;
+      validateDocumentPaths(documentPaths);
+      requireRole(projectId);
+      return ok(db.github.descriptionDraft(projectId, documentPaths));
     });
   }),
 
   // --- GitHub (팀원 B 6주차 구현, docs/api/api-github.md) ---
+  // 프로젝트 없이 내 저장소 목록(12회차 팀원 A). 새 프로젝트 만들기 1단계용, 프로젝트 권한을 보지 않는다.
+  http.get("*/api/github/repos", () => {
+    return ok(db.github.listRepositories());
+  }),
+
   // 연결할 수 있는 저장소 목록. 프로젝트 OWNER·ADMIN만.
   http.get("*/api/projects/:id/github/repos", ({ params }) => {
     return handle(() => {
