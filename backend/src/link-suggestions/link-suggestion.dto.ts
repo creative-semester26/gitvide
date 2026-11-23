@@ -15,6 +15,8 @@ export interface LinkSuggestionDto {
   taskId: string;
   taskTitle: string;
   reason: LinkSuggestionReason;
+  /** 12회차 B: CONTENT 추천의 근거 낱말(Task 제목에 쓰인 모양). BODY·BRANCH 추천은 빈 배열 */
+  matchedTerms: string[];
 }
 
 export interface LinkSuggestionRow {
@@ -29,6 +31,8 @@ export interface LinkSuggestionRow {
   githubState: GithubLinkState;
   taskId: string;
   reason: LinkSuggestionReason;
+  /** 컬럼 기본값은 빈 배열이다. 컬럼이 생기기 전 데이터·테스트 픽스처에는 없을 수 있다 */
+  matchedTerms?: string[] | null;
   task: { title: string };
 }
 
@@ -46,4 +50,5 @@ export const toLinkSuggestionDto = (row: LinkSuggestionRow): LinkSuggestionDto =
   taskId: row.taskId,
   taskTitle: row.task.title,
   reason: row.reason,
+  matchedTerms: row.matchedTerms ?? [],
 });

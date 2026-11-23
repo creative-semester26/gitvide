@@ -75,6 +75,48 @@ describe("LinkSuggestionsCard", () => {
     expect(within(row).getByText("PR 본문")).toBeInTheDocument();
   });
 
+  it("내용 기반 추천(CONTENT)은 '내용 유사' 뱃지와 겹친 낱말을 보여 준다", async () => {
+    vi.spyOn(githubApi, "listLinkSuggestions").mockResolvedValue([
+      {
+        ...member,
+        id: "ls3",
+        githubItemNumber: 41,
+        title: "feat(auth): implement GitHub OAuth login flow",
+        branch: "feature/oauth",
+        taskTitle: "GitHub OAuth 로그인 흐름 구현",
+        reason: "CONTENT",
+        matchedTerms: ["GitHub", "OAuth", "로그인", "흐름"],
+      },
+    ]);
+    render(<LinkSuggestionsCard projectId="1" onLinked={vi.fn()} />);
+
+    const row = await screen.findByRole("listitem", { name: /#41/ });
+    expect(within(row).getByText("내용 유사")).toBeInTheDocument();
+    expect(within(row).getByText("겹친 낱말: GitHub · OAuth · 로그인 · 흐름")).toBeInTheDocument();
+    expect(within(row).getByRole("button", { name: /연결/ })).toBeEnabled();
+  });
+
+  it("표기 기반 추천은 근거 낱말 줄을 보이지 않고, matchedTerms가 없는 예전 응답도 그대로 그린다", async () => {
+    vi.spyOn(githubApi, "listLinkSuggestions").mockResolvedValue([
+      { ...member, matchedTerms: [] },
+      outsider, // matchedTerms 필드 없음(12회차 이전 서버)
+    ]);
+    render(<LinkSuggestionsCard projectId="1" onLinked={vi.fn()} />);
+
+    expect(await screen.findByText("추천 연결 2건")).toBeInTheDocument();
+    expect(screen.queryByText(/겹친 낱말/)).not.toBeInTheDocument();
+  });
+
+  it("모르는 추천 이유가 오면 빈 뱃지 대신 원래 값을 보여 준다", async () => {
+    vi.spyOn(githubApi, "listLinkSuggestions").mockResolvedValue([
+      { ...member, reason: "FUTURE" as unknown as LinkSuggestion["reason"] },
+    ]);
+    render(<LinkSuggestionsCard projectId="1" onLinked={vi.fn()} />);
+
+    const row = await screen.findByRole("listitem", { name: /#38/ });
+    expect(within(row).getByText("FUTURE")).toBeInTheDocument();
+  });
+
   it("작성자를 알 수 없으면(탈퇴 계정, null) '알 수 없는 작성자'로 쓰고 외부 기여자로 경고한다", async () => {
     vi.spyOn(githubApi, "listLinkSuggestions").mockResolvedValue([
       { ...member, author: null, authorAssociation: null },

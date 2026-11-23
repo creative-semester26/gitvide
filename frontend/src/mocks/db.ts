@@ -82,6 +82,7 @@ const linksByProject = new Map<string, TaskGithubLink[]>([
  * 매핑 자동 추천 목업(팀원 D 제안 계약, docs/handoff/2026-11-link-suggestions-proposal.md).
  * PR #38은 팀원이 브랜치 이름으로 표기한 새 PR이라 기존 PR 목록에는 없고, 수락하면 목록에 넣는다.
  * PR #27은 외부 기여자가 포크에서 본문으로 표기한 뒤 닫은 PR(보안 검토가 짚은 경우)이다.
+ * PR #41은 Task 표기 없이 제목 내용이 비슷해 찾은 PR(12회차 B, CONTENT)이다.
  */
 const mockLinkSuggestions: { suggestion: LinkSuggestion; pull: MockGithubItem }[] = [
   {
@@ -99,6 +100,7 @@ const mockLinkSuggestions: { suggestion: LinkSuggestion; pull: MockGithubItem }[
       taskId: "t4-2",
       taskTitle: "Issue/PR 매핑 UI",
       reason: "BRANCH",
+      matchedTerms: [],
     },
     pull: { number: 38, title: "Issue/PR 매핑 추천 카드", state: "OPEN", assignees: [] },
   },
@@ -117,8 +119,29 @@ const mockLinkSuggestions: { suggestion: LinkSuggestion; pull: MockGithubItem }[
       taskId: "t2-3",
       taskTitle: "Issue/PR 상태 기반 진행률 계산",
       reason: "BODY",
+      matchedTerms: [],
     },
     pull: { number: 27, title: "README 오타 수정", state: "CLOSED", assignees: [] },
+  },
+  // 12회차 B: Task 표기 없이 제목 내용으로 찾은 열린 PR(CONTENT). 근거 낱말을 함께 준다.
+  {
+    suggestion: {
+      id: "ls3",
+      itemType: "pr",
+      githubItemNumber: 41,
+      title: "feat(chart): 진행률 차트 컴포넌트 색 토큰 적용",
+      htmlUrl: "https://github.com/creative-semester26/front/pull/41",
+      author: "yujin-choi",
+      authorAssociation: "MEMBER",
+      headRepoIsFork: false,
+      branch: "feature/chart-tokens",
+      githubState: "OPEN",
+      taskId: "t3-2",
+      taskTitle: "진행률 차트 컴포넌트",
+      reason: "CONTENT",
+      matchedTerms: ["진행률", "차트"],
+    },
+    pull: { number: 41, title: "feat(chart): 진행률 차트 컴포넌트 색 토큰 적용", state: "OPEN", assignees: [] },
   },
 ];
 const suggestionsByProject = new Map([["1", clone(mockLinkSuggestions)]]);

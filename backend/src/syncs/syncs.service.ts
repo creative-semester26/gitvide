@@ -13,6 +13,7 @@ import { GithubItemStatus, GithubRepositoryContext, GithubService } from '../git
 import { PrismaService } from '../prisma/prisma.service';
 import { ProgressSnapshotsService } from '../snapshots/progress-snapshots.service';
 import { TasksService } from '../tasks/tasks.service';
+import { findContentMatch } from './content-match';
 import { SyncResultDto } from './dto/sync-result.dto';
 import { extractTaskReferences } from './task-reference';
 
@@ -49,6 +50,8 @@ interface SuggestionCandidate {
   branch: string | null;
   state: GithubLinkState;
   reason: LinkSuggestionReason;
+  /** CONTENT 추천의 근거 낱말. BODY·BRANCH 추천은 빈 배열 */
+  matchedTerms: string[];
 }
 
 /** 한 번의 updateMany로 함께 갱신할 매핑 묶음 */
@@ -66,6 +69,7 @@ interface LinkUpdateGroup {
  * 3. 최근 PR의 본문·브랜치에서 Task 표기를 찾아 아직 매핑되지 않은 PR을 매핑 **추천**으로 저장 (task-reference.ts)
  *    — 10회차에는 바로 매핑했지만, 공개 저장소에서 외부인이 Task id를 적은 PR을 열고 닫는 것만으로 Task가
  *    완료되는 문제(2026-11-13 보안 검토)가 있어 11회차에 추천으로 바꿨다. 팀원이 수락해야 매핑이 된다.
+ *    12회차 B: Task 표기가 없는 열린 PR은 제목·본문 내용으로도 추천한다(CONTENT, findSuggestions 참고).
  * 4. 한 트랜잭션에서 매핑 상태·lastSyncedAt, 추천, 완료 Task, Project.lastSyncedAt, 오늘 진행률 스냅샷을 저장
  *
  * 매핑의 GitHub updated_at은 githubUpdatedAt에 저장한다(11회차 B, 정체 판정용). 같은 GitHub 응답에서 읽으므로
@@ -176,6 +180,12 @@ export class SyncsService {
    * 한 PR에 Task가 여러 개 적혀 있으면 첫 번째(본문 → 브랜치 순)만 쓴다. 같은 PR은 한 Task에만 매핑한다는
    * 수동 매핑 규칙(LINK_ALREADY_EXISTS)과 같다. 매핑이 이미 있는 PR은 Task가 달라도 건드리지 않는다.
    * 작성자·포크 여부를 함께 남겨, 화면이 외부 기여자 PR을 경고할 수 있게 한다.
+   *
+   * 12회차 B: Task 표기가 **없는 열린** PR은 제목·본문과 Task 제목의 내용 유사도로 추천한다(CONTENT, content-match.ts).
+   * - 표기가 있으면 표기만 따른다. 표기한 id가 이 프로젝트 Task가 아니어도 내용으로 대신 고르지 않는다(작성자 의도 존중).
+   * - 닫힌·병합된 PR은 내용으로 추천하지 않는다. 처음 동기화에서 지난 PR이 한꺼번에 추천되거나,
+   *   수락하자마자 Task가 완료되는 일을 막는다.
+   * - 미완료 리프 Task만, 애매하면 추천하지 않는다(findContentMatch). GitHub 호출은 늘지 않는다.
    */
   private async findSuggestions(
     context: GithubRepositoryContext,
@@ -189,51 +199,74 @@ export class SyncsService {
       per_page: AUTO_LINK_PULLS_PER_PAGE,
     });
 
-    const referenced = pulls
-      .map((pull) => ({
-        pull,
-        taskIds: extractTaskReferences({ body: pull.body, branch: pull.head?.ref }),
-      }))
-      .filter(({ taskIds }) => taskIds.length > 0);
-    if (referenced.length === 0) return [];
-
     const linkedPulls = new Set(
       links.filter((link) => link.type === GithubLinkType.PR).map((link) => link.issuePrNumber),
     );
-    const projectTaskIds = new Set(
-      (
-        await this.prisma.task.findMany({
-          where: { projectId, id: { in: [...new Set(referenced.flatMap((item) => item.taskIds))] } },
-          select: { id: true },
-        })
-      ).map((task) => task.id),
-    );
+    const withReferences = pulls.map((pull) => ({
+      pull,
+      taskIds: extractTaskReferences({ body: pull.body, branch: pull.head?.ref }),
+    }));
+    const referenced = withReferences.filter(({ taskIds }) => taskIds.length > 0);
+    const unreferencedOpen = withReferences
+      .filter(({ pull, taskIds }) => taskIds.length === 0 && pull.state === 'open' && !linkedPulls.has(pull.number))
+      .map(({ pull }) => pull);
+    if (referenced.length === 0 && unreferencedOpen.length === 0) return [];
 
     const candidates: SuggestionCandidate[] = [];
-    for (const { pull, taskIds } of referenced) {
-      if (linkedPulls.has(pull.number)) continue;
-      const taskId = taskIds.find((id) => projectTaskIds.has(id));
-      if (!taskId) continue;
-      linkedPulls.add(pull.number);
+    if (referenced.length > 0) {
+      const projectTaskIds = new Set(
+        (
+          await this.prisma.task.findMany({
+            where: { projectId, id: { in: [...new Set(referenced.flatMap((item) => item.taskIds))] } },
+            select: { id: true },
+          })
+        ).map((task) => task.id),
+      );
 
-      const branch = pull.head?.ref ?? null;
-      const reason = extractTaskReferences({ body: pull.body }).includes(taskId)
-        ? LinkSuggestionReason.BODY
-        : LinkSuggestionReason.BRANCH;
-      candidates.push({
-        taskId,
-        issuePrNumber: pull.number,
-        title: pull.title,
-        htmlUrl: pull.html_url,
-        author: pull.user?.login ?? null,
-        authorAssociation: pull.author_association ?? null,
-        headRepoIsFork: isForkPull(pull),
-        branch,
-        state: toGithubPullDto(pull).state,
-        reason,
+      for (const { pull, taskIds } of referenced) {
+        if (linkedPulls.has(pull.number)) continue;
+        const taskId = taskIds.find((id) => projectTaskIds.has(id));
+        if (!taskId) continue;
+        linkedPulls.add(pull.number);
+
+        const reason = extractTaskReferences({ body: pull.body }).includes(taskId)
+          ? LinkSuggestionReason.BODY
+          : LinkSuggestionReason.BRANCH;
+        candidates.push({ ...this.toSuggestionDisplay(pull), taskId, reason, matchedTerms: [] });
+      }
+    }
+
+    if (unreferencedOpen.length > 0) {
+      const tasks = await this.prisma.task.findMany({
+        where: { projectId },
+        select: { id: true, parentId: true, title: true, status: true },
       });
+      for (const pull of unreferencedOpen) {
+        const match = findContentMatch({ title: pull.title, body: pull.body }, tasks);
+        if (!match) continue;
+        candidates.push({
+          ...this.toSuggestionDisplay(pull),
+          taskId: match.taskId,
+          reason: LinkSuggestionReason.CONTENT,
+          matchedTerms: match.matchedTerms,
+        });
+      }
     }
     return candidates;
+  }
+
+  /** 추천에 함께 남기는 PR 표시 값(작성자·포크 여부 포함) */
+  private toSuggestionDisplay(pull: GithubPullResponse) {
+    return {
+      issuePrNumber: pull.number,
+      title: pull.title,
+      htmlUrl: pull.html_url,
+      author: pull.user?.login ?? null,
+      authorAssociation: pull.author_association ?? null,
+      headRepoIsFork: isForkPull(pull),
+      branch: pull.head?.ref ?? null,
+      state: toGithubPullDto(pull).state,
+    };
   }
 
   /**
@@ -288,6 +321,7 @@ export class SyncsService {
         headRepoIsFork: item.headRepoIsFork,
         branch: item.branch,
         githubState: item.state,
+        matchedTerms: item.matchedTerms,
       };
       const existing = existingSuggestions.get(item.issuePrNumber);
       if (!existing) {
