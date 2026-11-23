@@ -357,7 +357,12 @@ PRD "Issue / PR ↔ Task 매핑 자동 추천"의 1단계입니다. PR에 아래
 - 같은 PR의 추천은 프로젝트에서 한 건입니다. 확인 대기 중인 추천은 동기화 때마다 PR 제목·상태·작성자 정보를 새로 고치고, **무시했거나 이미 수락한 PR은 다시 추천하지 않습니다.**
 - 추천만으로는 Task 상태도 진행률도 바뀌지 않습니다. 수락해서 만들어진 매핑은 수동 매핑과 같은 완료 규칙(아래)을 따릅니다.
 - PR 목록 조회가 실패하면 다른 GitHub 오류처럼 동기화 전체가 실패합니다.
-- 2단계(제목이 비슷한 Task 추천)는 아직 없습니다. 화면에서 Task id를 복사하는 버튼은 프론트 담당과 협의 대상입니다.
+- **2단계 — 내용 기반 추천(12회차 팀원 B, `reason: CONTENT`):** Task 표기가 **없는 열린** PR은 제목·본문과 Task 제목의 내용 유사도로 추천합니다(`backend/src/syncs/content-match.ts`, AI 호출·추가 GitHub 호출 없음).
+  - 대상 Task는 완료되지 않은 리프 Task입니다. 점수 0.5 이상, 겹친 의미 있는 낱말 2개 이상(제목의 의미 있는 낱말이 1개뿐인 Task는 PR 제목에 그 낱말이 있을 때), 2위와 0.15 이상 차이가 날 때만 PR당 1개를 추천합니다. 애매하면 추천하지 않습니다.
+  - 표기가 있는 PR은 표기만 따릅니다. 표기한 id가 이 프로젝트 Task가 아니어도 내용으로 대신 고르지 않습니다. 닫힌·병합된 PR은 내용으로 추천하지 않습니다.
+  - 확인 대기 중인 내용 추천에 나중에 표기가 생기면 표기 기반 추천(`BODY`/`BRANCH`)으로 바뀝니다. 무시·수락한 PR을 다시 추천하지 않는 규칙은 같습니다.
+  - 한계: 한·영 대응은 자주 쓰는 개발 용어 사전만큼만 됩니다("workload"↔"업무량"처럼 사전에 없으면 맞히지 못하고 추천하지 않습니다). Task 설명 필드가 없어 Task는 제목만 봅니다.
+- 화면에서 Task id를 복사하는 버튼은 프론트 담당과 협의 대상입니다.
 
 ### 매핑 추천 조회·수락·무시 (11회차, 팀원 A)
 
@@ -382,7 +387,24 @@ PRD "Issue / PR ↔ Task 매핑 자동 추천"의 1단계입니다. PR에 아래
     "githubState": "OPEN",
     "taskId": "cm3x1abcdefghijklmnop",
     "taskTitle": "Issue/PR 매핑 UI",
-    "reason": "BRANCH"
+    "reason": "BRANCH",
+    "matchedTerms": []
+  },
+  {
+    "id": "cm3x9suggestion0002",
+    "itemType": "pr",
+    "githubItemNumber": 41,
+    "title": "feat(auth): implement GitHub OAuth login flow",
+    "htmlUrl": "https://github.com/owner/repo/pull/41",
+    "author": "yujin-choi",
+    "authorAssociation": "MEMBER",
+    "headRepoIsFork": false,
+    "branch": "feature/oauth",
+    "githubState": "OPEN",
+    "taskId": "cm3x2abcdefghijklmnop",
+    "taskTitle": "GitHub OAuth 로그인 흐름 구현",
+    "reason": "CONTENT",
+    "matchedTerms": ["GitHub", "OAuth", "로그인", "흐름"]
   }
 ]
 ```
@@ -391,7 +413,8 @@ PRD "Issue / PR ↔ Task 매핑 자동 추천"의 1단계입니다. PR에 아래
 - `headRepoIsFork`: 다른 저장소(포크)에서 온 PR이면 `true`. 포크 저장소가 삭제되어 출처를 알 수 없는 PR도 `true`로 봅니다.
 - `author`: 작성자 GitHub 로그인(탈퇴한 계정이면 `null`). `branch`: PR 브랜치 이름.
 - `githubState`: 마지막 동기화 때 본 PR 상태(`OPEN`·`CLOSED`·`MERGED`).
-- `reason`: `BODY`(PR 본문의 `Task: <id>`) 또는 `BRANCH`(브랜치 이름).
+- `reason`: `BODY`(PR 본문의 `Task: <id>`), `BRANCH`(브랜치 이름), `CONTENT`(12회차, 제목·본문 내용이 비슷함).
+- `matchedTerms`(12회차): `CONTENT` 추천의 근거 낱말(Task 제목에 쓰인 모양, Task 제목 순서). `BODY`·`BRANCH` 추천은 빈 배열입니다.
 - 확인 대기 중인 추천만 나옵니다. 이미 수락·무시한 추천, 그 사이 손으로 매핑된 PR의 추천, 삭제된 Task를 가리키는 추천은 나오지 않습니다. 추천이 없으면 빈 배열입니다.
 
 #### 수락

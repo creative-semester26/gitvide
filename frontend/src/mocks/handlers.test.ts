@@ -874,13 +874,14 @@ describe("정체 Task (11회차 팀원 C 계약)", () => {
   });
 });
 
-describe("매핑 자동 추천 (팀원 D 제안 계약, 서버 미구현)", () => {
+describe("매핑 자동 추천 (팀원 D 제안 계약, 11회차 A 서버 구현)", () => {
   type Suggestion = {
     id: string;
     githubItemNumber: number;
     authorAssociation: string;
     headRepoIsFork: boolean;
-    reason: "BODY" | "BRANCH";
+    reason: "BODY" | "BRANCH" | "CONTENT";
+    matchedTerms: string[];
     taskId: string;
   };
 
@@ -890,12 +891,26 @@ describe("매핑 자동 추천 (팀원 D 제안 계약, 서버 미구현)", () =
     return body.data;
   }
 
-  it("추천 2건을 주고, 외부 기여자의 포크 PR을 구분한다", async () => {
+  it("추천 3건을 주고, 외부 기여자의 포크 PR을 구분한다", async () => {
     const data = await list();
-    expect(data).toHaveLength(2);
+    expect(data).toHaveLength(3);
     const outside = data.find((s) => s.authorAssociation === "NONE")!;
     expect(outside.headRepoIsFork).toBe(true);
     expect(outside.reason).toBe("BODY");
+    expect(outside.matchedTerms).toEqual([]);
+  });
+
+  it("내용 기반 추천(12회차 B)은 CONTENT와 근거 낱말을 주고, 수락하면 같은 방식으로 매핑된다", async () => {
+    const content = (await list()).find((s) => s.reason === "CONTENT")!;
+    expect(content.matchedTerms).toEqual(["진행률", "차트"]);
+
+    const { status, body } = await call<TaskGithubLink>(
+      `/api/projects/1/link-suggestions/${content.id}/accept`,
+      { method: "POST" }
+    );
+    expect(status).toBe(201);
+    if (!body.success) throw new Error("실패 응답");
+    expect(body.data).toMatchObject({ taskId: content.taskId, itemType: "pr", githubItemNumber: 41 });
   });
 
   it("수락하면 매핑을 만들고 추천 목록에서 뺀다", async () => {
