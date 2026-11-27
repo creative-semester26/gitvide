@@ -309,6 +309,8 @@ def outro():
             logo(im, W / 2, H / 2 - 40, a, 170)
             a2 = ease_out((r - 0.4) / 0.5)
             draw_line(im, (W / 2, H / 2 + 120), [("창의설계 9조", GRAY)], 40, a2, weight="Medium")
+            a3 = ease_out((r - 0.7) / 0.5)
+            draw_line(im, (W / 2, H / 2 + 185 + (1 - a3) * 12), [("유혁상 · 김민오 · 이다혜 · 구가영", GRAY)], 34, a3, weight="Regular")
         frames.append(im.convert("RGB"))
     return frames
 
