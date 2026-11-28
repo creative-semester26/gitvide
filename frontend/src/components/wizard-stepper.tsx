@@ -20,7 +20,9 @@ export function WizardStepper({ steps, current }: { steps: WizardStep[]; current
           <li
             key={step.label}
             aria-current={active ? "step" : undefined}
-            className={cn("relative flex flex-1 flex-col items-center text-center", last && "flex-none sm:flex-1")}
+            // 모든 단계를 같은 폭(flex-1)으로 둔다. 이어지는 선은 자기 칸 너비만큼 그려져 다음 칸의 가운데(원)에서
+            // 끝나므로, 마지막 칸만 좁히면 선이 마지막 원을 지나 화면 밖까지 뻗는다(390px에서 확인).
+            className="relative flex flex-1 flex-col items-center text-center"
           >
             {/* 다음 단계로 이어지는 선. 원의 가운데 높이(h-8의 절반)에 맞춘다 */}
             {!last && (
