@@ -33,6 +33,16 @@ const TOP_LEVEL_PAGES: Record<string, string | undefined> = {
 };
 
 /**
+ * 사이드바가 없는 화면(프로젝트 목록·새 프로젝트)의 본문 영역. 화면 낭독기가 본문으로 바로 건너뛸 수 있게
+ * main으로 감싼다. 프로젝트 안쪽 화면은 ProjectShell이 main을 그리므로 겹치지 않게 그대로 둔다.
+ */
+export function ProjectsMain({ children }: { children: React.ReactNode }) {
+  const pathname = usePathname();
+  if (pathname === null || !(pathname in TOP_LEVEL_PAGES)) return <>{children}</>;
+  return <main className="flex flex-1 flex-col">{children}</main>;
+}
+
+/**
  * 사이드바가 없는 화면(프로젝트 목록·새 프로젝트)의 GNB. projects/layout.tsx에서 한 번 넣는다.
  * 로고 뒤에 "내 프로젝트" 경로를 두고, 하위 화면이면 그 뒤에 현재 화면 이름을 붙인다.
  */

@@ -85,7 +85,7 @@ export type TaskGithubLink = {
 };
 
 /**
- * 매핑 자동 추천 한 건(팀원 D 제안 계약, 서버 미구현 — docs/handoff/2026-11-link-suggestions-proposal.md).
+ * 매핑 자동 추천 한 건(팀원 D 제안 계약을 팀원 A가 11회차에 구현 — docs/handoff/2026-11-link-suggestions-proposal.md, docs/api/api-github.md).
  * PR 본문 `Task: <id>`·브랜치 `task/<id>-…`로 찾은 PR을 바로 매핑하지 않고 팀원이 확인하게 한다.
  */
 export type LinkSuggestion = {
@@ -104,8 +104,10 @@ export type LinkSuggestion = {
   githubState: GithubItemState;
   taskId: string;
   taskTitle: string;
-  /** BODY: PR 본문 표기, BRANCH: 브랜치 이름 */
-  reason: "BODY" | "BRANCH";
+  /** BODY: PR 본문 표기, BRANCH: 브랜치 이름, CONTENT: 표기 없는 열린 PR의 제목·본문이 Task 제목과 비슷함(12회차 B) */
+  reason: "BODY" | "BRANCH" | "CONTENT";
+  /** CONTENT 추천의 근거 낱말(Task 제목에 쓰인 모양). 다른 추천은 빈 배열. 12회차 이전 서버는 보내지 않는다 */
+  matchedTerms?: string[];
 };
 
 /** 팀 안쪽 작성자로 보는 author_association 값 */

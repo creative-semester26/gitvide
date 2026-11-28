@@ -33,6 +33,9 @@ C(Frontend·Dashboard 및 핵심 화면), D(Frontend·UI/UX 및 GitHub 연동 �
 - 화면 → `src/lib/services/*` → `src/lib/api.ts`의 `apiGet/apiPost/...` 순서로만 호출한다. 경로는 항상
   목 API 기준(`/api/projects/...`)으로 쓰고, 실제 백엔드 모드에서는 `resolveApiUrl`이 `/api` 접두사를 떼고
   base URL을 붙인다. 화면·서비스 코드는 모드를 몰라도 된다.
+- 배포(Render)는 같은 출처 프록시를 쓴다: `NEXT_PUBLIC_API_BASE_URL=/api`, `BACKEND_ORIGIN=<백엔드 출처>`로 빌드하면
+  브라우저는 프론트의 `/api/*`로만 요청하고 Next 서버(`src/lib/api-proxy.ts`)가 백엔드로 전달한다. 프론트와 백엔드가
+  다른 사이트면 Refresh 쿠키가 실리지 않기 때문이다. 설정은 `.env.example`.
 - 응답은 공통 형식 `{ success, data, message }` / 실패 시 `{ success: false, errorCode, message }`.
   실패는 `ApiError`(`code`, `status`)로 던지고 화면은 `err.is("TOKEN_EXPIRED")`처럼 분기한다.
   사용자용 문구는 `src/lib/api-error-messages.ts`.
@@ -70,6 +73,9 @@ C(Frontend·Dashboard 및 핵심 화면), D(Frontend·UI/UX 및 GitHub 연동 �
   이름은 GNB에만 두고(`project-switcher.tsx`: 누르면 같은 화면을 유지한 채 다른 프로젝트로 전환) 사이드바에는
   메뉴만 둔다. GNB(`app-header.tsx`) 오른쪽에 테마 버튼과 계정 메뉴(`account-menu.tsx`: GitHub 프로필 사진,
   이름, 연동 상태, 로그아웃)가 있다.
+  모바일(lg 미만)에서는 사이드바가 base-ui Dialog 메뉴로 바뀐다(Esc·초점 가두기·초점 복귀). 본문 영역(`main`)은
+  프로젝트 화면은 `ProjectShell`이, 목록·생성 화면은 `ProjectsMain`(`app-header.tsx`)이 화면마다 하나씩 그린다.
+  D 화면의 접근성·반응형 점검 기준과 결과는 `docs/qa/2026-11-member-d-ui-audit.md`.
   `yellow-500` 같은 Tailwind 기본 색상 하드코딩 금지 — 필요하면 토큰을 새로 추가한다.
 - Chart.js는 canvas에 직접 그리므로 CSS 변수를 못 읽는다. `src/components/charts/chart-tokens.ts`의
   `useChartTokens()`로 런타임에 토큰 값을 읽어 전달한다(SSR 안전, `useSyncExternalStore` 사용).
@@ -81,15 +87,15 @@ C(Frontend·Dashboard 및 핵심 화면), D(Frontend·UI/UX 및 GitHub 연동 �
 
 ## 폴더 구조
 
-- `src/app/` — 라우트 (App Router). `/login`, `/auth/callback`, `/projects`, `/projects/new`,
-  `/projects/[id]/{dashboard,tasks,github,github/issues,settings}`
+- `src/app/` — 라우트 (App Router). `/login`, `/auth/callback`, `/projects`, `/projects/new`(3단계 마법사),
+  `/projects/[id]/{dashboard,tasks,tasks/from-repository,github,github/issues,settings}`
 - `src/components/ui/` — shadcn 원본 컴포넌트 (버튼, 카드, 다이얼로그 등)
 - `src/components/` — 프로젝트 공용 컴포넌트 (사이드바, 상태 뱃지, Task Tree 등)
 - `src/components/charts/` — Chart.js 래퍼
 - `src/lib/domains/` — 도메인 타입과 목 데이터. `src/lib/services/` — API 호출 서비스 계층(화면은 이 계층만 부른다)
 - `src/lib/api.ts` — 공통 API 계층(토큰·재발급·에러). `src/lib/task-tree.ts` — Task 트리 변환/집계 순수 함수
 - `src/mocks/` — MSW 핸들러와 인메모리 목 DB
-- `docs/` — 프론트 전용 문서(타이포그래피, 와이어프레임). 프로젝트 공용 문서(PRD·로드맵·API 명세·에러코드)는 루트 `../docs/`,
+- `docs/` — 프론트 전용 문서(타이포그래피, 와이어프레임, `specs/` 설계, `plans/` 실행 계획, `qa/` UI 점검표). 프로젝트 공용 문서(PRD·로드맵·API 명세·에러코드)는 루트 `../docs/`,
   발표·보고서 이미지는 루트 `../materials/`(팀원별 `member-a`~`member-d`, 공용 `common`)에 둔다
 
 ## 작업 규약

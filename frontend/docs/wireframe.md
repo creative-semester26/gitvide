@@ -1,5 +1,9 @@
 # v0 Wireframe Prompt — GitVide (C + D)
 
+> **기획 단계(2회차) 기록이다. 지금 구현과 다르다.** 실제 앱은 Next.js 16 · 라이트/다크 두 테마 · shadcn/ui(Base UI)를
+> 쓰고, 색은 아래 hex 값이 아니라 `src/app/globals.css`의 토큰으로 관리한다(`../AGENTS.md` 디자인 시스템 절).
+> 화면 목록은 루트 `README.md`의 "화면" 표가 최신이다.
+
 Initialize a Next.js 14 App Router project with TypeScript and Tailwind CSS,
 then build the following wireframe pages:
 

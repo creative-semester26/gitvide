@@ -311,6 +311,16 @@ export class GithubService {
    */
   async listRepositories(projectId: string, userId: string): Promise<GithubRepositoryDto[]> {
     await this.projectAccess.requireAdmin(projectId, userId);
+    return this.listUserRepositories(userId);
+  }
+
+  /**
+   * GET /github/repos (12회차 팀원 A). 프로젝트 없이 로그인 사용자의 저장소 목록을 조회한다.
+   * 새 프로젝트 만들기 1단계에서 프로젝트를 만들기 전에 레포를 고르는 데 쓴다.
+   * 프로젝트 권한은 보지 않는다(본인 GitHub 토큰으로 본인이 볼 수 있는 저장소만 나온다).
+   * 대상·정렬·개수는 listRepositories와 같다.
+   */
+  async listUserRepositories(userId: string): Promise<GithubRepositoryDto[]> {
     const accessToken = await this.users.getGithubAccessToken(userId);
 
     const repos = await this.request<GithubRepositoryResponse[]>(accessToken, '/user/repos', {

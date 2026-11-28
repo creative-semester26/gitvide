@@ -65,6 +65,21 @@ const tasksByProject = new Map<string, FlatTask[]>([["1", clone(mockFlatTasks)]]
 
 const members: Member[] = clone(mockMembers);
 
+/**
+ * 팀원 초대(POST /projects/:projectId/members)로 늘어난 멤버. 목업 기본 4인 팀은 모든 프로젝트가
+ * 공유하므로, 초대한 사람만 프로젝트별로 따로 둔다.
+ */
+const invitedMembersByProject = new Map<string, Member[]>();
+
+/**
+ * GitVide에 가입했지만 기본 팀에 없는 사용자. 서버는 가입 사용자만 GitHub 아이디로 찾을 수 있으므로
+ * 이 목록에 없는 아이디는 USER_NOT_FOUND다.
+ */
+const MOCK_SIGNED_UP_USERS: Array<Member["user"]> = [
+  { id: "u-invite-1", githubId: "9001", githubLogin: "new-teammate", name: "새 팀원", profileUrl: null },
+  { id: "u-invite-2", githubId: "9002", githubLogin: "design-lead", name: "디자인 리드", profileUrl: null },
+];
+
 let repositories: Repository[] = clone(mockRepositories);
 
 // 연결 상태는 서버처럼 프로젝트의 repositoryFullName 하나로만 관리한다(별도 연결 테이블 없음).
@@ -82,6 +97,7 @@ const linksByProject = new Map<string, TaskGithubLink[]>([
  * 매핑 자동 추천 목업(팀원 D 제안 계약, docs/handoff/2026-11-link-suggestions-proposal.md).
  * PR #38은 팀원이 브랜치 이름으로 표기한 새 PR이라 기존 PR 목록에는 없고, 수락하면 목록에 넣는다.
  * PR #27은 외부 기여자가 포크에서 본문으로 표기한 뒤 닫은 PR(보안 검토가 짚은 경우)이다.
+ * PR #41은 Task 표기 없이 제목 내용이 비슷해 찾은 PR(12회차 B, CONTENT)이다.
  */
 const mockLinkSuggestions: { suggestion: LinkSuggestion; pull: MockGithubItem }[] = [
   {
@@ -99,6 +115,7 @@ const mockLinkSuggestions: { suggestion: LinkSuggestion; pull: MockGithubItem }[
       taskId: "t4-2",
       taskTitle: "Issue/PR 매핑 UI",
       reason: "BRANCH",
+      matchedTerms: [],
     },
     pull: { number: 38, title: "Issue/PR 매핑 추천 카드", state: "OPEN", assignees: [] },
   },
@@ -117,8 +134,29 @@ const mockLinkSuggestions: { suggestion: LinkSuggestion; pull: MockGithubItem }[
       taskId: "t2-3",
       taskTitle: "Issue/PR 상태 기반 진행률 계산",
       reason: "BODY",
+      matchedTerms: [],
     },
     pull: { number: 27, title: "README 오타 수정", state: "CLOSED", assignees: [] },
+  },
+  // 12회차 B: Task 표기 없이 제목 내용으로 찾은 열린 PR(CONTENT). 근거 낱말을 함께 준다.
+  {
+    suggestion: {
+      id: "ls3",
+      itemType: "pr",
+      githubItemNumber: 41,
+      title: "feat(chart): 진행률 차트 컴포넌트 색 토큰 적용",
+      htmlUrl: "https://github.com/creative-semester26/front/pull/41",
+      author: "yujin-choi",
+      authorAssociation: "MEMBER",
+      headRepoIsFork: false,
+      branch: "feature/chart-tokens",
+      githubState: "OPEN",
+      taskId: "t3-2",
+      taskTitle: "진행률 차트 컴포넌트",
+      reason: "CONTENT",
+      matchedTerms: ["진행률", "차트"],
+    },
+    pull: { number: 41, title: "feat(chart): 진행률 차트 컴포넌트 색 토큰 적용", state: "OPEN", assignees: [] },
   },
 ];
 const suggestionsByProject = new Map([["1", clone(mockLinkSuggestions)]]);
@@ -653,8 +691,33 @@ export const db = {
      * GET /projects/:projectId/members 응답. 실제 서버처럼 역할·공개 프로필만 준다.
      * 목업은 모든 프로젝트가 같은 4인 팀을 공유한다.
      */
-    list(): Member[] {
-      return members;
+    list(projectId?: string): Member[] {
+      if (!projectId) return members;
+      return [...members, ...(invitedMembersByProject.get(projectId) ?? [])];
+    },
+    /**
+     * POST /projects/:projectId/members(팀원 A). 서버처럼 GitHub 아이디는 대소문자를 무시하고 찾는다.
+     * 가입 사용자가 아니면 404 USER_NOT_FOUND, 이미 멤버면 409 PROJECT_MEMBER_ALREADY_EXISTS.
+     */
+    add(projectId: string, githubLogin: string, role: "ADMIN" | "MEMBER"): Member {
+      const login = githubLogin.toLowerCase();
+      const current = db.members.list(projectId);
+      if (current.some((m) => m.user.githubLogin?.toLowerCase() === login)) {
+        throw new MockApiError("PROJECT_MEMBER_ALREADY_EXISTS", "이미 프로젝트 멤버입니다.", 409);
+      }
+      const user = MOCK_SIGNED_UP_USERS.find((u) => u.githubLogin?.toLowerCase() === login);
+      if (!user) {
+        throw new MockApiError(
+          "USER_NOT_FOUND",
+          "해당 GitHub 아이디로 가입한 사용자를 찾을 수 없습니다.",
+          404
+        );
+      }
+      const member: Member = { id: createId("m"), role, createdAt: now(), user: clone(user) };
+      ensure(invitedMembersByProject, projectId).push(member);
+      const project = projects.find((p) => p.id === projectId);
+      if (project) project.memberCount = db.members.list(projectId).length;
+      return member;
     },
   },
 
@@ -777,6 +840,32 @@ ${draft.body}`,
       const depth = (path: string) => path.split("/").length;
       files.sort((a, b) => depth(a.path) - depth(b.path) || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
       return { files, truncated: false, omittedFileCount: 0 };
+    },
+    /**
+     * 연결 저장소 문서로 프로젝트 제목·설명 초안(12회차 팀원 A). DB에 저장하지 않는다.
+     * 서버처럼 문서 경로 형식을 먼저 검사하고, 목록에 없는 문서는 NOT_FOUND로 건너뛴다.
+     * 목업 저장소는 모두 README가 있다고 보고, 저장소 이름으로 제목을 만든다.
+     */
+    descriptionDraft(projectId: string, documentPaths?: unknown) {
+      const paths = validateDocumentPaths(documentPaths);
+      const repositoryFullName = requireLinkedRepository(projectId);
+      const repoName = repositoryFullName.split("/").pop() ?? repositoryFullName;
+      const name = repoName.replace(/[-_.]+/g, " ").trim() || repoName;
+      const { documents, skippedDocuments } = draftDocuments(projectId, repositoryFullName, paths);
+      return {
+        repositoryFullName,
+        name,
+        description:
+          `${name}은(는) 소규모 개발팀이 함께 쓰는 웹 서비스예요. README에 적힌 목표를 바탕으로 정리했어요.\n` +
+          "- GitHub 로그인과 팀 프로젝트 관리\n- 기능 단위 Task 분해와 진행 상황 추적\n- 팀원별 진행률 대시보드",
+        readme: {
+          path: MOCK_README_PATH,
+          htmlUrl: `https://github.com/${repositoryFullName}#readme`,
+          truncated: false,
+        },
+        documents,
+        skippedDocuments,
+      };
     },
     /**
      * 저장소 기반 Task Tree 초안(팀원 B 10주차, 협의 전 초안). DB에 저장하지 않는다.
@@ -905,7 +994,7 @@ ${draft.body}`,
     },
     /**
      * POST /api/projects/{id}/syncs 의 목업.
-     * Issue/PR 상태를 링크에 다시 반영하고, 닫히거나 병합된 항목이 걸린 Task를 완료로 올린다.
+     * Issue/PR 상태를 링크에 다시 반영하고, 닫힌 Issue나 병합된 PR이 걸린 Task를 완료로 올린다.
      * 실제 계산 규칙은 팀원 B 담당이며 여기서는 화면 피드백(갱신 건수·시각) 확인이 목적이다.
      */
     sync(projectId: string): { syncedAt: string; updatedTaskCount: number; suggestedCount: number } {
@@ -922,7 +1011,9 @@ ${draft.body}`,
         link.githubState = item.state;
         link.lastSyncedAt = syncedAt;
 
-        const isDone = item.state === "MERGED" || item.state === "CLOSED";
+        // 서버 규칙(12회차)과 같게: Issue는 닫히면, PR은 병합돼야 끝난 것으로 본다. 병합 없이 닫힌 PR은 완료로 치지 않는다.
+        const isDone =
+          item.state === "MERGED" || (link.itemType === "issue" && item.state === "CLOSED");
         const task = link.taskId ? db.tasks.get(projectId, link.taskId) : undefined;
         if (isDone && task && task.status !== "DONE") {
           task.status = "DONE";
@@ -939,6 +1030,7 @@ ${draft.body}`,
 export function resetDb() {
   projects = clone(mockProjects);
   webhookByProject.clear();
+  invitedMembersByProject.clear();
   tasksByProject.clear();
   tasksByProject.set("1", clone(mockFlatTasks));
   repositories = clone(mockRepositories);

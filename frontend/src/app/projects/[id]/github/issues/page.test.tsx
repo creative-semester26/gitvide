@@ -174,6 +174,140 @@ describe("Issue/PR 화면 점검(11회차 D)", () => {
   });
 });
 
+describe("Task 매핑 해제(12회차 통합 검증에서 발견)", () => {
+  const unmapped: GithubItem = {
+    number: 9,
+    title: "차트 색 버그",
+    itemType: "pr",
+    state: "OPEN",
+    htmlUrl: "https://github.com/o/r/pull/9",
+    assignees: [],
+  };
+
+  function mockWithUnmapped() {
+    const loaded = mockLoad("o/r");
+    vi.spyOn(githubApi, "listPulls").mockResolvedValue([unmapped]);
+    return loaded;
+  }
+
+  function card(name: RegExp) {
+    return screen.getByText(name).closest("[data-slot='card']") as HTMLElement;
+  }
+
+  it("연결된 항목의 선택지에만 '연결 해제'가 있다", async () => {
+    mockWithUnmapped();
+    renderPage();
+
+    await userEvent.click(await screen.findByRole("combobox", { name: "#9 차트 색 버그에 연결할 Task" }));
+    expect(await screen.findByRole("option", { name: "로그인 화면" })).toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: "연결 해제" })).not.toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
+
+    await userEvent.click(screen.getByRole("combobox", { name: "#5 로그인 버그에 연결할 Task" }));
+    expect(await screen.findByRole("option", { name: "연결 해제" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "진행률 차트" })).toBeInTheDocument();
+  });
+
+  it("'연결 해제'를 고르면 기존 해제 API를 부르고 '연결됨' 대신 'Task 매핑'으로 돌아간다", async () => {
+    mockWithUnmapped();
+    const unlink = vi.spyOn(githubApi, "unlinkTaskItem").mockResolvedValue(null);
+    const linkTask = vi.spyOn(githubApi, "linkTaskItem");
+    renderPage();
+
+    const combobox = await screen.findByRole("combobox", { name: "#5 로그인 버그에 연결할 Task" });
+    expect(within(card(/^로그인 버그$/)).getByText("연결됨")).toBeInTheDocument();
+    expect(combobox).toHaveTextContent("로그인 화면");
+
+    await userEvent.click(combobox);
+    await userEvent.click(await screen.findByRole("option", { name: "연결 해제" }));
+
+    await waitFor(() => expect(unlink).toHaveBeenCalledWith("1", "gl-1"));
+    expect(linkTask).not.toHaveBeenCalled();
+    await waitFor(() =>
+      expect(within(card(/^로그인 버그$/)).queryByText("연결됨")).not.toBeInTheDocument()
+    );
+    expect(screen.getByRole("combobox", { name: "#5 로그인 버그에 연결할 Task" })).toHaveTextContent(
+      "Task 매핑"
+    );
+  });
+
+  it("해제가 실패하면 연결 상태를 그대로 둔다", async () => {
+    mockWithUnmapped();
+    vi.spyOn(githubApi, "unlinkTaskItem").mockRejectedValue(new TypeError("Failed to fetch"));
+    renderPage();
+
+    await userEvent.click(await screen.findByRole("combobox", { name: "#5 로그인 버그에 연결할 Task" }));
+    await userEvent.click(await screen.findByRole("option", { name: "연결 해제" }));
+
+    await waitFor(() => expect(githubApi.unlinkTaskItem).toHaveBeenCalledTimes(1));
+    expect(within(card(/^로그인 버그$/)).getByText("연결됨")).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "#5 로그인 버그에 연결할 Task" })).toHaveTextContent(
+      "로그인 화면"
+    );
+  });
+
+  it("닫힌 선택 상자에서 글자를 쳐도(typeahead) 해제하지 않는다", async () => {
+    mockWithUnmapped();
+    const unlink = vi.spyOn(githubApi, "unlinkTaskItem").mockResolvedValue(null);
+    renderPage();
+
+    const combobox = await screen.findByRole("combobox", { name: "#5 로그인 버그에 연결할 Task" });
+    combobox.focus();
+    await userEvent.keyboard("연");
+    // typeahead 처리가 끝날 시간을 준다
+    await new Promise((resolve) => setTimeout(resolve, 100));
+
+    expect(unlink).not.toHaveBeenCalled();
+    expect(within(card(/^로그인 버그$/)).getByText("연결됨")).toBeInTheDocument();
+  });
+
+  it("Task가 삭제된 매핑도 '연결 해제'로 풀 수 있다", async () => {
+    mockWithUnmapped();
+    vi.spyOn(githubApi, "listProjectLinks").mockResolvedValue([{ ...link, taskId: null }]);
+    const unlink = vi.spyOn(githubApi, "unlinkTaskItem").mockResolvedValue(null);
+    renderPage();
+
+    await screen.findByText("Task 삭제됨");
+    await userEvent.click(screen.getByRole("combobox", { name: "#5 로그인 버그에 연결할 Task" }));
+    await userEvent.click(await screen.findByRole("option", { name: "연결 해제" }));
+
+    await waitFor(() => expect(unlink).toHaveBeenCalledWith("1", "gl-1"));
+    await waitFor(() => expect(screen.queryByText("Task 삭제됨")).not.toBeInTheDocument());
+  });
+
+  it("매핑 등록·다른 Task로 옮기기는 그대로 동작한다", async () => {
+    mockWithUnmapped();
+    const unlink = vi.spyOn(githubApi, "unlinkTaskItem").mockResolvedValue(null);
+    const linkTask = vi.spyOn(githubApi, "linkTaskItem").mockImplementation(async (taskId, input) => ({
+      id: `gl-${taskId}`,
+      projectId: "1",
+      taskId,
+      itemType: input.itemType,
+      githubItemNumber: input.githubItemNumber,
+      githubState: "OPEN",
+      lastSyncedAt: null,
+    }));
+    renderPage();
+
+    // 매핑 없는 PR에 새로 연결: 해제 API는 부르지 않는다.
+    await userEvent.click(await screen.findByRole("combobox", { name: "#9 차트 색 버그에 연결할 Task" }));
+    await userEvent.click(await screen.findByRole("option", { name: "진행률 차트" }));
+    await waitFor(() =>
+      expect(linkTask).toHaveBeenCalledWith("t-chart", { itemType: "pr", githubItemNumber: 9 })
+    );
+    expect(unlink).not.toHaveBeenCalled();
+    await waitFor(() => expect(within(card(/^차트 색 버그$/)).getByText("연결됨")).toBeInTheDocument());
+
+    // 연결된 Issue를 다른 Task로: 기존 매핑을 먼저 풀고 새로 건다.
+    await userEvent.click(screen.getByRole("combobox", { name: "#5 로그인 버그에 연결할 Task" }));
+    await userEvent.click(await screen.findByRole("option", { name: "진행률 차트" }));
+    await waitFor(() => expect(unlink).toHaveBeenCalledWith("1", "gl-1"));
+    await waitFor(() =>
+      expect(linkTask).toHaveBeenCalledWith("t-chart", { itemType: "issue", githubItemNumber: 5 })
+    );
+  });
+});
+
 describe("Issue를 만든 뒤 다시 불러오기 실패", () => {
   it("목록은 그대로 두고 새로고침 실패만 알린다", async () => {
     const { listIssues } = mockLoad("o/r");

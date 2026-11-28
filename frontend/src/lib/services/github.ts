@@ -59,6 +59,14 @@ export const githubApi = {
   },
 
   /**
+   * 프로젝트 없이 내 Repository 목록(12회차 팀원 A, GET /github/repos). 새 프로젝트 만들기 1단계에서
+   * 프로젝트를 만들기 전에 레포를 고르는 데 쓴다. 응답 형식은 listRepos와 같다.
+   */
+  listMyRepos() {
+    return apiGet<Repository[]>("/api/github/repos");
+  },
+
+  /**
    * Repository 연결. 서버가 요청자의 GitHub 토큰으로 존재·읽기 권한을 확인한 뒤 저장한다.
    * 이미 다른 저장소가 연결되어 있으면 교체된다(해제 후 재연결할 필요 없음).
    */

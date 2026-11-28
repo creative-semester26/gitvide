@@ -14,7 +14,14 @@ import { githubApi } from "@/lib/services/github";
 const REASON_LABEL: Record<LinkSuggestion["reason"], string> = {
   BODY: "PR 본문",
   BRANCH: "브랜치 이름",
+  // 12회차 B: Task 표기 없이 제목·본문 내용이 비슷해 찾은 추천. 표기 기반보다 근거가 약해 근거 낱말을 함께 보여 준다.
+  CONTENT: "내용 유사",
 };
+
+/** 서버가 아직 모르는 이유 값을 보내도 빈 뱃지가 되지 않게 원래 값을 쓴다. */
+function reasonLabel(reason: string) {
+  return REASON_LABEL[reason as LinkSuggestion["reason"]] ?? reason;
+}
 
 /** 탈퇴한 계정 등 작성자를 알 수 없는 PR */
 const UNKNOWN_AUTHOR = "알 수 없는 작성자";
@@ -30,7 +37,8 @@ function isOutsider(s: LinkSuggestion) {
 /**
  * 매핑 자동 추천(10회차 D). PR 본문·브랜치의 Task 표기로 찾은 PR을 바로 매핑하지 않고 팀원이
  * [연결]·[무시]로 확인한다. 외부 기여자·포크 PR은 경고 뱃지를 붙인다(2026-11-13 보안 검토).
- * 계약은 팀원 D 제안(서버 미구현). 실제 서버에 API가 없으면(404) 아무것도 그리지 않는다.
+ * 계약은 팀원 D 제안을 팀원 A가 11회차에 서버로 구현했다. 실제 서버에 API가 없으면(404) 아무것도 그리지 않는다.
+ * 12회차 B: 내용 기반 추천(CONTENT)은 "내용 유사" 뱃지와 근거 낱말(matchedTerms)을 함께 보여 준다.
  */
 export function LinkSuggestionsCard({
   projectId,
@@ -102,8 +110,8 @@ export function LinkSuggestionsCard({
           추천 연결 {suggestions.length}건
         </h2>
         <p className="text-xs text-muted-foreground">
-          PR 본문의 <code className="font-mono">Task: &lt;id&gt;</code>나 브랜치 이름으로 찾았어요.
-          확인한 것만 연결돼요.
+          PR 본문의 <code className="font-mono">Task: &lt;id&gt;</code>나 브랜치 이름, 또는 열린 PR의
+          제목·본문 내용으로 찾았어요. 확인한 것만 연결돼요.
         </p>
       </CardHeader>
       <CardContent>
@@ -121,7 +129,7 @@ export function LinkSuggestionsCard({
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="text-xs text-muted-foreground">PR #{s.githubItemNumber}</span>
                     <Badge variant="outline" className="border-border text-muted-foreground">
-                      {REASON_LABEL[s.reason]}
+                      {reasonLabel(s.reason)}
                     </Badge>
                     {outsider && (
                       <Badge
@@ -146,6 +154,11 @@ export function LinkSuggestionsCard({
                   <p className="truncate text-xs text-muted-foreground">
                     {s.author ?? UNKNOWN_AUTHOR} → <span className="text-foreground">{s.taskTitle}</span>
                   </p>
+                  {s.reason === "CONTENT" && s.matchedTerms && s.matchedTerms.length > 0 && (
+                    <p className="truncate text-xs text-muted-foreground">
+                      겹친 낱말: {s.matchedTerms.join(" · ")}
+                    </p>
+                  )}
                 </div>
                 <div className="flex shrink-0 gap-2">
                   <Button

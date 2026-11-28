@@ -191,6 +191,8 @@ model LinkSuggestion {
   branch            String?
   githubState       GithubLinkState // 마지막 동기화 때 본 PR 상태
   reason            LinkSuggestionReason
+  // 12회차 B: 내용 기반 추천(CONTENT)의 근거 낱말(Task 제목에 쓰인 모양). BODY·BRANCH 추천은 빈 배열
+  matchedTerms      String[]             @default([])
   status            LinkSuggestionStatus @default(PENDING)
   createdAt         DateTime             @default(now())
   updatedAt         DateTime             @updatedAt
@@ -207,6 +209,7 @@ model LinkSuggestion {
 enum LinkSuggestionReason {
   BODY
   BRANCH
+  CONTENT // 12회차 B: Task 표기가 없는 열린 PR의 제목·본문이 Task 제목과 비슷함 (syncs/content-match.ts)
 }
 
 enum LinkSuggestionStatus {

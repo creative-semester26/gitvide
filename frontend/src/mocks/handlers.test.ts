@@ -337,6 +337,23 @@ describe("동기화 (팀원 A 9회차 계약)", () => {
     expect(tasks.find((t) => t.id === "t3-2")?.status).toBe("DONE");
   });
 
+  it("병합 없이 닫힌 PR이 걸린 Task는 완료하지 않는다(12회차 서버 규칙과 같게)", async () => {
+    // #27은 병합 없이 닫힌 PR이다. 미완료 Task t3-2에 건다.
+    await call(
+      "/api/tasks/t3-2/github-links",
+      json("POST", { itemType: "pr", githubItemNumber: 27 })
+    );
+
+    const { body } = await call<{ updatedTaskCount: number }>("/api/projects/1/syncs", {
+      method: "POST",
+    });
+    if (!body.success) throw new Error("실패 응답");
+    expect(body.data.updatedTaskCount).toBe(0);
+
+    const tasks = await listTasks("1");
+    expect(tasks.find((t) => t.id === "t3-2")?.status).not.toBe("DONE");
+  });
+
   it("동기화 시각을 프로젝트의 lastSyncedAt에도 남긴다", async () => {
     const { body } = await call<{ syncedAt: string }>("/api/projects/1/syncs", { method: "POST" });
     if (!body.success) throw new Error("실패 응답");
@@ -874,13 +891,14 @@ describe("정체 Task (11회차 팀원 C 계약)", () => {
   });
 });
 
-describe("매핑 자동 추천 (팀원 D 제안 계약, 서버 미구현)", () => {
+describe("매핑 자동 추천 (팀원 D 제안 계약, 11회차 A 서버 구현)", () => {
   type Suggestion = {
     id: string;
     githubItemNumber: number;
     authorAssociation: string;
     headRepoIsFork: boolean;
-    reason: "BODY" | "BRANCH";
+    reason: "BODY" | "BRANCH" | "CONTENT";
+    matchedTerms: string[];
     taskId: string;
   };
 
@@ -890,12 +908,26 @@ describe("매핑 자동 추천 (팀원 D 제안 계약, 서버 미구현)", () =
     return body.data;
   }
 
-  it("추천 2건을 주고, 외부 기여자의 포크 PR을 구분한다", async () => {
+  it("추천 3건을 주고, 외부 기여자의 포크 PR을 구분한다", async () => {
     const data = await list();
-    expect(data).toHaveLength(2);
+    expect(data).toHaveLength(3);
     const outside = data.find((s) => s.authorAssociation === "NONE")!;
     expect(outside.headRepoIsFork).toBe(true);
     expect(outside.reason).toBe("BODY");
+    expect(outside.matchedTerms).toEqual([]);
+  });
+
+  it("내용 기반 추천(12회차 B)은 CONTENT와 근거 낱말을 주고, 수락하면 같은 방식으로 매핑된다", async () => {
+    const content = (await list()).find((s) => s.reason === "CONTENT")!;
+    expect(content.matchedTerms).toEqual(["진행률", "차트"]);
+
+    const { status, body } = await call<TaskGithubLink>(
+      `/api/projects/1/link-suggestions/${content.id}/accept`,
+      { method: "POST" }
+    );
+    expect(status).toBe(201);
+    if (!body.success) throw new Error("실패 응답");
+    expect(body.data).toMatchObject({ taskId: content.taskId, itemType: "pr", githubItemNumber: 41 });
   });
 
   it("수락하면 매핑을 만들고 추천 목록에서 뺀다", async () => {
@@ -1137,5 +1169,94 @@ describe("repository-task-drafts (팀원 B 10주차, 협의 전 초안)", () => 
     const { status, body } = await call(APPLY, json("POST", { ...applyBody, tasks: [node] }));
     expect(status).toBe(400);
     expect(!body.success && body.errorCode).toBe("TASK_TREE_TOO_DEEP");
+  });
+});
+
+describe("새 프로젝트 만들기 마법사 (팀원 A 12회차, Issue #17)", () => {
+  it("GET /github/repos는 프로젝트 없이 내 저장소 목록을 준다", async () => {
+    const { status, body } = await call<Repository[]>("/api/github/repos");
+
+    expect(status).toBe(200);
+    if (!body.success) throw new Error("실패 응답");
+    expect(body.data.length).toBeGreaterThan(0);
+    expect(body.data[0]).toHaveProperty("fullName");
+  });
+
+  async function createConnectedProject(): Promise<string> {
+    const created = await call<Project>("/api/projects", json("POST", { name: "temp", description: "" }));
+    if (!created.body.success) throw new Error("실패 응답");
+    const id = created.body.data.id;
+    const repos = await call<Repository[]>("/api/github/repos");
+    if (!repos.body.success) throw new Error("실패 응답");
+    const readable = repos.body.data.find((repo) => repo.permissions.pull)!;
+    await call<RepositoryConnection>(
+      `/api/projects/${id}/github/repository`,
+      json("PUT", { repositoryFullName: readable.fullName })
+    );
+    return id;
+  }
+
+  it("description-drafts는 연결 저장소로 제목·설명 초안을 주고 저장하지 않는다", async () => {
+    const id = await createConnectedProject();
+
+    const { status, body } = await call<{
+      name: string;
+      description: string;
+      readme: { path: string } | null;
+      skippedDocuments: Array<{ path: string; reason: string }>;
+    }>(`/api/projects/${id}/description-drafts`, json("POST", { documentPaths: ["docs/none.md"] }));
+
+    expect(status).toBe(200);
+    if (!body.success) throw new Error("실패 응답");
+    expect(body.data.name).toBeTruthy();
+    expect(body.data.description).toBeTruthy();
+    expect(body.data.readme?.path).toBe("README.md");
+    expect(body.data.skippedDocuments).toEqual([{ path: "docs/none.md", reason: "NOT_FOUND" }]);
+    const project = await call<Project>(`/api/projects/${id}`);
+    if (!project.body.success) throw new Error("실패 응답");
+    expect(project.body.data.name).toBe("temp");
+  });
+
+  it("description-drafts는 저장소가 없으면 404, 문서를 4개 이상 고르면 400", async () => {
+    const created = await call<Project>("/api/projects", json("POST", { name: "no-repo", description: "" }));
+    if (!created.body.success) throw new Error("실패 응답");
+
+    const noRepo = await call(`/api/projects/${created.body.data.id}/description-drafts`, { method: "POST" });
+    expect(noRepo.status).toBe(404);
+
+    const invalid = await call(
+      `/api/projects/${created.body.data.id}/description-drafts`,
+      json("POST", { documentPaths: ["a.md", "b.md", "c.md", "d.md"] })
+    );
+    expect(invalid.status).toBe(400);
+  });
+
+  it("팀원 초대: 가입 사용자는 201로 추가되고 목록에 나온다. 없는 아이디·중복은 거부한다", async () => {
+    const created = await call<Project>("/api/projects", json("POST", { name: "team", description: "" }));
+    if (!created.body.success) throw new Error("실패 응답");
+    const id = created.body.data.id;
+
+    const added = await call<{ role: string; user: { githubLogin: string } }>(
+      `/api/projects/${id}/members`,
+      json("POST", { githubLogin: "New-Teammate", role: "ADMIN" })
+    );
+    expect(added.status).toBe(201);
+    if (!added.body.success) throw new Error("실패 응답");
+    expect(added.body.data).toMatchObject({ role: "ADMIN", user: { githubLogin: "new-teammate" } });
+
+    const list = await call<Array<{ user: { githubLogin: string | null } }>>(`/api/projects/${id}/members`);
+    if (!list.body.success) throw new Error("실패 응답");
+    expect(list.body.data.some((m) => m.user.githubLogin === "new-teammate")).toBe(true);
+
+    const duplicate = await call(`/api/projects/${id}/members`, json("POST", { githubLogin: "new-teammate" }));
+    expect(duplicate.status).toBe(409);
+    expect(duplicate.body).toMatchObject({ errorCode: "PROJECT_MEMBER_ALREADY_EXISTS" });
+
+    const unknown = await call(`/api/projects/${id}/members`, json("POST", { githubLogin: "nobody-here" }));
+    expect(unknown.status).toBe(404);
+    expect(unknown.body).toMatchObject({ errorCode: "USER_NOT_FOUND" });
+
+    const owner = await call(`/api/projects/${id}/members`, json("POST", { githubLogin: "design-lead", role: "OWNER" }));
+    expect(owner.status).toBe(400);
   });
 });

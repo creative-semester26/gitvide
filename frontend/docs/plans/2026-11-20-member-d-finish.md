@@ -1,5 +1,7 @@
 # 팀원 D 프론트 마무리 Implementation Plan
 
+> **상태: 완료 (2026-11-20).** 실행하면서 아래 체크박스는 갱신하지 않았다. 결과는 로드맵 11회차 D 줄.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** 레포 분해 화면에 "함께 읽을 문서 고르기"를 붙이고, 매핑 추천 작성자 null과 미룬 작은 문제를 고쳐 D 프론트 몫을 닫는다.

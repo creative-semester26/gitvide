@@ -16,6 +16,14 @@ import {
   sanitizeRepositoryTaskTree,
 } from './repository-task-draft';
 import {
+  buildProjectDescriptionDraft,
+  prepareProjectDescriptionInput,
+  PROJECT_DESCRIPTION_DRAFT_INSTRUCTIONS,
+  ProjectDescriptionDraft,
+  ProjectDescriptionDraftInput,
+  ProjectDescriptionResponseSchema,
+} from './project-description-draft';
+import {
   buildTaskIssueAiDraft,
   prepareTaskIssueAiInput,
   TASK_ISSUE_INSTRUCTIONS,
@@ -157,6 +165,26 @@ export class AiService {
       prepared.input,
     );
     return buildTaskIssueAiDraft(input, response, prepared);
+  }
+
+  /**
+   * 연결 저장소의 README·선택 문서로 프로젝트 제목·설명 초안을 만든다(12회차 팀원 A). DB에는 저장하지 않는다.
+   * - README·문서가 모두 비어 있으면 AI를 호출하지 않고 ProjectDescriptionContentEmptyError를 던진다.
+   * - 문서 내용은 길이를 제한한 뒤 JSON 데이터로만 넘긴다(그 안의 지시문은 따르지 않도록 지시).
+   * - 설명이 빈 응답은 ProjectDescriptionEmptyResponseError. 제목이 비면 저장소 이름으로 채운다.
+   * 권한 확인과 AI 호출 제한(AiRateLimiterService)은 호출하는 쪽에서 먼저 한다.
+   */
+  async generateProjectDescriptionDraft(
+    input: ProjectDescriptionDraftInput,
+  ): Promise<ProjectDescriptionDraft> {
+    const prepared = prepareProjectDescriptionInput(input);
+    const response = await this.parseTaskTree(
+      ProjectDescriptionResponseSchema,
+      'project_description_draft',
+      PROJECT_DESCRIPTION_DRAFT_INSTRUCTIONS,
+      prepared.input,
+    );
+    return buildProjectDescriptionDraft(input, response, prepared);
   }
 
   /** OpenAI Structured Outputs로 Task Tree를 받는다. 두 생성 방식이 같은 호출·응답 검사를 쓴다. */

@@ -70,9 +70,11 @@ npm run build
   `frontend/src/lib/task-tree.ts`의 `calcProgress`와 같은 결과를 내야 하며 `progress.frontend-parity.spec.ts`가
   확인한다. 완료는 Task 상태(DONE)로만 판정하고 Issue/PR 상태는 보지 않는다.
 - `syncs` 모듈(A)이 `POST /projects/:projectId/syncs`로 매핑된 Issue/PR 상태를 다시 조회한다.
-  연결 항목이 모두 닫히거나 병합된 Task를 `TasksService.completeTasksFromGithub`로 DONE 처리하고
+  연결 항목이 모두 끝난 Task(Issue는 닫힘, PR은 병합. 병합 없이 닫힌 PR은 판정에서 뺌 — 12회차)를
+  `TasksService.completeTasksFromGithub`로 DONE 처리하고
   `Project.lastSyncedAt`을 갱신한다. 진행률은 이렇게 바뀐 Task 상태를 따라간다.
-- 동기화는 PR 본문 `Task: <taskId>`·브랜치 `task/<taskId>-설명`을 인식해 자동 매핑하고(`syncs/task-reference.ts`),
+- 동기화는 PR 본문 `Task: <taskId>`·브랜치 `task/<taskId>-설명`을 인식해 매핑 **추천**(`LinkSuggestion`)을 만들고
+  (`syncs/task-reference.ts`, 팀원이 수락해야 매핑), 표기가 없는 열린 PR은 제목·본문 내용으로 추천한다(`CONTENT`, `syncs/content-match.ts`).
   같은 프로젝트 동시 동기화는 `SYNC_IN_PROGRESS`로 막는다. 끝나면 오늘 진행률 스냅샷을 남긴다.
 - `snapshots` 모듈이 하루 한 건 진행률을 `ProgressSnapshot`에 남기고 `GET /projects/:projectId/progress-snapshots`로 준다.
 - `task-issues` 모듈이 `POST /tasks/:taskId/github-issues`로 연결 저장소에 Issue를 만들고 그 Task에 매핑한다.

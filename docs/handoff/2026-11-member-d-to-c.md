@@ -3,6 +3,11 @@
 작성 2026-11-14 · D의 남은 작업(`frontend/docs/specs/2026-11-14-member-d-remaining-work-design.md`) 중
 C 화면·C 담당 파일과 닿는 것만 모았다. D는 C 파일(`task-tree.tsx`, Task Tree·Dashboard 페이지, 차트)을 고치지 않았다.
 
+> **2026-11-28 마무리:** 이 문서로 C에게 넘긴 항목은 모두 끝났다. C가 Task Tree "Issue 만들기" 버튼과 행 버튼
+> 키보드 접근(`8a156f3`, `group-focus-within`), 마지막 동기화 시각 · 진행률 근거 · 정체 Task · 동시 동기화
+> `SYNC_IN_PROGRESS` 처리(`1f85d43`)를 붙였다. 5절의 "서버 미구현" 추천 API 3개는 팀원 A가 11회차에 만들었다
+> (`docs/handoff/2026-11-link-suggestions-proposal.md`). 더 넘길 것은 없다.
+
 > **2026-11-20 갱신:** C가 붙인 Issue 대화 상자 "AI로 초안 쓰기"를 D가 확인했다. 고친 제목 · 본문을 AI 초안이
 > 말없이 덮어쓰던 문제를 "AI 초안 전으로 되돌리기"로 막고, AI가 쓰는 동안 입력 · 만들기를 잠갔다(`create-issue-dialog.tsx`, D 파일).
 > B의 선택 문서 API에 맞춘 "함께 읽을 문서 고르기" 화면은 D가 레포 분해 확인 화면에 만들었다. B의 초안 계약을 그대로 쓴다.

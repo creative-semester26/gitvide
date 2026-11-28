@@ -1,5 +1,7 @@
 # 팀원 D 남은 작업 구현 계획 (10~11회차)
 
+> **상태: 완료 (2026-11-14).** 실행하면서 아래 체크박스는 갱신하지 않았다. 결과는 로드맵 10·11회차 D 줄과 `../qa/2026-11-member-d-ui-audit.md`.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** 로드맵에 남은 D 항목 중 1군(설정 마감일·Discord, Issue 만들기, 품질 점검, PWA)을 끝내고, 2군(매핑 자동 추천, 레포 분해 진입 버튼, 모바일 Dashboard 제안)을 목업과 넘김 문서까지 만든다.

@@ -201,6 +201,59 @@ describe('SyncsService - 수동 GitHub 동기화', () => {
     expect(statusOf(partial.id)).toBe(TaskStatus.NOT_STARTED);
   });
 
+  describe('병합 없이 닫힌 PR (12회차: 거절된 PR로 진행률이 오르지 않게)', () => {
+    it('병합 없이 닫힌 PR만 연결된 Task는 완료하지 않는다', async () => {
+      const task = await createTask('거절된 PR');
+      link(task.id, 20, GithubLinkType.PR);
+      remote.set(`${GithubLinkType.PR}#20`, GithubLinkState.CLOSED);
+
+      const result = await service.sync('project-1', 'user-1');
+
+      expect(result.updatedTaskCount).toBe(0);
+      expect(statusOf(task.id)).toBe(TaskStatus.NOT_STARTED);
+      // 매핑 상태는 GitHub 그대로 저장한다(완료 판정에서만 뺀다).
+      expect(links[0]).toMatchObject({ state: GithubLinkState.CLOSED });
+    });
+
+    it('거절된 PR은 판정에서 빼므로, 다시 올린 PR이 병합되면 완료한다', async () => {
+      const task = await createTask('다시 올린 PR');
+      link(task.id, 21, GithubLinkType.PR);
+      link(task.id, 22, GithubLinkType.PR);
+      remote.set(`${GithubLinkType.PR}#21`, GithubLinkState.CLOSED);
+      remote.set(`${GithubLinkType.PR}#22`, GithubLinkState.MERGED);
+
+      const result = await service.sync('project-1', 'user-1');
+
+      expect(result.updatedTaskCount).toBe(1);
+      expect(statusOf(task.id)).toBe(TaskStatus.DONE);
+    });
+
+    it('거절된 PR이 있어도 다른 연결 항목이 열려 있으면 완료하지 않는다', async () => {
+      const task = await createTask('Issue는 아직 열림');
+      link(task.id, 23, GithubLinkType.PR);
+      link(task.id, 24);
+      remote.set(`${GithubLinkType.PR}#23`, GithubLinkState.CLOSED);
+
+      const result = await service.sync('project-1', 'user-1');
+
+      expect(result.updatedTaskCount).toBe(0);
+      expect(statusOf(task.id)).toBe(TaskStatus.NOT_STARTED);
+    });
+
+    it('Issue는 지금처럼 닫히면 완료로 본다(Issue에는 병합이 없다)', async () => {
+      const task = await createTask('Issue와 병합된 PR');
+      link(task.id, 25);
+      link(task.id, 26, GithubLinkType.PR);
+      remote.set(`${GithubLinkType.ISSUE}#25`, GithubLinkState.CLOSED);
+      remote.set(`${GithubLinkType.PR}#26`, GithubLinkState.MERGED);
+
+      const result = await service.sync('project-1', 'user-1');
+
+      expect(result.updatedTaskCount).toBe(1);
+      expect(statusOf(task.id)).toBe(TaskStatus.DONE);
+    });
+  });
+
   it('하위 Task가 끝나지 않은 Task는 완료하지 않고, 상위 Task는 IN_PROGRESS로 반영한다', async () => {
     const parent = await createTask('상위');
     const child = await createTask('하위', parent.id);
@@ -558,7 +611,7 @@ describe('SyncsService - 수동 GitHub 동기화', () => {
       expect(suggestions.map((item) => item.headRepoIsFork)).toEqual([true, true, true]);
     });
 
-    it('수락해서 만들어진 매핑은 닫히면 Task를 완료한다(사람이 확인한 매핑)', async () => {
+    it('수락해서 만들어진 매핑은 PR이 병합되면 Task를 완료한다(사람이 확인한 매핑)', async () => {
       const task = await createCuidTask('배포');
       link(task.id, 31, GithubLinkType.PR);
       remote.set(`${GithubLinkType.PR}#31`, GithubLinkState.MERGED);
@@ -647,6 +700,153 @@ describe('SyncsService - 수동 GitHub 동기화', () => {
         response: { errorCode: ErrorCode.GITHUB_API_ERROR },
       });
       expect(prisma.project.update).not.toHaveBeenCalled();
+    });
+
+    describe('내용 기반 추천 (12회차 B, Task 표기가 없는 열린 PR)', () => {
+      const OAUTH_TITLE = 'feat(auth): implement GitHub OAuth login flow';
+      const markDone = (id: string) => {
+        prisma.tasks.find((item: { id: string }) => item.id === id).status = TaskStatus.DONE;
+      };
+
+      it('표기가 없는 열린 PR을 제목·본문이 비슷한 Task로 추천하고 근거를 저장한다(매핑은 만들지 않음)', async () => {
+        const oauth = await createCuidTask('GitHub OAuth 로그인 흐름 구현');
+        await createCuidTask('Dashboard 진행률 차트');
+        pulls.push(pull(90, { title: OAUTH_TITLE, user: { login: 'yujin' }, author_association: 'MEMBER' }));
+
+        const result = await service.sync('project-1', 'user-1');
+
+        expect(result.suggestedCount).toBe(1);
+        expect(links).toEqual([]);
+        expect(statusOf(oauth.id)).toBe(TaskStatus.NOT_STARTED);
+        expect(suggestions).toEqual([
+          expect.objectContaining({
+            taskId: oauth.id,
+            issuePrNumber: 90,
+            reason: LinkSuggestionReason.CONTENT,
+            matchedTerms: ['GitHub', 'OAuth', '로그인', '흐름'],
+            author: 'yujin',
+            githubState: GithubLinkState.OPEN,
+            status: LinkSuggestionStatus.PENDING,
+          }),
+        ]);
+        // GitHub 호출은 늘지 않는다(이미 받은 PR 목록만 쓴다)
+        expect(github.requestRepository).toHaveBeenCalledTimes(1);
+      });
+
+      it('표기 기반 추천의 근거 낱말은 빈 배열이다', async () => {
+        const task = await createCuidTask('로그인');
+        pulls.push(pull(91, { body: `Task: ${task.id}` }));
+
+        await service.sync('project-1', 'user-1');
+
+        expect(suggestions).toEqual([
+          expect.objectContaining({ reason: LinkSuggestionReason.BODY, matchedTerms: [] }),
+        ]);
+      });
+
+      it('닫힌·병합된 PR은 내용이 비슷해도 추천하지 않는다', async () => {
+        await createCuidTask('GitHub OAuth 로그인 흐름 구현');
+        pulls.push(pull(92, { title: OAUTH_TITLE, state: 'closed', merged_at: null }));
+        pulls.push(pull(93, { title: OAUTH_TITLE, state: 'closed', merged_at: '2026-11-20T00:00:00Z' }));
+
+        const result = await service.sync('project-1', 'user-1');
+
+        expect(result.suggestedCount).toBe(0);
+        expect(suggestions).toEqual([]);
+      });
+
+      it('Task 표기가 있으면 표기만 따르고 내용으로 다른 Task를 고르지 않는다', async () => {
+        const named = await createCuidTask('배포');
+        await createCuidTask('GitHub OAuth 로그인 흐름 구현');
+        pulls.push(pull(94, { title: OAUTH_TITLE, body: `Task: ${named.id}` }));
+
+        await service.sync('project-1', 'user-1');
+
+        expect(suggestions).toEqual([
+          expect.objectContaining({ taskId: named.id, issuePrNumber: 94, reason: LinkSuggestionReason.BODY }),
+        ]);
+      });
+
+      it('표기한 id가 이 프로젝트 Task가 아니어도 내용으로 대신 추천하지 않는다', async () => {
+        await createCuidTask('GitHub OAuth 로그인 흐름 구현');
+        pulls.push(pull(95, { title: OAUTH_TITLE, body: 'Task: nosuchtask' }));
+
+        await service.sync('project-1', 'user-1');
+
+        expect(suggestions).toEqual([]);
+      });
+
+      it('이미 매핑된 PR은 내용이 비슷해도 추천하지 않는다', async () => {
+        const oauth = await createCuidTask('GitHub OAuth 로그인 흐름 구현');
+        const other = await createCuidTask('배포');
+        link(other.id, 96, GithubLinkType.PR);
+        pulls.push(pull(96, { title: OAUTH_TITLE }));
+
+        const result = await service.sync('project-1', 'user-1');
+
+        expect(result.suggestedCount).toBe(0);
+        expect(suggestions).toEqual([]);
+        expect(links).toEqual([expect.objectContaining({ taskId: other.id, issuePrNumber: 96 })]);
+        expect(statusOf(oauth.id)).toBe(TaskStatus.NOT_STARTED);
+      });
+
+      it.each([LinkSuggestionStatus.DISMISSED, LinkSuggestionStatus.ACCEPTED])(
+        '%s 처리한 내용 기반 추천은 다시 만들지 않고 그대로 둔다',
+        async (status) => {
+          await createCuidTask('GitHub OAuth 로그인 흐름 구현');
+          pulls.push(pull(97, { title: OAUTH_TITLE }));
+          await service.sync('project-1', 'user-1');
+          suggestions[0].status = status;
+
+          pulls[0] = pull(97, { title: `${OAUTH_TITLE} (v2)` });
+          const result = await service.sync('project-1', 'user-1');
+
+          expect(result.suggestedCount).toBe(0);
+          expect(suggestions).toEqual([expect.objectContaining({ title: OAUTH_TITLE, status })]);
+        },
+      );
+
+      it('확인 대기 중인 내용 추천에 나중에 Task 표기가 생기면 표기 기반 추천으로 바뀐다', async () => {
+        const oauth = await createCuidTask('GitHub OAuth 로그인 흐름 구현');
+        const named = await createCuidTask('배포');
+        pulls.push(pull(98, { title: OAUTH_TITLE }));
+        await service.sync('project-1', 'user-1');
+        expect(suggestions[0]).toMatchObject({ taskId: oauth.id, reason: LinkSuggestionReason.CONTENT });
+
+        pulls[0] = pull(98, { title: OAUTH_TITLE, body: `Task: ${named.id}` });
+        const result = await service.sync('project-1', 'user-1');
+
+        expect(result.suggestedCount).toBe(0);
+        expect(suggestions).toEqual([
+          expect.objectContaining({ taskId: named.id, reason: LinkSuggestionReason.BODY, matchedTerms: [] }),
+        ]);
+      });
+
+      it('관련 없는 PR, 완료·상위 Task와만 비슷한 PR은 추천하지 않는다', async () => {
+        const parent = await createCuidTask('회원 인증 및 프로젝트 관리');
+        const child = await createTask('회원 탈퇴 처리', parent.id);
+        const done = await createCuidTask('Discord 일일 요약 전송');
+        markDone(done.id);
+        pulls.push(pull(99, { title: 'chore: bump eslint to v9' }));
+        pulls.push(pull(100, { title: 'feat: Discord 일일 요약 전송' }));
+        pulls.push(pull(101, { title: '회원 인증 및 프로젝트 관리 정리' }));
+
+        const result = await service.sync('project-1', 'user-1');
+
+        expect(result.suggestedCount).toBe(0);
+        expect(suggestions).toEqual([]);
+        expect(child).toBeDefined();
+      });
+
+      it('비슷한 Task가 둘이면(애매하면) 추천하지 않는다', async () => {
+        await createCuidTask('Dashboard 진행률 차트');
+        await createCuidTask('팀원별 업무량 차트');
+        pulls.push(pull(102, { title: 'fix: 차트 툴팁 위치' }));
+
+        await service.sync('project-1', 'user-1');
+
+        expect(suggestions).toEqual([]);
+      });
     });
   });
 });

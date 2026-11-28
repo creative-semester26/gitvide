@@ -24,6 +24,8 @@ type Suggestion = {
   branch: string | null;
   githubState: GithubLinkState;
   reason: LinkSuggestionReason;
+  /** 12회차 B. 기존 픽스처는 생략(컬럼 기본값 빈 배열과 같게 본다) */
+  matchedTerms?: string[];
   status: LinkSuggestionStatus;
   createdAt: Date;
   updatedAt: Date;
@@ -127,7 +129,23 @@ describe('LinkSuggestionsService - 매핑 자동 추천', () => {
         taskId: 'task-1',
         taskTitle: 'Task for task-1',
         reason: LinkSuggestionReason.BRANCH,
+        // 12회차 B: CONTENT 근거 낱말. 표기 기반 추천·컬럼 이전 데이터는 빈 배열
+        matchedTerms: [],
       });
+    });
+
+    it('내용 기반(CONTENT) 추천은 근거 낱말을 함께 준다', async () => {
+      suggestions.push(
+        suggestion('s1', 11, {
+          reason: LinkSuggestionReason.CONTENT,
+          branch: 'feature/oauth',
+          matchedTerms: ['GitHub', 'OAuth', '로그인'],
+        }),
+      );
+
+      const [item] = await service.list('project-1', 'user-1');
+
+      expect(item).toMatchObject({ reason: LinkSuggestionReason.CONTENT, matchedTerms: ['GitHub', 'OAuth', '로그인'] });
     });
 
     it('그 사이 손으로 매핑된 PR의 추천은 빼고, 다른 프로젝트 추천은 주지 않는다', async () => {
@@ -164,6 +182,18 @@ describe('LinkSuggestionsService - 매핑 자동 추천', () => {
       expect(links).toHaveLength(1);
       expect(suggestions[0].status).toBe(LinkSuggestionStatus.ACCEPTED);
       await expect(service.list('project-1', 'user-1')).resolves.toEqual([]);
+    });
+
+    it('내용 기반(CONTENT) 추천도 같은 방식으로 수락해 매핑 하나를 만든다', async () => {
+      suggestions.push(
+        suggestion('s1', 11, { reason: LinkSuggestionReason.CONTENT, matchedTerms: ['OAuth', '로그인'] }),
+      );
+
+      const result = await service.accept('project-1', 's1', 'user-1');
+
+      expect(result).toMatchObject({ taskId: 'task-1', itemType: 'pr', githubItemNumber: 11 });
+      expect(links).toHaveLength(1);
+      expect(suggestions[0].status).toBe(LinkSuggestionStatus.ACCEPTED);
     });
 
     it('이미 처리된 추천·없는 추천·다른 프로젝트의 추천은 404 NOT_FOUND', async () => {
