@@ -994,7 +994,7 @@ ${draft.body}`,
     },
     /**
      * POST /api/projects/{id}/syncs 의 목업.
-     * Issue/PR 상태를 링크에 다시 반영하고, 닫히거나 병합된 항목이 걸린 Task를 완료로 올린다.
+     * Issue/PR 상태를 링크에 다시 반영하고, 닫힌 Issue나 병합된 PR이 걸린 Task를 완료로 올린다.
      * 실제 계산 규칙은 팀원 B 담당이며 여기서는 화면 피드백(갱신 건수·시각) 확인이 목적이다.
      */
     sync(projectId: string): { syncedAt: string; updatedTaskCount: number; suggestedCount: number } {
@@ -1011,7 +1011,9 @@ ${draft.body}`,
         link.githubState = item.state;
         link.lastSyncedAt = syncedAt;
 
-        const isDone = item.state === "MERGED" || item.state === "CLOSED";
+        // 서버 규칙(12회차)과 같게: Issue는 닫히면, PR은 병합돼야 끝난 것으로 본다. 병합 없이 닫힌 PR은 완료로 치지 않는다.
+        const isDone =
+          item.state === "MERGED" || (link.itemType === "issue" && item.state === "CLOSED");
         const task = link.taskId ? db.tasks.get(projectId, link.taskId) : undefined;
         if (isDone && task && task.status !== "DONE") {
           task.status = "DONE";

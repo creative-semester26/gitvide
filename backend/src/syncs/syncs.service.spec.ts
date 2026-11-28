@@ -201,6 +201,59 @@ describe('SyncsService - 수동 GitHub 동기화', () => {
     expect(statusOf(partial.id)).toBe(TaskStatus.NOT_STARTED);
   });
 
+  describe('병합 없이 닫힌 PR (12회차: 거절된 PR로 진행률이 오르지 않게)', () => {
+    it('병합 없이 닫힌 PR만 연결된 Task는 완료하지 않는다', async () => {
+      const task = await createTask('거절된 PR');
+      link(task.id, 20, GithubLinkType.PR);
+      remote.set(`${GithubLinkType.PR}#20`, GithubLinkState.CLOSED);
+
+      const result = await service.sync('project-1', 'user-1');
+
+      expect(result.updatedTaskCount).toBe(0);
+      expect(statusOf(task.id)).toBe(TaskStatus.NOT_STARTED);
+      // 매핑 상태는 GitHub 그대로 저장한다(완료 판정에서만 뺀다).
+      expect(links[0]).toMatchObject({ state: GithubLinkState.CLOSED });
+    });
+
+    it('거절된 PR은 판정에서 빼므로, 다시 올린 PR이 병합되면 완료한다', async () => {
+      const task = await createTask('다시 올린 PR');
+      link(task.id, 21, GithubLinkType.PR);
+      link(task.id, 22, GithubLinkType.PR);
+      remote.set(`${GithubLinkType.PR}#21`, GithubLinkState.CLOSED);
+      remote.set(`${GithubLinkType.PR}#22`, GithubLinkState.MERGED);
+
+      const result = await service.sync('project-1', 'user-1');
+
+      expect(result.updatedTaskCount).toBe(1);
+      expect(statusOf(task.id)).toBe(TaskStatus.DONE);
+    });
+
+    it('거절된 PR이 있어도 다른 연결 항목이 열려 있으면 완료하지 않는다', async () => {
+      const task = await createTask('Issue는 아직 열림');
+      link(task.id, 23, GithubLinkType.PR);
+      link(task.id, 24);
+      remote.set(`${GithubLinkType.PR}#23`, GithubLinkState.CLOSED);
+
+      const result = await service.sync('project-1', 'user-1');
+
+      expect(result.updatedTaskCount).toBe(0);
+      expect(statusOf(task.id)).toBe(TaskStatus.NOT_STARTED);
+    });
+
+    it('Issue는 지금처럼 닫히면 완료로 본다(Issue에는 병합이 없다)', async () => {
+      const task = await createTask('Issue와 병합된 PR');
+      link(task.id, 25);
+      link(task.id, 26, GithubLinkType.PR);
+      remote.set(`${GithubLinkType.ISSUE}#25`, GithubLinkState.CLOSED);
+      remote.set(`${GithubLinkType.PR}#26`, GithubLinkState.MERGED);
+
+      const result = await service.sync('project-1', 'user-1');
+
+      expect(result.updatedTaskCount).toBe(1);
+      expect(statusOf(task.id)).toBe(TaskStatus.DONE);
+    });
+  });
+
   it('하위 Task가 끝나지 않은 Task는 완료하지 않고, 상위 Task는 IN_PROGRESS로 반영한다', async () => {
     const parent = await createTask('상위');
     const child = await createTask('하위', parent.id);
@@ -558,7 +611,7 @@ describe('SyncsService - 수동 GitHub 동기화', () => {
       expect(suggestions.map((item) => item.headRepoIsFork)).toEqual([true, true, true]);
     });
 
-    it('수락해서 만들어진 매핑은 닫히면 Task를 완료한다(사람이 확인한 매핑)', async () => {
+    it('수락해서 만들어진 매핑은 PR이 병합되면 Task를 완료한다(사람이 확인한 매핑)', async () => {
       const task = await createCuidTask('배포');
       link(task.id, 31, GithubLinkType.PR);
       remote.set(`${GithubLinkType.PR}#31`, GithubLinkState.MERGED);

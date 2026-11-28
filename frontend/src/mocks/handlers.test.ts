@@ -337,6 +337,23 @@ describe("동기화 (팀원 A 9회차 계약)", () => {
     expect(tasks.find((t) => t.id === "t3-2")?.status).toBe("DONE");
   });
 
+  it("병합 없이 닫힌 PR이 걸린 Task는 완료하지 않는다(12회차 서버 규칙과 같게)", async () => {
+    // #27은 병합 없이 닫힌 PR이다. 미완료 Task t3-2에 건다.
+    await call(
+      "/api/tasks/t3-2/github-links",
+      json("POST", { itemType: "pr", githubItemNumber: 27 })
+    );
+
+    const { body } = await call<{ updatedTaskCount: number }>("/api/projects/1/syncs", {
+      method: "POST",
+    });
+    if (!body.success) throw new Error("실패 응답");
+    expect(body.data.updatedTaskCount).toBe(0);
+
+    const tasks = await listTasks("1");
+    expect(tasks.find((t) => t.id === "t3-2")?.status).not.toBe("DONE");
+  });
+
   it("동기화 시각을 프로젝트의 lastSyncedAt에도 남긴다", async () => {
     const { body } = await call<{ syncedAt: string }>("/api/projects/1/syncs", { method: "POST" });
     if (!body.success) throw new Error("실패 응답");

@@ -26,6 +26,13 @@ const isFinished = (state: GithubLinkState) =>
   state === GithubLinkState.CLOSED || state === GithubLinkState.MERGED;
 
 /**
+ * 병합 없이 닫힌 PR(거절·포기). 일을 끝냈다는 증거가 아니므로 완료 판정에 넣지 않는다(12회차).
+ * "안 끝난 항목"으로 세지도 않는다. 그러면 거절 뒤 새 PR이 병합돼도 사람이 연결을 풀기 전까지 Task가 끝나지 않는다.
+ */
+const isAbandonedPull = (type: GithubLinkType, state: GithubLinkState) =>
+  type === GithubLinkType.PR && state === GithubLinkState.CLOSED;
+
+/**
  * 다른 저장소(포크)에서 온 PR인가. 포크 저장소가 삭제되어 출처를 알 수 없는 PR도 포크로 본다(보수적으로).
  * 출처 정보가 응답에 없으면 확인할 수 없으므로 포크가 아닌 것으로 둔다.
  */
@@ -75,7 +82,8 @@ interface LinkUpdateGroup {
  * 매핑의 GitHub updated_at은 githubUpdatedAt에 저장한다(11회차 B, 정체 판정용). 같은 GitHub 응답에서 읽으므로
  * 호출은 늘지 않는다. GitHub 쪽 값이 저장값과 다를 때만 쓰므로, 활동이 없으면 기존처럼 상태별로 한 번씩만 갱신한다.
  *
- * Task 완료 규칙: 연결된 Issue/PR이 모두 CLOSED 또는 MERGED이면 Task를 DONE으로 올린다.
+ * Task 완료 규칙: 연결된 Issue는 CLOSED, PR은 MERGED이면 끝난 것으로 보고, 모두 끝난 Task를 DONE으로 올린다.
+ * 병합 없이 닫힌 PR은 완료 판정에서 뺀다(12회차, findCompletableTaskIds).
  * 다시 열린 Issue로 Task를 되돌리지는 않는다 (완료 취소는 사람이 판단한다, TasksService 규칙과 같다).
  * GitHub 조회는 트랜잭션 밖에서 먼저 끝내므로, 도중에 실패하면 아무것도 저장하지 않는다.
  * 같은 프로젝트의 동기화가 이미 돌고 있으면 SYNC_IN_PROGRESS(409)로 거절한다(버튼 연타 방지).
@@ -348,7 +356,8 @@ export class SyncsService {
 
   /**
    * Task 단위로 묶어서, 연결된 매핑이 모두 끝난 Task만 고른다. 상태를 확인하지 못한 매핑은 저장값으로 판단한다.
-   * 매핑은 사람이 등록하거나 추천을 수락한 것만 있으므로, 닫힌 PR도 병합된 PR과 같게 본다(수동 매핑 규칙과 같음).
+   * Issue는 닫히면 끝난 것으로, PR은 병합돼야 끝난 것으로 본다. 병합 없이 닫힌 PR은 판정에서 뺀다(isAbandonedPull).
+   * 그래서 거절된 PR만 연결된 Task는 완료되지 않는다(11회차까지는 닫힌 PR도 완료로 봤다).
    */
   private findCompletableTaskIds(
     links: GithubLink[],
@@ -359,6 +368,7 @@ export class SyncsService {
     for (const link of links) {
       if (!link.taskId) continue;
       const state = states.get(link.id) ?? link.state;
+      if (isAbandonedPull(link.type, state)) continue;
       finishedByTask.set(link.taskId, (finishedByTask.get(link.taskId) ?? true) && isFinished(state));
     }
     return [...finishedByTask].filter(([, finished]) => finished).map(([taskId]) => taskId);

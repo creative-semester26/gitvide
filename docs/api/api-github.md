@@ -428,7 +428,7 @@ PRD "Issue / PR ↔ Task 매핑 자동 추천"의 1단계입니다. PR에 아래
 `POST /projects/:projectId/link-suggestions/:suggestionId/accept` → `201`, 응답은 매핑 등록과 같은 `TaskGithubLink`입니다. 추천은 목록에서 빠집니다.
 
 - 매핑의 `githubState`는 동기화 때 본 PR 상태이고, 다음 동기화가 최신 값으로 고칩니다. GitHub를 다시 부르지는 않습니다.
-- 이 매핑이 만들어진 뒤에는 수동 매핑과 같은 규칙으로 Task 완료에 쓰입니다(연결된 항목이 모두 `CLOSED`/`MERGED`이면 다음 동기화에서 Task `DONE`).
+- 이 매핑이 만들어진 뒤에는 수동 매핑과 같은 규칙으로 Task 완료에 쓰입니다(다음 동기화에서 PR이 `MERGED`면 Task `DONE`, 병합 없이 닫힌 PR은 완료로 치지 않음 — 아래 "Task 완료 규칙").
 
 #### 무시
 
@@ -446,7 +446,8 @@ PRD "Issue / PR ↔ Task 매핑 자동 추천"의 1단계입니다. PR에 아래
 
 Task 완료 규칙:
 
-- Task에 연결된 Issue/PR이 **모두** `CLOSED` 또는 `MERGED`이면 Task를 `DONE`으로 바꿉니다. 하나라도 `OPEN`이면 바꾸지 않습니다.
+- Issue는 `CLOSED`, PR은 `MERGED`이면 끝난 것으로 봅니다. Task에 연결된 항목이 **모두** 끝났으면 Task를 `DONE`으로 바꿉니다. 하나라도 `OPEN`이면 바꾸지 않습니다.
+- **병합 없이 닫힌 PR(`CLOSED`)은 완료 판정에서 뺍니다**(12회차 변경). 끝난 것으로도, 안 끝난 것으로도 세지 않습니다. 그래서 거절된 PR만 연결된 Task는 완료되지 않고, 거절 뒤 다시 올린 PR이 병합되면 연결을 풀지 않아도 완료됩니다. 11회차까지는 닫힌 PR도 완료로 봤습니다. 매핑의 `githubState`는 GitHub 상태 그대로(`CLOSED`) 저장합니다.
 - 완료되지 않은 하위 Task가 있는 Task는 건너뜁니다(상태 변경 API의 `TASK_CHILDREN_NOT_DONE`과 같은 규칙). 하위와 상위가 함께 대상이면 하위부터 처리하므로 둘 다 완료될 수 있습니다.
 - 상위 Task 자동 반영(`NOT_STARTED` → `IN_PROGRESS`)은 상태 변경 API와 같습니다.
 - Issue가 다시 열려도 이미 `DONE`인 Task를 되돌리지 않습니다. 완료 취소는 사람이 판단합니다.
