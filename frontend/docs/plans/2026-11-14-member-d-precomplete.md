@@ -1,5 +1,7 @@
 # D 몫 미리 끝내기 Implementation Plan
 
+> **상태: 완료 (2026-11-14).** 실행하면서 아래 체크박스는 갱신하지 않았다. 결과는 로드맵 10·11회차 D 줄과 `../qa/2026-11-member-d-ui-audit.md`.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** 레포 분해 확인 화면(방식 B)·모바일 Dashboard 배치·C 화면 점검 사항·미뤄 둔 작은 개선을 D가 직접 끝내고 문서에 반영한다.
